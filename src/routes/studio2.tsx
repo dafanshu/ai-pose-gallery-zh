@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { ANDROID_IMAGE_MODELS, androidStudio, isAndroidStudio } from '@/lib/androidStudio'
 import { CHANGES, MODEL_QUALITIES, MODEL_SIZES, emptyStudio2, makeCharacterVersion, planFixedEdit,
-  readStudio2, readStudio2Image, stageStudio2Image, writeStudio2, writeStudio2Draft,
+  readStudio2, readStudio2Image, restoreStudio2Draft, stageStudio2Image, writeStudio2, writeStudio2Draft,
   type Change, type ExtraKind, type StoredImage, type Studio2Draft, type Studio2State } from '@/lib/androidFixedCharacter'
 import { defaultBodyProfile, type BodyProfile, type BodyPreset } from '@/lib/bodyProfile'
 import { toast } from '@/lib/notifications'
@@ -101,14 +101,17 @@ function Studio2Page() {
     catch (failure) { if (active.current) setError(failure instanceof Error ? failure.message : '操作失败，请检查本机存储后重试') }
     finally { op.current = false; if (active.current) setBusy(false) }
   }
-  const updateDraft = (patch: Partial<Studio2Draft>) => {
+  const saveDraft = (draft: Studio2Draft) => {
     const prior = latest.current
     if (!prior || op.current) return
-    const next = { ...prior, draft: { ...prior.draft, ...patch } }
+    const next = { ...prior, draft }
     latest.current = next
     setState(next)
     void writeStudio2Draft(next.draft).catch(() => { if (active.current) setError('未能保存草稿，请检查存储空间后重试') })
     setLastRun('')
+  }
+  const updateDraft = (patch: Partial<Studio2Draft>) => {
+    if (latest.current) saveDraft({ ...latest.current.draft, ...patch })
   }
   const startEditor = () => {
     setPresets(bodyPresets)
@@ -235,7 +238,7 @@ function Studio2Page() {
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={editor.confirmed}
           onChange={e => setEditor({ ...editor, confirmed: e.currentTarget.checked })} />我确认身份图及母版可作为该版本基准</label>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={editor.reviewBody}
-          onChange={e => setEditor({ ...editor, reviewBody: e.currentTarget.checked })} />我已检查形体快照，冲突时以确认的母版为准</label>
+          onChange={e => setEditor({ ...editor, reviewBody: e.currentTarget.checked })} />我已检查形体快照（仅本地保留，不发送）</label>
         <div className="flex gap-2"><Button type="button" onClick={() => void saveAsset()}>确认并保存</Button>
           <Button type="button" variant="outline" onClick={() => setEditor(undefined)}>取消</Button></div>
       </fieldset>}
@@ -265,7 +268,7 @@ function Studio2Page() {
         </select></label>
         <div className="grid max-w-sm grid-cols-2 gap-2">{thumb(version.master, '全身母版')}{thumb(version.identity, '身份参考')}</div>
         {asset.description && <p className="text-sm">{asset.description}</p>}
-        <div className="text-xs text-muted-foreground">{version.body?.enabled ? `形体快照：${version.body.headRatio.toFixed(1)} 头身 · ${version.body.bodyType}` : '形体以母版为准，未启用文字快照'}</div>
+        <div className="text-xs text-muted-foreground">{version.body?.enabled ? `本地形体快照：${version.body.headRatio.toFixed(1)} 头身 · ${version.body.bodyType}（不发送）` : '形体以母版为准，未启用文字快照'}</div>
       </>}
     </section>
     <section className={panel}>
@@ -274,7 +277,11 @@ function Studio2Page() {
       <fieldset disabled={busy} className="space-y-3">
         {changeKeys.map(key => <div key={key} className="space-y-2">
           <label className="flex min-h-9 items-center gap-2 text-sm"><input type="checkbox" checked={draft.changes.includes(key)}
-            onChange={e => updateDraft({ changes: e.currentTarget.checked ? [...draft.changes, key] : draft.changes.filter(k => k !== key) })} />
+            onChange={e => {
+              const checked = e.currentTarget.checked
+              updateDraft({ changes: checked ? [...draft.changes, key] : draft.changes.filter(k => k !== key),
+                ...(!checked && key === 'pose' ? { followPoseFraming: false } : {}) })
+            }} />
             {CHANGES[key]}</label>
           {draft.changes.includes(key) && <>
             <Textarea aria-label={CHANGES[key] + '目标'} value={draft.descriptions[key] ?? ''} placeholder={'仅填写本项要怎样修改'}
@@ -283,7 +290,17 @@ function Studio2Page() {
               {galleryButton(key === 'outfit' ? 'costume' : 'pose', key, key === 'outfit' ? '选择服饰' : '选择姿势')}
               <Button type="button" variant="outline" onClick={() => void pick(key)}>从相册选参考图</Button>
               {draft[key] && <><div className="w-24">{thumb(draft[key], '本次参考')}</div>
-                <Button type="button" variant="ghost" onClick={() => updateDraft({ [key]: undefined })}>移除参考</Button></>}
+                <Button type="button" variant="ghost" onClick={() => updateDraft({ [key]: undefined, ...(key === 'pose' ? { followPoseFraming: false } : {}) })}>移除参考</Button></>}
+            </div>}
+            {key === 'pose' && <div className="space-y-1">
+              {draft.pose && <label className="flex min-h-9 items-center gap-2 text-sm">
+                <input type="checkbox" checked={draft.followPoseFraming === true}
+                  onChange={e => updateDraft({ followPoseFraming: e.currentTarget.checked })} />
+                跟随姿势图的镜头与构图
+              </label>}
+              <p className="text-xs text-muted-foreground">{draft.pose && draft.followPoseFraming
+                ? '保留姿势图的机位、景别及裁切，半身不补全。'
+                : '仅换动作，保留母版机位、景别和裁切。'}</p>
             </div>}
           </>}
         </div>)}
@@ -333,11 +350,12 @@ function Studio2Page() {
         <p className="text-sm">{item.assetName} · v{item.version.number} · {new Date(item.createdAt).toLocaleString()}</p>
         <div className="w-28">{thumb(item.result, '生成结果')}</div>
         <div className="flex flex-wrap gap-2">
-          <Button type="button" disabled={busy} variant="outline" onClick={() => { updateDraft(item.draft); window.scrollTo({ top: 0 }) }}>还原表单</Button>
+          <Button type="button" disabled={busy} variant="outline" onClick={() => { saveDraft(restoreStudio2Draft(item)); window.scrollTo({ top: 0 }) }}>还原表单</Button>
           <Button type="button" disabled={busy} variant="outline" onClick={() => void promote(() => readStudio2Image(item.result), item.version.body, item.id)}>保存为人物母版</Button>
         </div>
         <details className="text-xs"><summary className="cursor-pointer">查看当时的图片和提示词</summary>
           <div className="mt-2 grid grid-cols-3 gap-1">{item.references.map(({ image }, i) => thumb(image, `图${i + 1}`))}</div>
+          <p className="mt-2 text-muted-foreground">这里保留当时实际发送的内容。还原表单后，再生成使用当前规则。</p>
           <pre className="mt-2 whitespace-pre-wrap break-words">{item.prompt}</pre>
         </details>
       </article>)}

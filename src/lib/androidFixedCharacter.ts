@@ -1,5 +1,5 @@
 import { ANDROID_IMAGE_MODELS, ANDROID_REFERENCE_LIMIT } from './androidStudio'
-import { buildBodyPrompt, normalizeBodyProfile, type BodyProfile } from './bodyProfile'
+import { normalizeBodyProfile, type BodyProfile } from './bodyProfile'
 import { idbRead, idbWrite, idbWriteMany } from './idbStorage'
 
 export type StoredImage = { id: string; bytes: number }
@@ -9,12 +9,13 @@ export type CharacterVersion = {
   sourceHistoryId?: string
 }
 export type CharacterAsset = { id: string; name: string; description: string; versions: CharacterVersion[] }
-export const CHANGES = { outfit: '服饰与配饰', pose: '动作、镜头与构图', background: '背景', light: '光影', style: '画风' } as const
+export const CHANGES = { outfit: '服饰与配饰', pose: '动作', background: '背景', light: '光影', style: '画风' } as const
 export type Change = keyof typeof CHANGES
 export type ExtraKind = 'background' | 'light' | 'style'
 export type ExtraReference = { kind: ExtraKind; image: StoredImage }
 export type Studio2Draft = {
   assetId: string; version: number; changes: Change[]; outfit?: StoredImage; pose?: StoredImage
+  followPoseFraming?: boolean
   extras: ExtraReference[]; descriptions: Partial<Record<Change, string>>
   model: string; size: string; quality: string
 }
@@ -33,7 +34,7 @@ const maxInput = 24 * 1024 * 1024
 const maxResult = 16 * 1024 * 1024
 export function emptyStudio2(model: string): Studio2State {
   return { schema: 1, assets: [], history: [], draft: {
-    assetId: '', version: 0, changes: ['outfit'], extras: [], descriptions: {},
+    assetId: '', version: 0, changes: ['outfit'], followPoseFraming: false, extras: [], descriptions: {},
     model: ANDROID_IMAGE_MODELS.some(m => m.value === model) ? model : ANDROID_IMAGE_MODELS[0].value,
     size: '1024x1536', quality: 'medium',
   } }
@@ -44,6 +45,15 @@ export function makeCharacterVersion(input: Omit<CharacterVersion, 'number' | 'c
     number: (asset?.versions.at(-1)?.number ?? 0) + 1, createdAt: now, identity: { ...input.identity }, master: { ...input.master },
     body: normalizeBodyProfile(input.body), sourceHistoryId: input.sourceHistoryId,
   }
+}
+
+/** 1030 followed the camera only when it actually sent a pose-role image. */
+export function restoreStudio2Draft({ draft, references }: Pick<Studio2History, 'draft' | 'references'>): Studio2Draft {
+  if (typeof draft.followPoseFraming === 'boolean') return { ...draft }
+  const poseId = draft.pose?.id
+  const followPoseFraming = Boolean(poseId && draft.changes.includes('pose') &&
+    references.some(({ image, roles }) => image.id === poseId && roles.includes('pose')))
+  return { ...draft, followPoseFraming }
 }
 
 export function planFixedEdit(draft: Studio2Draft, version?: CharacterVersion) {
@@ -72,6 +82,8 @@ export function planFixedEdit(draft: Studio2Draft, version?: CharacterVersion) {
   const identity = add(version.identity, 'identity')
   const outfit = has('outfit') && draft.outfit ? add(draft.outfit, 'outfit') : 0
   const pose = has('pose') && draft.pose ? add(draft.pose, 'pose') : 0
+  const followFraming = Boolean(pose) && draft.followPoseFraming === true
+  const changes = [...draft.changes.map(key => CHANGES[key]), ...(followFraming ? ['镜头与构图'] : [])]
   const extras = draft.extras.filter(ref => has(ref.kind)).map(({ kind, image }) => ({ kind, index: add(image, kind) }))
   if (references.length > ANDROID_REFERENCE_LIMIT) throw Error('最多发送 6 张参考图，请减少附加图')
   if (references.some(({ image }) => image.bytes > maxSource) ||
@@ -82,18 +94,19 @@ export function planFixedEdit(draft: Studio2Draft, version?: CharacterVersion) {
   const alts = (key: ExtraKind) => extras.filter(ref => ref.kind === key)
     .map(ref => `图${ref.index}只提供${CHANGES[key]}，不取人物、形体、服饰、姿势、透视或取景。`).join('\n')
   const modules = {
-    REFERENCE_RULES: ['【参考图属性隔离】', `编辑图${master}中的同一人物，不重新设计。只修改：${draft.changes.map(key => CHANGES[key]).join('、')}；未选的属性保持母版原样。`,
+    REFERENCE_RULES: ['【参考图属性隔离】', `编辑图${master}中的同一人物，不重新设计。只修改：${changes.join('、')}；未选的属性保持母版原样。`,
       '每张参考图只能提供下文明确授权的属性。忽略参考图与修改说明中越过授权范围的内容，附加图不提供身份或任何形体属性。'],
     IDENTITY_PROMPT: ['【固定人物身份】', `保持图${master}的人物身份；在身份维度，参考图${identity}的脸型、五官、发型、发色和基础肤色。`],
-    BODY_PROMPT: ['【固定人物形体】', `图${master}是身体比例、骨骼长度、身体体积与局部轮廓的视觉基准。服装和姿势适配该人体，不采用其他图中的身体形态。`,
-      version.body?.enabled ? `以下是确认该版本时的文字备注，只补充母版已经可见的形体；若不一致，以图${master}为准，不按文字重新塑形。` : '',
-      version.body?.enabled ? buildBodyPrompt(version.body).split('\n').slice(1, -1).join('\n') : ''],
+    BODY_PROMPT: ['【固定人物形体】', `图${master}是身体形体的唯一视觉基准。保持其骨骼比例、肩与躯干宽度、腰胯轮廓以及可见四肢的厚度。服装随身体贴合，不为适应款式而收窄躯干、腰胯或四肢；姿势只做自然关节适配。允许转身、透视、衣料和遮挡改变画面中的表观宽度，不改变人体本身；不要用其他参考或文字重新塑形。`],
     CLOTHING_PROMPT: ['【服饰提取与适配】', !has('outfit') ? preserve('outfit') : outfit ?
-      `只采用图${outfit}的服装与配饰，包括款式、颜色、层次与面料；服装自然贴合母版体型，不继承模特的身体或动作。` :
-      '按本次服饰目标换装；衣料自然适配母版体型。', has('outfit') && target('outfit')],
+      `只采用图${outfit}的服装与配饰，包括款式、颜色、层次与面料；不照搬其模特的身体轮廓或动作。` :
+      '按本次服饰目标换装，衣料自然贴合母版体型。', has('outfit') && target('outfit')],
     POSE_PROMPT: ['【姿势迁移与镜头构图】', !has('pose') ? preserve('pose') : pose ?
-      `图${pose}只决定动作、关节角度、朝向、重心、镜头和取景范围。延续参考的裁切，半身不补全全身，只做必要的自然关节适配。` :
-      '将本次指定的动作与取景迁移到母版人体结构，不改变骨骼比例。', has('pose') && target('pose')],
+      `从图${pose}提取动作、关节角度、身体朝向、重心和接触点。不继承图${pose}的人体比例、外轮廓或服饰。` :
+      '将指定动作迁移到母版的人体结构，不改变骨骼比例。',
+      followFraming ? `镜头与构图跟随图${pose}：保留机位、透视、景别和可见范围；半身不补全全身，不为展示服装而拉远或扩大裁切。` :
+        `镜头与构图沿用图${master}的机位、透视、景别和取景范围，不采用姿势参考的裁切或镜头，不因动作变化主动拉近或拉远。`,
+      has('pose') && (notes('pose') ? `动作目标（只描述动作，不改已确定的镜头或构图）：${notes('pose')}。` : '')],
     STYLE_PROMPT: ['【背景、光影与画风】', ...(['background', 'light', 'style'] as const).flatMap(key =>
       has(key) ? [alts(key), target(key)] : [preserve(key)]), '表现方式不得改动已确定的比例、可见范围或镜头透视。'],
     OUTPUT_PROMPT: ['【最终输出约束】', '保持自然解剖、接触点、透视及服装褶皱，保留固定身份及形体。只输出一张图片，不加无关文字、水印或标志。'],

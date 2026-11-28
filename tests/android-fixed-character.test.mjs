@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { emptyStudio2, makeCharacterVersion, planFixedEdit } from '../src/lib/androidFixedCharacter.ts'
+import { emptyStudio2, makeCharacterVersion, planFixedEdit, restoreStudio2Draft } from '../src/lib/androidFixedCharacter.ts'
 import { defaultBodyProfile } from '../src/lib/bodyProfile.ts'
 
 const ref = (id, bytes = 50) => ({ id, bytes })
@@ -13,19 +13,21 @@ test('fixed edit puts the master first, combines identical refs and keeps all ot
   assert.deepEqual(references, [{ image: master, roles: ['master', 'identity'] }, { image: ref('outfit'), roles: ['outfit'] }])
   assert.deepEqual(Object.keys(modules), ['REFERENCE_RULES', 'IDENTITY_PROMPT', 'BODY_PROMPT', 'CLOTHING_PROMPT', 'POSE_PROMPT', 'STYLE_PROMPT', 'OUTPUT_PROMPT'])
   assert.match(prompt, /只采用图2的服装与配饰/)
-  assert.match(prompt, /保持图1的动作、镜头与构图/)
-  assert.match(prompt, /8.1 头身/)
-  assert.match(prompt, /若不一致，以图1为准/)
+  assert.match(prompt, /保持图1的动作/)
+  assert.match(prompt, /镜头与构图沿用图1/)
+  assert.match(prompt, /图1是身体形体的唯一视觉基准/)
+  assert.doesNotMatch(prompt, /8.1 头身/)
   assert.doesNotMatch(prompt, /图3/)
 })
 
-test('only checked roles are sent; pose preserves the target crop and an extra cannot define body/outfit', () => {
+test('only checked roles are sent; pose defaults to master framing and an extra cannot define body/outfit', () => {
   const d = draft({ changes: ['pose', 'light'], outfit: ref('ignored'), pose: ref('pose'),
     extras: [{ kind: 'background', image: ref('ignored-bg') }, { kind: 'light', image: ref('lighting') }] })
   const { references, prompt } = planFixedEdit(d, { ...version, identity: ref('identity') })
   assert.deepEqual(references.map(({ image }) => image.id), ['master', 'identity', 'pose', 'lighting'])
-  assert.match(prompt, /图3只决定动作/)
-  assert.match(prompt, /半身不补全全身/)
+  assert.match(prompt, /从图3提取动作/)
+  assert.match(prompt, /镜头与构图沿用图1/)
+  assert.doesNotMatch(prompt, /半身不补全全身|镜头与构图跟随图3/)
   assert.match(prompt, /图4只提供光影/); assert.match(prompt, /保持图1的服饰与配饰/)
   assert.match(prompt, /附加图不提供身份或任何形体属性/)
 })
@@ -56,4 +58,71 @@ test('unrelated description and local photo metadata do not enter the prompt', (
   const { prompt } = planFixedEdit(d, { ...version, body: defaultBodyProfile(false) })
   assert.match(prompt, /帽子与外套/)
   assert.doesNotMatch(prompt, /local-file|private inactive|头身/)
+})
+
+
+test('the explicit pose-framing switch keeps the half-body reference crop without modifying actual references', () => {
+  const d = draft({ changes: ['outfit', 'pose'], outfit: ref('garment'), pose: ref('half-body') })
+  const off = planFixedEdit(d, version)
+  const on = planFixedEdit({ ...d, followPoseFraming: true }, version)
+  assert.deepEqual(off.references, on.references)
+  assert.match(off.prompt, /只修改：服饰与配饰、动作；/)
+  assert.match(on.prompt, /只修改：服饰与配饰、动作、镜头与构图；/)
+  assert.match(on.prompt, /镜头与构图跟随图3.*半身不补全全身/)
+  assert.doesNotMatch(on.prompt, /镜头与构图沿用图1/)
+  assert.match(on.prompt, /不为展示服装而拉远或扩大裁切/)
+})
+
+test('an old 1030 draft and a text-only pose cannot accidentally borrow reference framing', () => {
+  const legacy = draft({ changes: ['pose'], pose: ref('pose') })
+  delete legacy.followPoseFraming
+  assert.match(planFixedEdit(legacy, version).prompt, /镜头与构图沿用图1/)
+  const textOnly = draft({ changes: ['pose'], followPoseFraming: true, descriptions: { pose: '转身回望' } })
+  assert.match(planFixedEdit(textOnly, version).prompt, /镜头与构图沿用图1/)
+  const inactive = draft({ changes: ['outfit'], outfit: ref('garment'), pose: ref('pose'), followPoseFraming: true })
+  assert.equal(planFixedEdit(inactive, version).references.length, 2)
+  assert.match(planFixedEdit(inactive, version).prompt, /只修改：服饰与配饰；/)
+})
+
+test('even the reported combination with an enabled shape snapshot sends none of its text', () => {
+  const d = draft({ changes: ['outfit', 'pose'], outfit: ref('garment'), pose: ref('pose') })
+  const stored = { ...version, body: { ...defaultBodyProfile(true), bodyVolume: 'plus_size',
+    headRatio: 7.5, customDescription: '仅本机记录' } }
+  const result = planFixedEdit(d, stored)
+  assert.deepEqual(result, planFixedEdit(d, { ...version, body: undefined }))
+  assert.match(result.prompt, /不为适应款式而收窄躯干、腰胯或四肢/)
+  assert.doesNotMatch(result.prompt, /7.5|大体量|明显收束|仅本机记录/)
+  assert.equal(stored.body.bodyVolume, 'plus_size')
+})
+
+
+test('restoring a 1030 history keeps its actual pose framing, including a shared image with a pose role', () => {
+  const pose = ref('shared-outfit-pose')
+  const oldDraft = draft({ changes: ['outfit', 'pose'], outfit: pose, pose })
+  delete oldDraft.followPoseFraming
+  const history = { draft: oldDraft, prompt: '旧提示词原样保留', references: [
+    { image: master, roles: ['master', 'identity'] }, { image: pose, roles: ['outfit', 'pose'] },
+  ] }
+  const restored = restoreStudio2Draft(history)
+  assert.equal(restored.followPoseFraming, true)
+  const plan = planFixedEdit(restored, version)
+  assert.deepEqual(plan.references, history.references)
+  assert.match(plan.prompt, /镜头与构图跟随图2.*半身不补全全身/)
+  assert.doesNotMatch(plan.prompt, /8.1 头身/)
+  assert.equal(history.prompt, '旧提示词原样保留')
+  assert.equal('followPoseFraming' in history.draft, false)
+})
+
+test('restoring legacy history requires matching sent pose evidence and never overrides a new explicit switch', () => {
+  const pose = ref('pose')
+  const d = draft({ changes: ['pose'], pose })
+  delete d.followPoseFraming
+  const sent = [{ image: pose, roles: ['pose'] }]
+  assert.equal(restoreStudio2Draft({ draft: d, references: [] }).followPoseFraming, false)
+  assert.equal(restoreStudio2Draft({ draft: d, references: [{ image: pose, roles: ['outfit'] }] }).followPoseFraming, false)
+  assert.equal(restoreStudio2Draft({ draft: d, references: [{ image: ref('unrelated'), roles: ['pose'] }] }).followPoseFraming, false)
+  assert.equal(restoreStudio2Draft({ draft: { ...d, changes: ['outfit'] }, references: sent }).followPoseFraming, false)
+  assert.equal(restoreStudio2Draft({ draft: { ...d, pose: undefined }, references: sent }).followPoseFraming, false)
+  assert.equal(restoreStudio2Draft({ draft: { ...d, followPoseFraming: false }, references: sent }).followPoseFraming, false)
+  assert.equal(restoreStudio2Draft({ draft: { ...d, followPoseFraming: true }, references: sent }).followPoseFraming, true)
 })
