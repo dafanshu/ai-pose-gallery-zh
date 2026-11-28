@@ -7,9 +7,11 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { ANDROID_IMAGE_MODELS, androidStudio, isAndroidStudio } from '@/lib/androidStudio'
-import { CHANGES, MODEL_QUALITIES, MODEL_SIZES, emptyStudio2, makeCharacterVersion, planFixedEdit,
+import { CHANGES, MODEL_QUALITIES, MODEL_SIZES, STUDIO2_ROLE_LABELS, emptyStudio2, makeCharacterVersion, planFixedEdit,
   readStudio2, readStudio2Image, restoreStudio2Draft, stageStudio2Image, writeStudio2, writeStudio2Draft,
   type Change, type ExtraKind, type StoredImage, type Studio2Draft, type Studio2State } from '@/lib/androidFixedCharacter'
+import { androidAlbumKey } from '@/lib/androidAlbumMarks'
+import { copyStudioPrompt } from '@/lib/copyStudioPrompt'
 import { defaultBodyProfile, type BodyProfile, type BodyPreset } from '@/lib/bodyProfile'
 import { toast } from '@/lib/notifications'
 import { useStudio } from '@/store/studioStore'
@@ -25,9 +27,9 @@ export const Route = createFileRoute('/studio2')({
 const panel = 'space-y-3 rounded-xl border bg-card p-3'
 const field = 'min-h-11 min-w-0 w-full rounded-lg border bg-background px-2 text-sm'
 const extraKinds: ExtraKind[] = ['background', 'light', 'style']
-type PickTarget = 'master' | 'identity' | 'outfit' | 'pose' | ExtraKind
-type Editor = { assetId?: string; name: string; description: string; master?: StoredImage; identity?: StoredImage;
-  confirmed: boolean; reviewBody: boolean; body: BodyProfile; sourceHistoryId?: string }
+type PickTarget = 'master' | 'identity' | 'shape' | 'outfit' | 'pose' | ExtraKind
+type Editor = { assetId?: string; name: string; description: string; master?: StoredImage; identity?: StoredImage; shape?: StoredImage;
+  confirmed: boolean; reviewShape?: boolean; reviewBody: boolean; body: BodyProfile; sourceHistoryId?: string }
 
 function Studio2Entry() {
   return isAndroidStudio() ? <Studio2Page /> : <Link to="/studio">返回合成台</Link>
@@ -60,7 +62,21 @@ function Studio2Page() {
   const [presets, setPresets] = useState<BodyPreset[]>()
   const [extra, setExtra] = useState<ExtraKind>('background')
   const [gallery, setGallery] = useState<{ slot: 'portrait' | 'costume' | 'pose'; target: PickTarget }>()
-  const [preview, setPreview] = useState('')
+  const [preview, setPreview] = useState<{ image: StoredImage } | { historyId: string }>()
+  const previewIndex = preview && 'historyId' in preview ? state?.history.findIndex(item => item.id === preview.historyId) ?? -1 : -1
+  const previewRecord = previewIndex >= 0 ? state?.history[previewIndex] : undefined
+  const previewImage = preview && 'image' in preview ? preview.image : previewRecord?.result
+  const [previewLoaded, setPreviewLoaded] = useState<{ id: string; url: string }>()
+  useEffect(() => {
+    if (!previewImage) return
+    let activeLoad = true
+    void readStudio2Image(previewImage).then(
+      url => { if (activeLoad) setPreviewLoaded({ id: previewImage.id, url }) },
+      () => { if (activeLoad) setPreviewLoaded({ id: previewImage.id, url: '' }) },
+    )
+    return () => { activeLoad = false }
+  }, [previewImage])
+  const previewSrc = previewImage && previewLoaded?.id === previewImage.id ? previewLoaded.url : undefined
   const [lastRun, setLastRun] = useState('')
   const [historyLimit, setHistoryLimit] = useState(6)
   useBlocker({
@@ -141,10 +157,10 @@ function Studio2Page() {
   const setReferencePhoto = async (target: PickTarget, dataUrl: string) => {
     const image = await stageStudio2Image(dataUrl)
     const prior = latest.current!
-    if (target === 'master' || target === 'identity') {
+    if (target === 'master' || target === 'identity' || target === 'shape') {
       await persist(prior, [image])
       if (active.current) setEditor(value => value && ({ ...value, [target]: image.image, confirmed: false,
-        ...(target === 'master' ? { sourceHistoryId: undefined } : {}) }))
+        ...(target === 'master' ? { sourceHistoryId: undefined } : {}), reviewShape: false }))
       return
     }
     const draft = target === 'outfit' || target === 'pose' ? { ...prior.draft, [target]: image.image }
@@ -158,11 +174,12 @@ function Studio2Page() {
   })
   const saveAsset = () => run(async () => {
     if (!editor?.confirmed || !editor.reviewBody || !editor.master || !editor.identity || !editor.name.trim())
-      throw Error('请填写名称并确认身份、全身母版和形体快照')
+      throw Error('请填写名称并确认身份、造型母版和形体快照')
+    if (editor.shape && !editor.reviewShape) throw Error('请确认形体基准图是同一目标人物，且能看清身体轮廓')
     const prior = latest.current!
     const existing = prior.assets.find(asset => asset.id === editor.assetId)
-    await Promise.all([readStudio2Image(editor.master), readStudio2Image(editor.identity)])
-    const version = makeCharacterVersion({ master: editor.master, identity: editor.identity, body: editor.body, sourceHistoryId: editor.sourceHistoryId }, existing)
+    await Promise.all([editor.master, editor.identity, ...(editor.shape ? [editor.shape] : [])].map(image => readStudio2Image(image)))
+    const version = makeCharacterVersion({ master: editor.master, identity: editor.identity, shape: editor.shape, body: editor.body, sourceHistoryId: editor.sourceHistoryId }, existing)
     const asset = { id: existing?.id ?? crypto.randomUUID(), name: editor.name.trim(), description: editor.description.trim(),
       versions: [...(existing?.versions ?? []), version] }
     await persist({ ...prior, assets: [asset, ...prior.assets.filter(a => a.id !== asset.id)],
@@ -177,13 +194,22 @@ function Studio2Page() {
     try { return { plan: planFixedEdit(draft, version) } }
     catch (failure) { return { problem: failure instanceof Error ? failure.message : '无法构建本次请求' } }
   }, [draft, version])
-  const show = (image: StoredImage) => {
-    void readStudio2Image(image).then(setPreview, () => setError('本机图片读取失败'))
+  const show = (image: StoredImage) => setPreview({ image })
+  const showHistory = (historyId: string) => setPreview({ historyId })
+  const stepHistory = (direction: -1 | 1) => setPreview(previous => {
+    if (!previous || !('historyId' in previous)) return previous
+    const records = latest.current?.history ?? []
+    const index = records.findIndex(item => item.id === previous.historyId)
+    const next = index >= 0 ? records[index + direction] : undefined
+    return next ? { historyId: next.id } : previous
+  })
+  const copyPrompt = (prompt: string) => {
+    void copyStudioPrompt(prompt).then(() => toast.success('已复制提示词'), () => toast.error('无法写入剪贴板，请从提示词预览手动复制'))
   }
   const startVersion = () => {
     if (!version || !asset) return
     setPresets(bodyPresets)
-    setEditor({ assetId: asset.id, name: asset.name, description: asset.description, master: version.master, identity: version.identity,
+    setEditor({ assetId: asset.id, name: asset.name, description: asset.description, master: version.master, identity: version.identity, shape: version.shape,
       body: version.body ?? defaultBodyProfile(false), confirmed: false, reviewBody: false, sourceHistoryId: version.sourceHistoryId })
   }
   const generate = () => run(async () => {
@@ -197,7 +223,7 @@ function Studio2Page() {
     const record = { id: crypto.randomUUID(), createdAt: Date.now(), assetName: asset.name, version,
       draft: prior.draft, references, prompt, result: saved.image }
     await persist({ ...prior, history: [record, ...prior.history] }, [saved])
-    if (active.current) { setLastRun(record.id); setPreview(dataUrl) }
+    if (active.current) { setLastRun(record.id); showHistory(record.id) }
   })
 
   if (!state || !draft) return <div className={panel}>
@@ -208,7 +234,7 @@ function Studio2Page() {
   const editText = (key: Change, value: string) => updateDraft({ descriptions: { ...draft.descriptions, [key]: value } })
   const galleryButton = (slot: 'portrait' | 'costume' | 'pose', target: PickTarget, label: string) =>
     <Button type="button" disabled={busy} variant="outline" onClick={() => setGallery({ slot, target })}>{label}</Button>
-  const thumb = (image: StoredImage, label: string) => <Studio2Thumb key={image.id + label} image={image} label={label} onOpen={show} />
+  const thumb = (image: StoredImage, label: string, onOpen = show) => <Studio2Thumb key={image.id + label} image={image} label={label} onOpen={onOpen} />
   return <>
     <header className="space-y-1">
       <h1 className="text-xl font-semibold">合成台 2</h1>
@@ -225,13 +251,27 @@ function Studio2Page() {
         <legend className="px-1 text-sm font-semibold">{editor.assetId ? '确认新版本' : '确认新人物母版'}</legend>
         <label className="grid gap-1 text-sm">人物名称<Input value={editor.name} maxLength={60} onChange={e => setEditor({ ...editor, name: e.currentTarget.value })} /></label>
         <label className="grid gap-1 text-sm">本地描述<Input value={editor.description} maxLength={160} onChange={e => setEditor({ ...editor, description: e.currentTarget.value })} /></label>
-        <div className="grid grid-cols-2 gap-2">{editor.master && thumb(editor.master, '全身母版')}{editor.identity && thumb(editor.identity, '身份参考')}</div>
-        <p className="text-xs text-muted-foreground">建议选择从头到脚完整、少遮挡、穿普通不透明服装的照片。裁切、宽松服饰或遮挡会降低形体参考效果。</p>
+        <div className="grid grid-cols-2 gap-2">{editor.master && thumb(editor.master, '造型母版')}{editor.identity && thumb(editor.identity, '身份参考')}</div>
+        <p className="text-xs text-muted-foreground">造型母版仍是主要编辑图，决定未选中修改的项目。母版衣物遮挡多时，可另选形体基准。</p>
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" type="button" onClick={() => void pick('master')}>从相册选全身母版</Button>
+          <Button variant="outline" type="button" onClick={() => void pick('master')}>从相册选造型母版</Button>
           <Button variant="outline" type="button" onClick={() => void pick('identity')}>从相册选身份图</Button>
           {galleryButton('portrait', 'identity', '从人像库选身份图')}
           {editor.master && <Button variant="outline" type="button" onClick={() => setEditor({ ...editor, identity: editor.master, confirmed: false })}>母版兼作身份图</Button>}
+        </div>
+        <div className="space-y-2 rounded-lg border p-2">
+          <p className="text-sm font-medium">形体基准（可选）</p>
+          <p className="text-xs text-muted-foreground">建议使用同一目标人物的自然全身站姿，手臂稍离身体，穿普通不透明、轮廓清楚且不压缩身体的衣服。只参考形体，其他属性仍由各自的图片决定。</p>
+          <div className="flex flex-wrap items-start gap-2">
+            <Button variant="outline" type="button" onClick={() => void pick('shape')}>从相册选形体基准图</Button>
+            {editor.shape && <Button variant="ghost" type="button"
+              onClick={() => setEditor({ ...editor, shape: undefined, reviewShape: false })}>移除形体基准图</Button>}
+          </div>
+          {editor.shape && <>
+            <div className="w-28">{thumb(editor.shape, '待确认形体基准')}</div>
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={editor.reviewShape === true}
+              onChange={e => setEditor({ ...editor, reviewShape: e.currentTarget.checked })} />我确认这张图是同一目标人物，身体轮廓清楚</label>
+          </>}
         </div>
         <AndroidBodyProfile value={editor.body} presets={presets ?? bodyPresets} onPresetsChange={setPresets}
           onChange={body => setEditor({ ...editor, body, reviewBody: false })} disabled={busy} />
@@ -266,9 +306,10 @@ function Studio2Page() {
           onChange={e => updateDraft({ version: Number(e.currentTarget.value) })}>
           {asset.versions.map(v => <option key={v.number} value={v.number}>v{v.number}</option>)}
         </select></label>
-        <div className="grid max-w-sm grid-cols-2 gap-2">{thumb(version.master, '全身母版')}{thumb(version.identity, '身份参考')}</div>
+        <div className="grid max-w-sm grid-cols-2 gap-2">{thumb(version.master, '造型母版')}{thumb(version.identity, '身份参考')}{version.shape && thumb(version.shape, '形体基准')}</div>
+        <p className="text-xs text-muted-foreground">{version.shape ? '该版本以单独的形体基准图为准。' : '未设单独形体基准，沿用造型母版。'}</p>
         {asset.description && <p className="text-sm">{asset.description}</p>}
-        <div className="text-xs text-muted-foreground">{version.body?.enabled ? `本地形体快照：${version.body.headRatio.toFixed(1)} 头身 · ${version.body.bodyType}（不发送）` : '形体以母版为准，未启用文字快照'}</div>
+        <div className="text-xs text-muted-foreground">{version.body?.enabled ? `本地形体快照：${version.body.headRatio.toFixed(1)} 头身 · ${version.body.bodyType}（不发送）` : '未启用形体文字快照'}</div>
       </>}
     </section>
     <section className={panel}>
@@ -288,6 +329,7 @@ function Studio2Page() {
               maxLength={1000} onChange={e => editText(key, e.currentTarget.value)} />
             {(key === 'outfit' || key === 'pose') && <div className="flex flex-wrap items-start gap-2">
               {galleryButton(key === 'outfit' ? 'costume' : 'pose', key, key === 'outfit' ? '选择服饰' : '选择姿势')}
+              {key === 'outfit' && <p className="basis-full text-xs text-muted-foreground">想减少服饰模特对体型的影响，优先选同款平铺图或不带人物的服饰图。</p>}
               <Button type="button" variant="outline" onClick={() => void pick(key)}>从相册选参考图</Button>
               {draft[key] && <><div className="w-24">{thumb(draft[key], '本次参考')}</div>
                 <Button type="button" variant="ghost" onClick={() => updateDraft({ [key]: undefined, ...(key === 'pose' ? { followPoseFraming: false } : {}) })}>移除参考</Button></>}
@@ -335,26 +377,28 @@ function Studio2Page() {
       {planned.plan ? <details>
         <summary className="cursor-pointer text-sm font-medium">查看实际发送的图片和提示词</summary>
         <div className="mt-2 grid grid-cols-3 gap-2">{planned.plan.references.map(({ image, roles }, index) =>
-          thumb(image, `图${index + 1} · ${roles.map(role => role === 'master' ? '母版' : role === 'identity' ? '身份' : CHANGES[role]).join('、')}`))}</div>
+          thumb(image, `图${index + 1} · ${roles.map(role => STUDIO2_ROLE_LABELS[role]).join('、')}`))}</div>
         <pre className="mt-2 whitespace-pre-wrap break-words text-xs">{planned.plan.prompt}</pre>
-        <Button type="button" variant="outline" onClick={() => void navigator.clipboard.writeText(planned.plan!.prompt)
-          .then(() => toast.success('已复制'), () => setError('无法写入剪贴板'))}>复制提示词</Button>
       </details> : <p role="status" className="text-sm text-muted-foreground">{planned.problem}</p>}
       <p className="text-xs text-muted-foreground">点击后仅将上方列出的参考图与提示词发送给 OpenAI，可能产生费用。</p>
-      <Button type="button" disabled={busy || !!editor || !planned.plan} onClick={() => void generate()}>{busy ? '处理中…' : '生成图片'}</Button>
-      {lastRun && state.history[0]?.id === lastRun && <div className="w-28">{thumb(state.history[0].result, '最新结果')}</div>}
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" disabled={busy || !!editor || !planned.plan} onClick={() => void generate()}>{busy ? '处理中…' : '生成图片'}</Button>
+        {planned.plan && <Button type="button" variant="outline" onClick={() => copyPrompt(planned.plan!.prompt)}>复制本次提示词</Button>}
+      </div>
+      {lastRun && state.history[0]?.id === lastRun && <div className="w-28">{thumb(state.history[0].result, '最新结果', () => showHistory(lastRun))}</div>}
     </section>
     <details className={panel}>
       <summary className="cursor-pointer font-semibold">合成台 2 的生成历史（{state.history.length}）</summary>
       {state.history.slice(0, historyLimit).map(item => <article key={item.id} className="space-y-2 rounded-lg border p-2">
         <p className="text-sm">{item.assetName} · v{item.version.number} · {new Date(item.createdAt).toLocaleString()}</p>
-        <div className="w-28">{thumb(item.result, '生成结果')}</div>
+        <div className="w-28">{thumb(item.result, '生成结果', () => showHistory(item.id))}</div>
         <div className="flex flex-wrap gap-2">
           <Button type="button" disabled={busy} variant="outline" onClick={() => { saveDraft(restoreStudio2Draft(item)); window.scrollTo({ top: 0 }) }}>还原表单</Button>
+          <Button type="button" variant="outline" onClick={() => copyPrompt(item.prompt)}>复制提示词</Button>
           <Button type="button" disabled={busy} variant="outline" onClick={() => void promote(() => readStudio2Image(item.result), item.version.body, item.id)}>保存为人物母版</Button>
         </div>
         <details className="text-xs"><summary className="cursor-pointer">查看当时的图片和提示词</summary>
-          <div className="mt-2 grid grid-cols-3 gap-1">{item.references.map(({ image }, i) => thumb(image, `图${i + 1}`))}</div>
+          <div className="mt-2 grid grid-cols-3 gap-1">{item.references.map(({ image, roles }, i) => thumb(image, `图${i + 1} · ${roles.map(role => STUDIO2_ROLE_LABELS[role]).join('、')}`))}</div>
           <p className="mt-2 text-muted-foreground">这里保留当时实际发送的内容。还原表单后，再生成使用当前规则。</p>
           <pre className="mt-2 whitespace-pre-wrap break-words">{item.prompt}</pre>
         </details>
@@ -366,6 +410,10 @@ function Studio2Page() {
       setGallery(undefined)
       void run(() => setReferencePhoto(target, item.dataUrl))
     }} />}
-    {preview && <AndroidImageViewer imageUrl={preview} open onOpenChange={open => { if (!open) setPreview('') }} />}
+    {preview && <AndroidImageViewer imageUrl={previewSrc ?? ''} open onOpenChange={open => { if (!open) setPreview(undefined) }}
+      albumKey={androidAlbumKey(previewRecord)}
+      loadStatus={!previewImage || previewSrc === '' ? '本机图片读取失败' : previewSrc === undefined ? '正在读取图片…' : undefined}
+      sequence={previewRecord ? { index: previewIndex, count: state.history.length, onStep: stepHistory,
+        onCopy: () => copyPrompt(previewRecord.prompt) } : undefined} />}
   </>
 }

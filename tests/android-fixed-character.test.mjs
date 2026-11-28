@@ -126,3 +126,49 @@ test('restoring legacy history requires matching sent pose evidence and never ov
   assert.equal(restoreStudio2Draft({ draft: { ...d, followPoseFraming: false }, references: sent }).followPoseFraming, false)
   assert.equal(restoreStudio2Draft({ draft: { ...d, followPoseFraming: true }, references: sent }).followPoseFraming, true)
 })
+
+test('a confirmed shape image is authoritative only for shape and leaves styling master first', () => {
+  const shape = ref('shape')
+  const selected = makeCharacterVersion({ master, identity: ref('identity'), shape, body: defaultBodyProfile(true) })
+  const d = draft({ changes: ['outfit', 'pose'], outfit: ref('flat-lay'), pose: ref('pose') })
+  const result = planFixedEdit(d, selected)
+  assert.deepEqual(result.references.map(x => [x.image.id, x.roles]), [
+    ['master', ['master']], ['identity', ['identity']], ['shape', ['shape']],
+    ['flat-lay', ['outfit']], ['pose', ['pose']],
+  ])
+  assert.match(result.prompt, /编辑图1中的同一人物/)
+  assert.match(result.prompt, /参考图2的脸型/)
+  assert.match(result.prompt, /图3在形体基准角色下.*唯一视觉基准/)
+  assert.match(result.prompt, /不以图1的衣服外轮廓推断身体/)
+  assert.match(result.prompt, /只采用图4的服装与配饰/)
+  assert.match(result.prompt, /从图5提取动作/)
+  assert.match(result.prompt, /镜头与构图沿用图1/)
+  assert.doesNotMatch(result.prompt, /7\.5 头身/)
+  shape.id = 'mutated'
+  assert.equal(selected.shape.id, 'shape')
+})
+
+test('same image is sent once with its separate roles, and keeps the pose framing reference', () => {
+  const img = ref('shared-identity-shape')
+  const another = { ...version, identity: img, shape: img }
+  const result = planFixedEdit(draft({ changes: ['pose'], pose: ref('pose'), followPoseFraming: true }), another)
+  assert.deepEqual(result.references.map(x => x.roles), [['master'], ['identity', 'shape'], ['pose']])
+  assert.match(result.prompt, /参考图2的脸型/)
+  assert.match(result.prompt, /图2在形体基准角色下/)
+  assert.match(result.prompt, /镜头与构图跟随图3/)
+  const explicitMaster = planFixedEdit(draft({ outfit: ref('outfit') }), { ...version, shape: master })
+  assert.deepEqual(explicitMaster.references[0].roles, ['master', 'identity', 'shape'])
+  assert.match(explicitMaster.prompt, /图1是身体形体的唯一视觉基准/)
+})
+
+test('adding a shape image never silently drops an existing reference or alters a prior version', () => {
+  const v1 = { ...version, identity: ref('identity') }
+  const v2 = makeCharacterVersion({ master: v1.master, identity: v1.identity, shape: ref('shape') },
+    { id: 'asset', name: 'same', description: '', versions: [v1] })
+  const d = draft({ changes: ['outfit', 'pose', 'background', 'style'], outfit: ref('outfit'), pose: ref('pose'),
+    extras: [{ kind: 'background', image: ref('bg') }, { kind: 'style', image: ref('style') }] })
+  assert.equal(planFixedEdit(d, v1).references.length, 6)
+  assert.throws(() => planFixedEdit(d, v2), /最多发送 6 张参考图/)
+  assert.equal(v1.shape, undefined)
+  assert.equal(v2.number, 2)
+})

@@ -43,15 +43,28 @@ export function AndroidSaveImage({ dataUrl, name = 'character.png', compact = fa
   </Button>
 }
 
-export function AndroidImageViewer({ imageUrl, open, onOpenChange, albumKey }: { imageUrl: string; open: boolean; onOpenChange: (open: boolean) => void; albumKey?: string }) {
+export function AndroidImageViewer({ imageUrl, open, onOpenChange, albumKey, sequence, loadStatus }: {
+  imageUrl: string; open: boolean; onOpenChange: (open: boolean) => void; albumKey?: string
+  sequence?: { index: number; count: number; onStep: (direction: -1 | 1) => void; onCopy: () => void }
+  loadStatus?: string
+}) {
   return <Dialog open={open} onOpenChange={onOpenChange}>
     <DialogContent aria-describedby={undefined} showCloseButton={false} className="flex h-[90dvh] w-[96vw] max-w-none flex-col gap-3 p-3 sm:max-w-6xl">
       <div className="flex flex-wrap items-center gap-2">
         <DialogTitle className="mr-auto">图片预览</DialogTitle>
-        <AndroidSaveImage dataUrl={imageUrl} albumKey={albumKey} />
+        <AndroidSaveImage key={albumKey} dataUrl={imageUrl} albumKey={albumKey} />
         <DialogClose asChild><Button variant="ghost" size="icon" className="min-h-11 min-w-11" aria-label="关闭图片预览"><XIcon className="size-4" /></Button></DialogClose>
       </div>
-      <ZoomViewport imageUrl={isAndroidLocalImage(imageUrl) ? imageUrl : ''} className="min-h-0 flex-1" />
+      {sequence && <div className="flex shrink-0 flex-wrap items-center justify-center gap-2" aria-label="历史图片切换">
+        <Button type="button" size="sm" variant="outline" className="min-h-11"
+          disabled={sequence.index === 0} onClick={() => sequence.onStep(-1)}>上一张</Button>
+        <span className="text-sm tabular-nums" aria-live="polite">{sequence.index + 1} / {sequence.count}</span>
+        <Button type="button" size="sm" variant="outline" className="min-h-11"
+          disabled={sequence.index >= sequence.count - 1} onClick={() => sequence.onStep(1)}>下一张</Button>
+        <Button type="button" size="sm" variant="outline" className="min-h-11" onClick={sequence.onCopy}>复制提示词</Button>
+      </div>}
+      {loadStatus ? <p role="status" className="flex flex-1 items-center justify-center text-sm text-muted-foreground">{loadStatus}</p>
+        : <ZoomViewport imageUrl={isAndroidLocalImage(imageUrl) ? imageUrl : ''} onStepImage={sequence?.onStep} className="min-h-0 flex-1" />}
     </DialogContent>
   </Dialog>
 }

@@ -11,6 +11,7 @@ export interface ZoomViewportProps {
   contentHeight?: number
   resetKey?: string | number
   className?: string
+  onStepImage?: (direction: -1 | 1) => void
 }
 
 /** Zoom is relative to fit, so 100% always shows the complete image. */
@@ -18,7 +19,7 @@ export function ZoomViewport(props: ZoomViewportProps) {
   return <ZoomSurface key={`${props.imageUrl}|${props.resetKey}|${props.contentWidth}|${props.contentHeight}`} {...props} />
 }
 
-function ZoomSurface({ imageUrl, alt = '图片预览', children, contentWidth = 1000, contentHeight = 1400, className }: ZoomViewportProps) {
+function ZoomSurface({ imageUrl, alt = '图片预览', children, contentWidth = 1000, contentHeight = 1400, className, onStepImage }: ZoomViewportProps) {
   const viewport = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ width: 1, height: 1 })
   const [natural, setNatural] = useState({ width: contentWidth, height: contentHeight })
@@ -26,6 +27,7 @@ function ZoomSurface({ imageUrl, alt = '图片预览', children, contentWidth = 
   const [imageFailed, setImageFailed] = useState(false)
   const current = useRef(view)
   const pointers = useRef(new Map<number, { x: number; y: number }>())
+  const swipe = useRef<{ id: number; x: number; y: number } | null>(null)
   const previous = useRef<{ x: number; y: number; distance: number } | null>(null)
   const fit = Math.min(size.width / natural.width, size.height / natural.height)
   const clamp = (zoom: number, x: number, y: number) => {
@@ -34,7 +36,7 @@ function ZoomSurface({ imageUrl, alt = '图片预览', children, contentWidth = 
     return { zoom, x: Math.max(-maxX, Math.min(maxX, x)), y: Math.max(-maxY, Math.min(maxY, y)) }
   }
   const update = (next: typeof view) => { current.current = next; setView(next) }
-  const reset = () => { pointers.current.clear(); previous.current = null; update({ zoom: 1, x: 0, y: 0 }) }
+  const reset = () => { swipe.current = null; pointers.current.clear(); previous.current = null; update({ zoom: 1, x: 0, y: 0 }) }
   const zoomAt = (zoom: number, x = 0, y = 0) => {
     const old = current.current
     const nextZoom = Math.max(1, Math.min(8, zoom))
@@ -77,7 +79,7 @@ function ZoomSurface({ imageUrl, alt = '图片预览', children, contentWidth = 
       <Button type="button" variant="outline" className="min-h-11 min-w-11" aria-label="放大图片" disabled={view.zoom >= 8} onClick={() => zoomAt(current.current.zoom * 1.25)}><PlusIcon className="size-4" /></Button>
       <Button type="button" variant="outline" className="min-h-11" onClick={reset}><RotateCcwIcon className="size-4" />适应窗口</Button>
     </div>
-    <div ref={viewport} tabIndex={0} role="region" aria-label={`${alt}；加减键缩放，方向键移动，0 键复位`}
+    <div ref={viewport} tabIndex={0} role="region" aria-label={`${alt}；加减键缩放，${onStepImage ? '适应窗口时左右键切图，放大后方向键移动' : '方向键移动'}，0 键复位`}
       className="relative min-h-0 flex-1 overflow-hidden rounded-lg bg-muted/60 outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring"
       style={{ touchAction: 'none', cursor: view.zoom > 1 ? 'grab' : 'default' }}
       onKeyDown={(e) => {
@@ -85,12 +87,19 @@ function ZoomSurface({ imageUrl, alt = '图片预览', children, contentWidth = 
         if (e.key === '+' || e.key === '=') { e.preventDefault(); zoomAt(current.current.zoom * 1.25) }
         if (e.key === '-') { e.preventDefault(); zoomAt(current.current.zoom / 1.25) }
         if (e.key === '0' || e.key === 'Home') { e.preventDefault(); reset() }
+        if (onStepImage && current.current.zoom === 1 && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+          e.preventDefault()
+          onStepImage(e.key === 'ArrowLeft' ? -1 : 1)
+          return
+        }
         const delta: Record<string, [number, number]> = { ArrowLeft: [40, 0], ArrowRight: [-40, 0], ArrowUp: [0, 40], ArrowDown: [0, -40] }
         if (delta[e.key] && current.current.zoom > 1) { e.preventDefault(); e.stopPropagation(); const [x, y] = delta[e.key]; update(clamp(current.current.zoom, current.current.x + x, current.current.y + y)) }
       }}
       onPointerDown={(e) => {
         if (e.button !== 0) return
         e.currentTarget.focus(); e.currentTarget.setPointerCapture(e.pointerId)
+        swipe.current = onStepImage && e.pointerType === 'touch' && current.current.zoom === 1 && pointers.current.size === 0
+          ? { id: e.pointerId, x: e.clientX, y: e.clientY } : null
         pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY }); previous.current = gesture()
       }}
       onPointerMove={(e) => {
@@ -104,9 +113,16 @@ function ZoomSurface({ imageUrl, alt = '图片预览', children, contentWidth = 
         }
         previous.current = next
       }}
-      onPointerUp={(e) => { pointers.current.delete(e.pointerId); previous.current = gesture() }}
-      onPointerCancel={(e) => { pointers.current.delete(e.pointerId); previous.current = gesture() }}
-      onLostPointerCapture={(e) => { pointers.current.delete(e.pointerId); previous.current = gesture() }}>
+      onPointerUp={(e) => {
+        const start = swipe.current
+        swipe.current = null
+        pointers.current.delete(e.pointerId); previous.current = gesture()
+        if (!start || start.id !== e.pointerId || current.current.zoom !== 1) return
+        const dx = e.clientX - start.x, dy = e.clientY - start.y
+        if (Math.abs(dx) >= 55 && Math.abs(dx) > Math.abs(dy) * 1.4) onStepImage?.(dx < 0 ? 1 : -1)
+      }}
+      onPointerCancel={(e) => { swipe.current = null; pointers.current.delete(e.pointerId); previous.current = gesture() }}
+      onLostPointerCapture={(e) => { swipe.current = null; pointers.current.delete(e.pointerId); previous.current = gesture() }}>
       <div className="pointer-events-none absolute top-1/2 left-1/2 origin-center select-none" style={{ width: natural.width, height: natural.height, transform: `translate(-50%, -50%) translate(${view.x}px, ${view.y}px) scale(${fit * view.zoom})` }}>
         {children ?? (imageUrl && !imageFailed && <img src={imageUrl} alt={alt} draggable={false} className="h-full w-full object-contain" onError={() => setImageFailed(true)} onLoad={(e) => { setNatural({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight }); reset() }} />)}
       </div>
@@ -115,6 +131,6 @@ function ZoomSurface({ imageUrl, alt = '图片预览', children, contentWidth = 
         <Button type="button" variant="outline" className="min-h-11" onClick={() => { setImageFailed(false); viewport.current?.focus() }}>重新加载图片</Button>
       </div>}
     </div>
-    <p className="shrink-0 text-center text-xs text-muted-foreground">滚轮或双指缩放 · 放大后拖动 · 100% 为适应窗口</p>
+    <p className="shrink-0 text-center text-xs text-muted-foreground">{onStepImage ? '适应窗口时左右滑动切图 · 双指缩放后可拖动' : '滚轮或双指缩放 · 放大后拖动 · 100% 为适应窗口'}</p>
   </div>
 }

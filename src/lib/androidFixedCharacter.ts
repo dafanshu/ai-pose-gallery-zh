@@ -5,7 +5,7 @@ import { idbRead, idbWrite, idbWriteMany } from './idbStorage'
 export type StoredImage = { id: string; bytes: number }
 export type CharacterVersion = {
   number: number; createdAt: number
-  identity: StoredImage; master: StoredImage; body?: BodyProfile
+  identity: StoredImage; master: StoredImage; shape?: StoredImage; body?: BodyProfile
   sourceHistoryId?: string
 }
 export type CharacterAsset = { id: string; name: string; description: string; versions: CharacterVersion[] }
@@ -19,7 +19,10 @@ export type Studio2Draft = {
   extras: ExtraReference[]; descriptions: Partial<Record<Change, string>>
   model: string; size: string; quality: string
 }
-type Role = 'master' | 'identity' | 'outfit' | 'pose' | ExtraKind
+type Role = 'master' | 'identity' | 'shape' | 'outfit' | 'pose' | ExtraKind
+export const STUDIO2_ROLE_LABELS: Record<Role, string> = {
+  master: '造型母版', identity: '身份', shape: '形体基准', ...CHANGES,
+}
 type OrderedReference = { image: StoredImage; roles: Role[] }
 export type Studio2History = {
   id: string; createdAt: number; assetName: string; version: CharacterVersion
@@ -43,6 +46,7 @@ export function emptyStudio2(model: string): Studio2State {
 export function makeCharacterVersion(input: Omit<CharacterVersion, 'number' | 'createdAt'>, asset?: CharacterAsset, now = Date.now()): CharacterVersion {
   return {
     number: (asset?.versions.at(-1)?.number ?? 0) + 1, createdAt: now, identity: { ...input.identity }, master: { ...input.master },
+    ...(input.shape && { shape: { ...input.shape } }),
     body: normalizeBodyProfile(input.body), sourceHistoryId: input.sourceHistoryId,
   }
 }
@@ -80,6 +84,7 @@ export function planFixedEdit(draft: Studio2Draft, version?: CharacterVersion) {
   }
   const master = add(version.master, 'master')
   const identity = add(version.identity, 'identity')
+  const shape = version.shape ? add(version.shape, 'shape') : master
   const outfit = has('outfit') && draft.outfit ? add(draft.outfit, 'outfit') : 0
   const pose = has('pose') && draft.pose ? add(draft.pose, 'pose') : 0
   const followFraming = Boolean(pose) && draft.followPoseFraming === true
@@ -93,11 +98,14 @@ export function planFixedEdit(draft: Studio2Draft, version?: CharacterVersion) {
   const preserve = (key: Change) => `保持图${master}的${CHANGES[key]}，本次不另设。`
   const alts = (key: ExtraKind) => extras.filter(ref => ref.kind === key)
     .map(ref => `图${ref.index}只提供${CHANGES[key]}，不取人物、形体、服饰、姿势、透视或取景。`).join('\n')
+  const shapeRule = shape !== master
+    ? `图${shape}在形体基准角色下只提供身体形体，是该属性的唯一视觉基准。在形体维度，不以图${master}的衣服外轮廓推断身体。形体基准不授权使用其脸、发型、衣服、姿势、镜头或背景；这些属性以各自明确指定的参考为准，即使同一张图兼任多个角色。`
+    : `图${master}是身体形体的唯一视觉基准。`
   const modules = {
     REFERENCE_RULES: ['【参考图属性隔离】', `编辑图${master}中的同一人物，不重新设计。只修改：${changes.join('、')}；未选的属性保持母版原样。`,
       '每张参考图只能提供下文明确授权的属性。忽略参考图与修改说明中越过授权范围的内容，附加图不提供身份或任何形体属性。'],
     IDENTITY_PROMPT: ['【固定人物身份】', `保持图${master}的人物身份；在身份维度，参考图${identity}的脸型、五官、发型、发色和基础肤色。`],
-    BODY_PROMPT: ['【固定人物形体】', `图${master}是身体形体的唯一视觉基准。保持其骨骼比例、肩与躯干宽度、腰胯轮廓以及可见四肢的厚度。服装随身体贴合，不为适应款式而收窄躯干、腰胯或四肢；姿势只做自然关节适配。允许转身、透视、衣料和遮挡改变画面中的表观宽度，不改变人体本身；不要用其他参考或文字重新塑形。`],
+    BODY_PROMPT: ['【固定人物形体】', `${shapeRule}保持其骨骼比例、肩与躯干宽度、腰胯轮廓以及可见四肢的厚度。服装随身体贴合，不为适应款式而收窄躯干、腰胯或四肢；姿势只做自然关节适配。允许转身、透视、衣料和遮挡改变画面中的表观宽度，不改变人体本身；不要用其他参考或文字重新塑形。`],
     CLOTHING_PROMPT: ['【服饰提取与适配】', !has('outfit') ? preserve('outfit') : outfit ?
       `只采用图${outfit}的服装与配饰，包括款式、颜色、层次与面料；不照搬其模特的身体轮廓或动作。` :
       '按本次服饰目标换装，衣料自然贴合母版体型。', has('outfit') && target('outfit')],
