@@ -1,4 +1,5 @@
 import { useRef, useState, type MouseEvent } from 'react'
+import { AndroidGalleryDialog } from '@/components/studio/AndroidGalleryDialog'
 import { AndroidSaveImage } from '@/components/studio/AndroidStudioUi'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
@@ -10,6 +11,7 @@ export function AndroidHeadEdit({ base, model, onClose }: { base: string; model:
   const [anchor, setAnchor] = useState<Point>()
   const [corner, setCorner] = useState<Point>()
   const [reference, setReference] = useState('')
+  const [portraitLibraryOpen, setPortraitLibraryOpen] = useState(false)
   const [consent, setConsent] = useState(false)
   const [result, setResult] = useState('')
   const [showResult, setShowResult] = useState(false)
@@ -47,14 +49,16 @@ export function AndroidHeadEdit({ base, model, onClose }: { base: string; model:
       if (pixels && !headBounds(anchor, point, pixels)) setError('请框住头部和颈部接缝，选区不要小到看不清，也不要包含躯干。')
     }
   }
+  const applyReference = (dataUrl: string) => {
+    setReference(dataUrl)
+    setConsent(false)
+    setResult('')
+    setShowResult(false)
+    setError('')
+  }
   const chooseReference = () => run(async () => {
     const picked = await androidStudio.pickImage()
-    if (!('cancelled' in picked)) {
-      setReference(picked.dataUrl)
-      setConsent(false)
-      setResult('')
-      setShowResult(false)
-    }
+    if (!('cancelled' in picked)) applyReference(picked.dataUrl)
   })
   const generate = () => {
     if (!pixels || !box || !size || !reference || !consent || tooLarge || !base.startsWith('data:image/png;base64,')) return
@@ -87,7 +91,8 @@ export function AndroidHeadEdit({ base, model, onClose }: { base: string; model:
       {((pixels && !size) || tooLarge) && <p role="status" className="text-sm">此版本仅支持常用尺寸（1024×1024、1024×1536、1536×1024）且不超过 5 MiB 的 PNG 底图。</p>}
       <div className="flex flex-wrap items-center gap-2">
         <Button type="button" variant="outline" disabled={busy} onClick={resetSelection}>重新框选</Button>
-        <Button type="button" variant="outline" disabled={busy} onClick={() => void chooseReference()}>{reference ? '更换头部参考' : '选择头部参考'}</Button>
+        <Button type="button" variant="outline" disabled={busy} onClick={() => void chooseReference()}>从相册或文件选择</Button>
+        <Button type="button" variant="outline" disabled={busy} onClick={() => setPortraitLibraryOpen(true)}>从人像资源库选择</Button>
         {reference && <img src={reference} alt="头部参考" className="size-12 rounded object-contain" />}
       </div>
       <label className="flex min-h-11 items-center gap-2 text-sm">
@@ -103,6 +108,11 @@ export function AndroidHeadEdit({ base, model, onClose }: { base: string; model:
           {!busy && <AndroidSaveImage dataUrl={result} name="character-head-edit.png" />}</>}
         <Button type="button" variant="outline" disabled={busy} onClick={onClose}>关闭</Button>
       </div>
+      {portraitLibraryOpen && <AndroidGalleryDialog slot="portrait" onClose={() => setPortraitLibraryOpen(false)}
+        onSelect={item => {
+          applyReference(item.dataUrl)
+          setPortraitLibraryOpen(false)
+        }} />}
     </DialogContent>
   </Dialog>
 }
