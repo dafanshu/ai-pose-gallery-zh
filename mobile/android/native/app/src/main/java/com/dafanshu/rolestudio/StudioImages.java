@@ -13,6 +13,7 @@ import android.util.Base64;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.util.Arrays;
+import java.util.UUID;
 
 final class StudioImages {
     static final int MAX_REFERENCE_BYTES = 5 * 1024 * 1024;
@@ -156,10 +157,22 @@ final class StudioImages {
         return (hint.isEmpty() ? "role-studio-" + System.currentTimeMillis() : hint) + ".png";
     }
 
+    // MediaStore only tries a limited number of variants for a repeated display name.
+    static String albumFileName(String name) {
+        String stem = pngName(name).replaceFirst("\\.png$", "").replaceFirst("[ .]+$", "");
+        return stem + "-" + UUID.randomUUID() + ".png";
+    }
+
+    static final class InvalidAlbumImage extends IOException {
+        InvalidAlbumImage() { super("Invalid image for album export"); }
+    }
+
     static void save(ContentResolver resolver, String dataUrl, String name) throws IOException {
         String prefix = "data:image/png;base64,";
-        if (dataUrl == null || !dataUrl.startsWith(prefix)) throw new IllegalArgumentException("Only PNG results can be saved");
-        byte[] bytes = outputPng(dataUrl.substring(prefix.length()));
+        if (dataUrl == null || !dataUrl.startsWith(prefix)) throw new InvalidAlbumImage();
+        byte[] bytes;
+        try { bytes = outputPng(dataUrl.substring(prefix.length())); }
+        catch (IllegalArgumentException failure) { throw new InvalidAlbumImage(); }
         Uri target = resolver.insert(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), imageValues(name));
         if (target == null) throw new IOException("Album unavailable");
         try {
@@ -178,7 +191,7 @@ final class StudioImages {
 
     private static ContentValues imageValues(String name) {
         var values = new ContentValues();
-        values.put(MediaStore.Images.Media.DISPLAY_NAME, pngName(name));
+        values.put(MediaStore.Images.Media.DISPLAY_NAME, albumFileName(name));
         values.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
         values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/RoleStudio");
         values.put(MediaStore.Images.Media.IS_PENDING, 1);

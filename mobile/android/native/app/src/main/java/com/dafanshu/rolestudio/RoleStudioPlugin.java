@@ -529,7 +529,9 @@ public final class RoleStudioPlugin extends Plugin {
         String image = call.getString("dataUrl"), name = call.getString("name");
         IO.execute(() -> {
             try { StudioImages.save(getContext().getContentResolver(), image, name); call.resolve(); }
-            catch (Exception failure) { call.reject("未能把 PNG 保存到相册。请检查图片或本机存储空间。", "IMAGE_SAVE"); }
+            catch (StudioImages.InvalidAlbumImage failure) { call.reject("本机图片不是有效的 PNG，无法保存到相册。", "IMAGE_SAVE_INVALID"); }
+            catch (SecurityException failure) { call.reject("系统拒绝写入相册。请检查系统的存储访问限制。", "IMAGE_SAVE_DENIED"); }
+            catch (Exception failure) { call.reject("系统未能写入相册。请检查剩余存储空间，稍后重试。", "IMAGE_SAVE_STORAGE"); }
         });
     }
 

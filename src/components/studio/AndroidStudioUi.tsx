@@ -29,7 +29,14 @@ export function AndroidSaveImage({ dataUrl, name = 'character.png', compact = fa
       await androidStudio.saveImage({ dataUrl, name })
       androidAlbumMarks.mark(albumKey)
       toast.success('图片已保存到相册')
-    } catch { toast.error('保存失败，请检查相册权限后重试') }
+    } catch (failure) {
+      const code = (failure as { code?: unknown } | null)?.code
+      const message = code === 'IMAGE_SAVE_INVALID' ? '本机图片不是有效的 PNG，无法保存到相册'
+        : code === 'IMAGE_SAVE_DENIED' ? '系统拒绝写入相册，请检查系统的存储访问限制'
+        : code === 'IMAGE_SAVE_STORAGE' ? '系统未能写入相册，请检查剩余存储空间后重试'
+        : '未能保存到相册，请重试'
+      toast.error(message)
+    }
     finally { pending.current = false; setSaving(false) }
   }
   return <Button type="button" variant={saved ? 'secondary' : 'outline'} size="sm"
