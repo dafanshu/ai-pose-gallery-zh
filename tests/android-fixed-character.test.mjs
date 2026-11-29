@@ -172,3 +172,105 @@ test('adding a shape image never silently drops an existing reference or alters 
   assert.equal(v1.shape, undefined)
   assert.equal(v2.number, 2)
 })
+
+test('style-only changes the outfit without sending or referencing the local outfit image or earlier outfit goal', () => {
+  const outfit = { ...ref('ghost-mannequin', 9 * 1024 ** 2), fileName: 'private.jpg' }
+  const d = draft({ outfit, outfitMode: 'style-only', outfitStyle: '  高腰水洗蓝牛仔喇叭裤，明线缝制  ',
+    descriptions: { outfit: '上次按图换装的说明' } })
+  const { references, modules, prompt } = planFixedEdit(d, version)
+  assert.deepEqual(references, [{ image: master, roles: ['master', 'identity'] }])
+  assert.ok(modules.CLOTHING_PROMPT.includes('款式描述：高腰水洗蓝牛仔喇叭裤，明线缝制'))
+  assert.match(prompt, /不改变骨盆、膝位或腿长/)
+  assert.match(prompt, /保持图1的动作/)
+  assert.match(prompt, /镜头与构图沿用图1/)
+  assert.doesNotMatch(prompt, /图2|上次按图换装的说明|ghost-mannequin|private.jpg/)
+  assert.deepEqual(planFixedEdit({ ...d, outfit: undefined }, version), { references, modules, prompt })
+})
+
+test('style-only requires explicit text and refuses to send the same outfit image under another active role', () => {
+  const outfit = ref('outfit')
+  const d = draft({ outfit, outfitMode: 'style-only', outfitStyle: '  ', descriptions: { outfit: '旧款式不得自动采用' } })
+  assert.throws(() => planFixedEdit(d, version), /请先填写款式描述/)
+  const valid = { ...d, outfitStyle: '喇叭裤' }
+  assert.throws(() => planFixedEdit(valid, { ...version, shape: outfit }), /重复引用/)
+  assert.throws(() => planFixedEdit({ ...valid, changes: ['outfit', 'pose'], pose: outfit }, version), /重复引用/)
+  assert.throws(() => planFixedEdit({ ...valid, changes: ['outfit', 'light'], extras: [{ kind: 'light', image: outfit }] }, version), /重复引用/)
+  assert.doesNotThrow(() => planFixedEdit({ ...valid, pose: outfit }, version))
+})
+
+test('style-only restores from history, renumbers other active roles, and does not alter legacy modes', () => {
+  const outfit = ref('outfit')
+  const legacy = draft({ outfit, changes: ['outfit', 'pose'],
+    pose: ref('pose'), followPoseFraming: true, descriptions: { outfit: '外套' } })
+  const standard = planFixedEdit(legacy, version)
+  const d = { ...legacy, outfitMode: 'style-only', outfitStyle: '牛仔裤' }
+  const current = planFixedEdit(d, version)
+  const restored = restoreStudio2Draft(JSON.parse(JSON.stringify({ draft: d, references: current.references })))
+  assert.deepEqual(restored, d)
+  assert.deepEqual(planFixedEdit(restored, version), current)
+  assert.deepEqual(planFixedEdit({ ...restored, outfitMode: 'image' }, version), standard)
+  assert.deepEqual(current.references.map(({ image }) => image.id), ['master', 'pose'])
+  assert.match(current.prompt, /从图2提取动作/)
+  assert.match(current.prompt, /镜头与构图跟随图2/)
+  const poseOnly = planFixedEdit({ ...restored, changes: ['pose'], pose: outfit }, version)
+  assert.match(poseOnly.prompt, /保持图1的服饰与配饰/)
+  assert.doesNotMatch(poseOnly.prompt, /牛仔裤/)
+})
+
+test('combined edit blocks the reported conflict before building a request and preserves a valid outfit-only draft', () => {
+  const outfit = ref('outfit')
+  const notes = '只换服饰。保留母本的站姿、机位、取景、胯宽、大腿体量和膝盖位置。借用参考图的高腰、牛仔材质、缝线和喇叭剪裁，不复制参考图撑出的身材。裤管按母本膝位自然向下放开。'
+  const combined = draft({ changes: ['outfit', 'pose', 'background'], outfit, pose: ref('pose'),
+    descriptions: { outfit: notes, background: '背景改成户外美丽的风景' } })
+  assert.throws(() => planFixedEdit(combined, version), /服饰说明要求只换衣或保留原动作/)
+  for (const outfitNotes of ['沿用母本的站姿', '不要改动作', '保持图 1 的动作', 'Only change the outfit.']) {
+    assert.throws(() => planFixedEdit({ ...combined, descriptions: { ...combined.descriptions, outfit: outfitNotes } }, version), /保留原动作/)
+  }
+  const onlyOutfit = planFixedEdit({ ...combined, changes: ['outfit'] }, version)
+  assert.match(onlyOutfit.prompt, /本项修改目标：只换服饰。保留母本的站姿/)
+  assert.doesNotMatch(onlyOutfit.prompt, /组合编辑/)
+})
+
+test('combined edit separates fixed body from target joints and allows clothing fit and framing notes', () => {
+  const d = draft({ changes: ['outfit', 'pose', 'background'], outfit: ref('outfit'), pose: ref('pose'),
+    descriptions: { outfit: '只换服装面料。高腰水洗牛仔。保留母本机位、胯宽和大腿体量。不要复制服饰模特动作。',
+      background: '户外风景' } })
+  const selected = { ...version, shape: ref('shape') }
+  const { modules, references, prompt } = planFixedEdit(d, selected)
+  assert.deepEqual(references.map(ref => ref.image.id), ['master', 'shape', 'outfit', 'pose'])
+  assert.match(prompt, /先在图2的固定身体结构上落实目标动作/)
+  assert.match(prompt, /图4是动作的视觉来源.*不回退到母版原动作/)
+  assert.ok(modules.CLOTHING_PROMPT.some(x => /不沿用母版原动作里的关节画面坐标/.test(x)))
+  assert.match(prompt, /镜头与构图沿用图1/)
+  assert.match(prompt, /户外风景/)
+  assert.deepEqual(d.changes, ['outfit', 'pose', 'background'])
+})
+
+test('combined text-only outfit checks only the text actually sent and keeps the selected pose', () => {
+  const d = draft({ changes: ['outfit', 'pose'], outfit: ref('not-sent'), outfitMode: 'style-only',
+    outfitStyle: '蓝色长袖针织衫。高腰直筒牛仔裤。保留缝线和剪裁。', descriptions: { outfit: '只换服饰。保持母本站姿', pose: '右手扶墙' } })
+  const { prompt, references } = planFixedEdit(d, version)
+  assert.deepEqual(references.map(ref => ref.image.id), ['master'])
+  assert.match(prompt, /落实下方动作目标.*不回退到母版原动作/)
+  assert.match(prompt, /右手扶墙/)
+  assert.doesNotMatch(prompt, /保持母本站姿/)
+  assert.throws(() => planFixedEdit({ ...d, outfitStyle: '深蓝牛仔裤。保留母版的站姿。' }, version), /保留原动作/)
+})
+
+test('unseen garment surfaces are completed only inside the selected framing, using the active garment source', () => {
+  const pose = ref('rear-pose')
+  const outfit = ref('front-only-outfit')
+  const combo = draft({ changes: ['outfit', 'pose'], outfit, pose, followPoseFraming: true })
+  const image = planFixedEdit(combo, version)
+  assert.equal(image.references.length, 3)
+  assert.ok(image.modules.CLOTHING_PROMPT.some(x => /新视角衣物补全.*延续图2的服装.*不透明衣料.*不凭空增加开口、镂空、透视或露肤.*不为展示衣物改变动作、体型或取景/.test(x)))
+  assert.match(image.prompt, /镜头与构图跟随图3.*半身不补全全身/)
+  const keep = planFixedEdit({ ...combo, changes: ['pose'] }, version)
+  assert.match(keep.prompt, /保持图1的服饰与配饰/)
+  assert.match(keep.prompt, /新视角衣物补全.*延续图1的原服装/)
+  const text = planFixedEdit({ ...combo, outfitMode: 'style-only', outfitStyle: '蓝色长袖上衣' }, version)
+  assert.deepEqual(text.references.map(x => x.image.id), ['master', 'rear-pose'])
+  assert.match(text.prompt, /新视角衣物补全.*延续已指定的服装/)
+  const still = planFixedEdit({ ...combo, changes: ['outfit'] }, version)
+  assert.doesNotMatch(still.prompt, /新视角衣物补全/)
+})

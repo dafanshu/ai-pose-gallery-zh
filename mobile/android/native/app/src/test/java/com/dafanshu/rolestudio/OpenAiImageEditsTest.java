@@ -2,6 +2,10 @@ package com.dafanshu.rolestudio;
 
 import java.util.Collections;
 import okhttp3.Request;
+import okhttp3.Protocol;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
+import org.json.JSONObject;
 import okio.Buffer;
 import org.junit.Test;
 import static org.junit.Assert.*;
@@ -35,5 +39,51 @@ public class OpenAiImageEditsTest {
         assertFalse(OpenAiImageEdits.validForm("gpt-image-2", " ", "auto", "high"));
         assertFalse(OpenAiImageEdits.validForm("gpt-image-2", "prompt", "4096x4096", "high"));
         assertFalse(OpenAiImageEdits.validForm("gpt-image-2", "prompt", "auto", "max"));
+    }
+
+    private Response errorResponse(int status, String body, String requestId) {
+        return new Response.Builder().request(new Request.Builder().url("https://api.openai.com/v1/images/edits").build())
+            .protocol(Protocol.HTTP_1_1).code(status).message("Error").header("x-request-id", requestId)
+            .body(ResponseBody.create(body, null)).build();
+    }
+
+    @Test public void http400PreservesSupplierDetailsAndRequestIdWithoutRetrying() throws Exception {
+        var json = new JSONObject().put("error", new JSONObject().put("message", "The supplied reference image could not be decoded.")
+            .put("code", "invalid_image").put("type", "invalid_request_error").put("param", "image[2]"));
+        try (var response = errorResponse(400, json.toString(), "req_fixture")) {
+            var failure = OpenAiImageEdits.httpFailure(response, "private-test-key", "private prompt");
+            assertEquals("OPENAI_HTTP_400", failure.code);
+            assertTrue(failure.getMessage().contains("供应商原文：The supplied reference image could not be decoded."));
+            assertTrue(failure.getMessage().contains("code：invalid_image"));
+            assertTrue(failure.getMessage().contains("type：invalid_request_error"));
+            assertTrue(failure.getMessage().contains("param：image[2]"));
+            assertTrue(failure.getMessage().contains("Request ID：req_fixture"));
+            assertTrue(failure.getMessage().contains("未自动重试"));
+        }
+    }
+
+    @Test public void supplierDiagnosticsDoNotEchoCredentialsFullPromptOrImageData() throws Exception {
+        String secret = "private-fixture-key", prompt = "private character description and prompt";
+        String image = "data:image/png;base64,ZXhhbXBsZQ==";
+        var json = new JSONObject().put("error", new JSONObject()
+            .put("message", "Error " + secret + " Bearer another-token " + prompt + " " + image)
+            .put("param", secret).put("code", "policy_code"));
+        try (var response = errorResponse(403, json.toString(), secret)) {
+            String msg = OpenAiImageEdits.httpFailure(response, secret, prompt).getMessage();
+            for (String excluded : new String[]{secret, "another-token", prompt, image}) assertFalse(msg.contains(excluded));
+            assertTrue(msg.contains("code：policy_code"));
+        }
+    }
+
+    @Test public void nonJsonAndOversizeErrorsDoNotInventOrEchoDetails() throws Exception {
+        for (String body : new String[]{"<html>private gateway page</html>", "private".repeat(1400), "{\"error\":{\"message\":true}}"}) {
+            try (var response = errorResponse(400, body, "req_available")) {
+                String msg = OpenAiImageEdits.httpFailure(response, "key", "prompt").getMessage();
+                assertTrue(msg.contains("HTTP 400"));
+                assertTrue(msg.contains("供应商未提供可显示的错误详情"));
+                assertTrue(msg.contains("req_available"));
+                assertFalse(msg.contains("private"));
+            }
+        }
     }
 }

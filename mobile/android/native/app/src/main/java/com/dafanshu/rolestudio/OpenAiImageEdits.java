@@ -13,6 +13,7 @@ import okhttp3.MultipartBody;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
+import okhttp3.Response;
 import okio.BufferedSink;
 import org.json.JSONObject;
 
@@ -20,6 +21,7 @@ final class OpenAiImageEdits {
     private static final String ENDPOINT = "https://api.openai.com/v1/images/edits";
     static final int MAX_REFERENCES = 6;
     static final int MAX_TOTAL_REFERENCE_BYTES = 24 * 1024 * 1024;
+    private static final int MAX_ERROR_BYTES = 8192;
     private static final int MAX_RESPONSE_BYTES = 24 * 1024 * 1024;
     private static final List<String> MODELS = Arrays.asList("gpt-image-2.6-flare", "gpt-image-2.6-sunburst", "gpt-image-2");
     private static final List<String> SIZES = Arrays.asList("auto", "1024x1024", "1024x1536", "1536x1024");
@@ -65,7 +67,7 @@ final class OpenAiImageEdits {
         var request = buildRequest(apiKey, model, prompt, size, quality, images);
         try (var response = CLIENT.newCall(request).execute()) {
             int status = response.code();
-            if (status < 200 || status >= 300) throw httpFailure(status);
+            if (status < 200 || status >= 300) throw httpFailure(response, apiKey, prompt);
             var body = response.body();
             if (body == null || body.contentLength() > MAX_RESPONSE_BYTES) throw badResponse();
             try {
@@ -93,14 +95,50 @@ final class OpenAiImageEdits {
         }
     }
 
-    private static Failure httpFailure(int status) {
-        String message;
-        if (status >= 300 && status < 400) message = "OpenAI 返回重定向，已拒绝跳转。";
-        else if (status == 401 || status == 403) message = "请检查本机保存的 API Key、模型访问权限和地区支持。";
-        else if (status == 429) message = "请检查 API 额度或限流。";
-        else if (status >= 500) message = "服务端异常，提交结果可能未知；重试前请核对用量。";
-        else message = "请核对所选模型、尺寸、质量、参考图和内容要求。";
-        return new Failure("OPENAI_HTTP_" + status, "OpenAI 返回 HTTP " + status + "。" + message + " 未自动重试。");
+    static Failure httpFailure(Response response, String apiKey, String prompt) {
+        int status = response.code();
+        var message = new StringBuilder("OpenAI 返回 HTTP ").append(status).append("。");
+        boolean detailed = false;
+        try (var body = response.body() == null ? null : response.peekBody(MAX_ERROR_BYTES + 1L)) {
+            if (body != null && body.contentLength() <= MAX_ERROR_BYTES) {
+                var error = new JSONObject(body.string()).optJSONObject("error");
+                if (error != null) {
+                    String detail = safeErrorMessage(error.opt("message"), apiKey, prompt);
+                    if (!detail.isEmpty()) { message.append("\n供应商原文：").append(detail); detailed = true; }
+                    for (String field : new String[]{"code", "type", "param"}) {
+                        detailed |= appendDiagnostic(message, field, error.opt(field), apiKey, prompt);
+                    }
+                }
+            }
+        } catch (IOException | org.json.JSONException ignored) {
+            // Keep the HTTP status even if its optional details are missing, oversize, or unreadable.
+        }
+        if (!detailed) message.append("\n供应商未提供可显示的错误详情。");
+        appendDiagnostic(message, "Request ID", response.header("x-request-id"), apiKey, prompt);
+        message.append("\n未自动重试。");
+        return new Failure("OPENAI_HTTP_" + status, message.toString());
+    }
+
+    private static boolean appendDiagnostic(StringBuilder output, String label, Object value, String key, String prompt) {
+        if (!(value instanceof String)) return false;
+        String token = (String) value;
+        if (token.length() > 160 || !token.matches("[A-Za-z0-9_.:()/\\[\\]-]+")
+                || !safeErrorMessage(token, key, prompt).equals(token)) return false;
+        output.append("\n").append(label).append("：").append(token);
+        return true;
+    }
+
+    private static String safeErrorMessage(Object raw, String key, String prompt) {
+        if (!(raw instanceof String)) return "";
+        String text = (String) raw;
+        if (key != null && !key.isEmpty()) text = text.replace(key, "[密钥已隐藏]");
+        if (prompt != null && !prompt.trim().isEmpty()) text = text.replace(prompt, "[提示词已隐藏]");
+        text = text.replaceAll("(?i)\\bBearer\\s+[^\\s\"',;]+", "Bearer [密钥已隐藏]")
+            .replaceAll("(?i)\\bsk-[A-Za-z0-9_-]+", "[密钥已隐藏]")
+            .replaceAll("(?i)data:[^\\s\"',;]+;base64,[A-Za-z0-9+/=_-]+", "[图片数据已隐藏]")
+            .replaceAll("[A-Za-z0-9+/=_-]{80,}", "[长数据已隐藏]")
+            .replaceAll("[\\p{Cc}\\p{Cf}]+", " ").trim();
+        return text.length() <= 1200 ? text : text.substring(0, 1200) + "…";
     }
 
     private static Failure badResponse() {

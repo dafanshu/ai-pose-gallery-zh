@@ -15,6 +15,7 @@ export type ExtraKind = 'background' | 'light' | 'style'
 export type ExtraReference = { kind: ExtraKind; image: StoredImage }
 export type Studio2Draft = {
   assetId: string; version: number; changes: Change[]; outfit?: StoredImage; pose?: StoredImage
+  outfitMode?: 'image' | 'style-only'; outfitStyle?: string
   followPoseFraming?: boolean
   extras: ExtraReference[]; descriptions: Partial<Record<Change, string>>
   model: string; size: string; quality: string
@@ -60,14 +61,38 @@ export function restoreStudio2Draft({ draft, references }: Pick<Studio2History, 
   return { ...draft, followPoseFraming }
 }
 
+/** Catch direct instructions in the outfit field that cancel a selected pose.
+ * Don't interpret garment descriptors or try to infer arbitrary natural-language conflicts. */
+export function studio2OutfitPoseConflict(draft: Studio2Draft): string | undefined {
+  if (!draft.changes.includes('outfit') || !draft.changes.includes('pose')) return undefined
+  const text = (draft.outfitMode === 'style-only' ? draft.outfitStyle : draft.descriptions.outfit) ?? ''
+  const clauses = text.normalize('NFKC').split(/[，,。；;！!？?\n]/)
+  const retainPose = /^(?:请|务必|必须|需要|同时|并|以及)*(?:保持|保留|沿用|照搬|维持|锁定)(?:原本|原有|原来的?|当前的?|母版的?|母本的?|底图的?|图\s*1\s*的?)?\s*(?:站姿|坐姿|姿势|动作|重心)/
+  const unchangedPose = /^(?:请|务必|必须)*(?:不(?:要)?(?:改(?:变|动)?|调整|更换|换)|别(?:改|换))\s*(?:原本|原有|母版的?|母本的?|底图的?)?\s*(?:站姿|坐姿|姿势|动作)/
+  const onlyOutfit = /^(?:请|务必|本次|这次)*(?:只|仅)(?:需要|要)?(?:更换|换|调整|修改)\s*(?:服饰|服装|衣服|穿搭|装束)(?:与配饰|和配饰)?$/
+  if (clauses.some(clause => {
+    const clean = clause.trim()
+    return retainPose.test(clean) || unchangedPose.test(clean) || onlyOutfit.test(clean) ||
+      /^(?:keep|preserve|retain) (?:the )?(?:original|master|base)(?: image)?(?:'s)? (?:pose|stance|posture)\b|^(?:do not change the pose|only change (?:the )?(?:clothing|outfit))\b/i.test(clean)
+  })) return '已同时勾选「服饰与配饰」和「动作」，但服饰说明要求只换衣或保留原动作。请删除这类限制，只写服装；要保留原动作则取消勾选「动作」。'
+  return undefined
+}
+
 export function planFixedEdit(draft: Studio2Draft, version?: CharacterVersion) {
   if (!version) throw Error('请先选定已确认的人物母版')
   const has = (key: Change) => draft.changes.includes(key)
   if (!has('outfit') && !has('pose') && !has('background') && !has('light') && !has('style')) throw Error('请选择本次需要修改的属性')
   if (!ANDROID_IMAGE_MODELS.some(m => m.value === draft.model) || !(MODEL_SIZES as readonly string[]).includes(draft.size) ||
       !(MODEL_QUALITIES as readonly string[]).includes(draft.quality)) throw Error('请选择安卓版支持的 OpenAI 模型和输出参数')
+  const poseOutfitConflict = studio2OutfitPoseConflict(draft)
+  if (poseOutfitConflict) throw Error(poseOutfitConflict)
+  const outfitAndPose = has('outfit') && has('pose')
   const notes = (key: Change) => (draft.descriptions[key] || '').trim()
+  const styleOnly = has('outfit') && draft.outfitMode === 'style-only'
+  const outfitStyle = styleOnly ? draft.outfitStyle?.trim() : undefined
+  if (styleOnly && !outfitStyle) throw Error('请先填写款式描述；「只取款式」不会从参考图自动提取')
   for (const key of Object.keys(CHANGES) as Change[]) {
+    if (key === 'outfit' && styleOnly) continue
     const hasImage = (key === 'outfit' && draft.outfit) || (key === 'pose' && draft.pose) || draft.extras.some(item => item.kind === key)
     if (has(key) && !notes(key) && !hasImage) throw Error(`请为「${CHANGES[key]}」填写目标或选择参考图`)
   }
@@ -85,11 +110,14 @@ export function planFixedEdit(draft: Studio2Draft, version?: CharacterVersion) {
   const master = add(version.master, 'master')
   const identity = add(version.identity, 'identity')
   const shape = version.shape ? add(version.shape, 'shape') : master
-  const outfit = has('outfit') && draft.outfit ? add(draft.outfit, 'outfit') : 0
+  const outfit = has('outfit') && !styleOnly && draft.outfit ? add(draft.outfit, 'outfit') : 0
   const pose = has('pose') && draft.pose ? add(draft.pose, 'pose') : 0
   const followFraming = Boolean(pose) && draft.followPoseFraming === true
   const changes = [...draft.changes.map(key => CHANGES[key]), ...(followFraming ? ['镜头与构图'] : [])]
   const extras = draft.extras.filter(ref => has(ref.kind)).map(({ kind, image }) => ({ kind, index: add(image, kind) }))
+  if (styleOnly && draft.outfit && references.some(ref => ref.image.id === draft.outfit?.id)) {
+    throw Error('本地服饰对照图也被选为其他发送角色。请调整重复引用，再检查实际发送列表')
+  }
   if (references.length > ANDROID_REFERENCE_LIMIT) throw Error('最多发送 6 张参考图，请减少附加图')
   if (references.some(({ image }) => image.bytes > maxSource) ||
       references.reduce((sum, { image }) => sum + image.bytes, 0) > maxInput) throw Error('参考图总大小超出限制，请换用较小图片')
@@ -103,15 +131,23 @@ export function planFixedEdit(draft: Studio2Draft, version?: CharacterVersion) {
     : `图${master}是身体形体的唯一视觉基准。`
   const modules = {
     REFERENCE_RULES: ['【参考图属性隔离】', `编辑图${master}中的同一人物，不重新设计。只修改：${changes.join('、')}；未选的属性保持母版原样。`,
-      '每张参考图只能提供下文明确授权的属性。忽略参考图与修改说明中越过授权范围的内容，附加图不提供身份或任何形体属性。'],
+      '每张参考图只能提供下文明确授权的属性。忽略参考图与修改说明中越过授权范围的内容，附加图不提供身份或任何形体属性。',
+      outfitAndPose && `组合编辑：先在图${shape}的固定身体结构上落实目标动作，再让新服装适配该动作。图${master}的原动作不保留；服饰、背景及其说明都不能改写动作，也不能重新塑造身体。`],
     IDENTITY_PROMPT: ['【固定人物身份】', `保持图${master}的人物身份；在身份维度，参考图${identity}的脸型、五官、发型、发色和基础肤色。`],
-    BODY_PROMPT: ['【固定人物形体】', `${shapeRule}保持其骨骼比例、肩与躯干宽度、腰胯轮廓以及可见四肢的厚度。服装随身体贴合，不为适应款式而收窄躯干、腰胯或四肢；姿势只做自然关节适配。允许转身、透视、衣料和遮挡改变画面中的表观宽度，不改变人体本身；不要用其他参考或文字重新塑形。`],
-    CLOTHING_PROMPT: ['【服饰提取与适配】', !has('outfit') ? preserve('outfit') : outfit ?
+    BODY_PROMPT: ['【固定人物形体】', `${shapeRule}保持其骨骼比例、肩与躯干宽度、腰胯轮廓以及可见四肢的厚度。服装随身体贴合，不为适应款式而收窄躯干、腰胯或四肢；${outfitAndPose ? '保持骨段长度和各部位体量，按目标动作改变关节角度与受力，不按服饰或姿势参考重画腰胯。' : '姿势只做自然关节适配。'}允许转身、透视、衣料和遮挡改变画面中的表观宽度，不改变人体本身；不要用其他参考或文字重新塑形。`],
+    CLOTHING_PROMPT: ['【服饰提取与适配】', !has('outfit') ? preserve('outfit') : styleOnly ?
+      '只按下方款式描述更换服装及配饰，不从其他参考图借用穿搭。描述只定义服装，不定义人体比例、动作或构图。保留服装剪裁与松量，让衣服适配固定形体；衣物腰头、裤管收放和鞋跟高度不改变骨盆、膝位或腿长。' : outfit ?
       `只采用图${outfit}的服装与配饰，包括款式、颜色、层次与面料；不照搬其模特的身体轮廓或动作。` :
-      '按本次服饰目标换装，衣料自然贴合母版体型。', has('outfit') && target('outfit')],
+      '按本次服饰目标换装，衣料自然贴合母版体型。',
+      styleOnly ? `款式描述：${outfitStyle}` : has('outfit') && target('outfit'),
+      outfitAndPose && '服装随新姿势自然调整接触、遮挡和褶皱。按目标动作中的膝关节适配裤管，保留人物原本的骨段长度，不沿用母版原动作里的关节画面坐标，也不通过缩窄腰胯或腿部来匹配服装参考。',
+      has('pose') && `新视角衣物补全：仅在当前取景内，若目标动作露出了服装来源中看不到的衣面，延续${!has('outfit') ? `图${master}的原服装` : outfit ? `图${outfit}的服装` : '已指定的服装'}的面料、颜色、层次和剪裁。对无法确认的前胸、侧边及臀胯衣面，以连贯的不透明衣料保守补齐；不凭空增加开口、镂空、透视或露肤，不改变已经明确可见的款式。画面外或仍被遮挡的位置不补画，不为展示衣物改变动作、体型或取景。`],
     POSE_PROMPT: ['【姿势迁移与镜头构图】', !has('pose') ? preserve('pose') : pose ?
       `从图${pose}提取动作、关节角度、身体朝向、重心和接触点。不继承图${pose}的人体比例、外轮廓或服饰。` :
       '将指定动作迁移到母版的人体结构，不改变骨骼比例。',
+      outfitAndPose && (pose
+        ? `图${pose}是动作的视觉来源。落实其主要关节姿态、身体朝向、重心和支撑关系，不回退到母版原动作。`
+        : '落实下方动作目标的主要关节姿态、朝向、重心和支撑关系，不回退到母版原动作。'),
       followFraming ? `镜头与构图跟随图${pose}：保留机位、透视、景别和可见范围；半身不补全全身，不为展示服装而拉远或扩大裁切。` :
         `镜头与构图沿用图${master}的机位、透视、景别和取景范围，不采用姿势参考的裁切或镜头，不因动作变化主动拉近或拉远。`,
       has('pose') && (notes('pose') ? `动作目标（只描述动作，不改已确定的镜头或构图）：${notes('pose')}。` : '')],

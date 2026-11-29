@@ -8,7 +8,7 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { ANDROID_IMAGE_MODELS, androidStudio, isAndroidStudio } from '@/lib/androidStudio'
 import { CHANGES, MODEL_QUALITIES, MODEL_SIZES, STUDIO2_ROLE_LABELS, emptyStudio2, makeCharacterVersion, planFixedEdit,
-  readStudio2, readStudio2Image, restoreStudio2Draft, stageStudio2Image, writeStudio2, writeStudio2Draft,
+  readStudio2, readStudio2Image, studio2OutfitPoseConflict, restoreStudio2Draft, stageStudio2Image, writeStudio2, writeStudio2Draft,
   type Change, type ExtraKind, type StoredImage, type Studio2Draft, type Studio2State } from '@/lib/androidFixedCharacter'
 import { androidAlbumKey } from '@/lib/androidAlbumMarks'
 import { copyStudioPrompt } from '@/lib/copyStudioPrompt'
@@ -58,6 +58,7 @@ function Studio2Page() {
   const active = useRef(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [generationError, setGenerationError] = useState('')
   const [editor, setEditor] = useState<Editor>()
   const [presets, setPresets] = useState<BodyPreset[]>()
   const [extra, setExtra] = useState<ExtraKind>('background')
@@ -108,13 +109,24 @@ function Studio2Page() {
     latest.current = next
     if (active.current) setState(next)
   }
-  const run = async (task: () => Promise<void>) => {
+  const run = async (task: () => Promise<void>, generating = false) => {
     if (op.current || !latest.current) return
     op.current = true
     setBusy(true)
     setError('')
+    if (generating) setGenerationError('')
     try { await task() }
-    catch (failure) { if (active.current) setError(failure instanceof Error ? failure.message : '操作失败，请检查本机存储后重试') }
+    catch (failure) {
+      if (active.current) {
+        if (generating) {
+          // Capacitor may reject with a plain object rather than a JavaScript Error.
+          const native = failure && typeof failure === 'object' && 'code' in failure && typeof failure.code === 'string' &&
+            /^(?:OPENAI_[A-Z0-9_]+|INVALID_(?:FORM|REFERENCES)|KEY_(?:REQUIRED|STORAGE)|GENERATION_(?:BUSY|FAILURE))$/.test(failure.code) &&
+            'message' in failure && typeof failure.message === 'string' ? failure.message : undefined
+          setGenerationError(native || (failure instanceof Error ? failure.message : '生成失败，未收到可显示的错误详情。'))
+        } else setError(failure instanceof Error ? failure.message : '操作失败，请检查本机存储后重试')
+      }
+    }
     finally { op.current = false; if (active.current) setBusy(false) }
   }
   const saveDraft = (draft: Studio2Draft) => {
@@ -224,13 +236,15 @@ function Studio2Page() {
       draft: prior.draft, references, prompt, result: saved.image }
     await persist({ ...prior, history: [record, ...prior.history] }, [saved])
     if (active.current) { setLastRun(record.id); showHistory(record.id) }
-  })
+  }, true)
 
   if (!state || !draft) return <div className={panel}>
     <h1>合成台 2</h1><p role="status">{error || '正在读取本机人物资产…'}</p>
     {error && <Button onClick={() => void load().catch(() => setError('读取本机人物资产失败，请重试'))}>重试</Button>}
   </div>
   const changeKeys = Object.keys(CHANGES) as Change[]
+  const outfitStyleOnly = draft.outfitMode === 'style-only'
+  const outfitPoseConflict = studio2OutfitPoseConflict(draft)
   const editText = (key: Change, value: string) => updateDraft({ descriptions: { ...draft.descriptions, [key]: value } })
   const galleryButton = (slot: 'portrait' | 'costume' | 'pose', target: PickTarget, label: string) =>
     <Button type="button" disabled={busy} variant="outline" onClick={() => setGallery({ slot, target })}>{label}</Button>
@@ -325,13 +339,30 @@ function Studio2Page() {
             }} />
             {CHANGES[key]}</label>
           {draft.changes.includes(key) && <>
-            <Textarea aria-label={CHANGES[key] + '目标'} value={draft.descriptions[key] ?? ''} placeholder={'仅填写本项要怎样修改'}
-              maxLength={1000} onChange={e => editText(key, e.currentTarget.value)} />
+            {key === 'outfit' && <label className="grid gap-1 text-sm">换装方式<select className={field}
+              value={outfitStyleOnly ? 'style-only' : 'image'}
+              onChange={e => updateDraft({ outfitMode: e.currentTarget.value === 'style-only' ? 'style-only' : 'image' })}>
+              <option value="image">按图换装</option>
+              <option value="style-only">只取款式（仅文字）</option>
+            </select></label>}
+            {key === 'outfit' && outfitStyleOnly ? <>
+              <Textarea aria-label="款式描述" value={draft.outfitStyle ?? ''}
+                placeholder="例如：高腰水洗蓝牛仔喇叭裤，明线缝制，膝下裤管放开"
+                maxLength={1000} onChange={e => updateDraft({ outfitStyle: e.currentTarget.value })} />
+              <p className="text-xs text-muted-foreground">请填写要采用的款式、颜色、面料与配饰。服饰图只在本机供对照，不自动识图，也不发送原「服饰与配饰目标」。</p>
+            </> : <Textarea aria-label={CHANGES[key] + '目标'} value={draft.descriptions[key] ?? ''} placeholder="仅填写本项要怎样修改"
+              maxLength={1000} onChange={e => editText(key, e.currentTarget.value)} />}
+            {key === 'outfit' && draft.changes.includes('pose') && (outfitPoseConflict
+              ? <p className="text-sm text-destructive">{outfitPoseConflict}</p>
+              : <p className="text-xs text-muted-foreground">同时换动作时，这里只写服饰。动作在「动作」一栏指定，不要在这里要求保留母版原动作。</p>)}
             {(key === 'outfit' || key === 'pose') && <div className="flex flex-wrap items-start gap-2">
-              {galleryButton(key === 'outfit' ? 'costume' : 'pose', key, key === 'outfit' ? '选择服饰' : '选择姿势')}
-              {key === 'outfit' && <p className="basis-full text-xs text-muted-foreground">想减少服饰模特对体型的影响，优先选同款平铺图或不带人物的服饰图。</p>}
-              <Button type="button" variant="outline" onClick={() => void pick(key)}>从相册选参考图</Button>
-              {draft[key] && <><div className="w-24">{thumb(draft[key], '本次参考')}</div>
+              {galleryButton(key === 'outfit' ? 'costume' : 'pose', key, key === 'outfit'
+                ? (outfitStyleOnly ? '选择服饰对照图' : '选择服饰') : '选择姿势')}
+              {key === 'outfit' && !outfitStyleOnly && <p className="basis-full text-xs text-muted-foreground">想减少服饰模特对体型的影响，优先选同款平铺图或不带人物的服饰图。</p>}
+              <Button type="button" variant="outline" onClick={() => void pick(key)}>
+                {key === 'outfit' && outfitStyleOnly ? '从相册选对照图' : '从相册选参考图'}
+              </Button>
+              {draft[key] && <><div className="w-24">{thumb(draft[key], key === 'outfit' && outfitStyleOnly ? '仅本地对照 · 不发送' : '本次参考')}</div>
                 <Button type="button" variant="ghost" onClick={() => updateDraft({ [key]: undefined, ...(key === 'pose' ? { followPoseFraming: false } : {}) })}>移除参考</Button></>}
             </div>}
             {key === 'pose' && <div className="space-y-1">
@@ -343,6 +374,7 @@ function Studio2Page() {
               <p className="text-xs text-muted-foreground">{draft.pose && draft.followPoseFraming
                 ? '保留姿势图的机位、景别及裁切，半身不补全。'
                 : '仅换动作，保留母版机位、景别和裁切。'}</p>
+              <p className="text-xs text-muted-foreground">参考图未展示、但新视角会看到的衣面会按当前款式保守补全，不额外露肤，不扩大取景。</p>
             </div>}
           </>}
         </div>)}
@@ -385,6 +417,7 @@ function Studio2Page() {
         <Button type="button" disabled={busy || !!editor || !planned.plan} onClick={() => void generate()}>{busy ? '处理中…' : '生成图片'}</Button>
         {planned.plan && <Button type="button" variant="outline" onClick={() => copyPrompt(planned.plan!.prompt)}>复制本次提示词</Button>}
       </div>
+      {generationError && <p role="alert" className="select-text whitespace-pre-wrap break-words rounded-lg border border-destructive/50 p-2 text-sm text-destructive">{generationError}</p>}
       {lastRun && state.history[0]?.id === lastRun && <div className="w-28">{thumb(state.history[0].result, '最新结果', () => showHistory(lastRun))}</div>}
     </section>
     <details className={panel}>
