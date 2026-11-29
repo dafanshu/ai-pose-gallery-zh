@@ -274,3 +274,31 @@ test('unseen garment surfaces are completed only inside the selected framing, us
   const still = planFixedEdit({ ...combo, changes: ['outfit'] }, version)
   assert.doesNotMatch(still.prompt, /新视角衣物补全/)
 })
+
+test('outfit edits keep visible chest shape from the master while adapting the new garment design', () => {
+  const { modules, references } = planFixedEdit(draft({ outfit: ref('outfit') }), version)
+  assert.deepEqual(references.map(({ image }) => image.id), ['master', 'outfit'])
+  const body = modules.BODY_PROMPT.join('\n')
+  const clothing = modules.CLOTHING_PROMPT.join('\n')
+  assert.match(body, /以图1为准，保持可辨认的胸部体量、侧面轮廓以及与肩、腰的相对比例/)
+  assert.match(body, /无法判断的部位不推断具体尺寸/)
+  assert.match(clothing, /只采用图2的服装与配饰/)
+  assert.match(clothing, /领口、胸省、松量、面料和剪裁属于服装设计/)
+  assert.match(clothing, /不把参考服装撑出的胸部轮廓当作人物体型/)
+  assert.match(clothing, /不复刻母版旧衣的外轮廓/)
+})
+
+test('style-only uses the actual shape image number, and pose-only does not add the outfit fit rule', () => {
+  const shape = ref('shape')
+  const selected = { ...version, identity: ref('identity'), shape }
+  const d = draft({ changes: ['outfit', 'pose'], outfit: ref('reference-not-sent'), pose: ref('pose'),
+    outfitMode: 'style-only', outfitStyle: '蓝色衬衫' })
+  const combined = planFixedEdit(d, selected)
+  assert.deepEqual(combined.references.map(({ image }) => image.id), ['master', 'identity', 'shape', 'pose'])
+  assert.match(combined.prompt, /以图3为准，保持可辨认的胸部体量/)
+  assert.match(combined.prompt, /图4是动作的视觉来源/)
+  assert.match(combined.prompt, /款式描述：蓝色衬衫/)
+  const poseOnly = planFixedEdit({ ...d, changes: ['pose'] }, selected)
+  assert.doesNotMatch(poseOnly.prompt, /保持可辨认的胸部体量|领口、胸省/)
+  assert.match(poseOnly.prompt, /保持图1的服饰与配饰/)
+})

@@ -467,6 +467,25 @@ public final class RoleStudioPlugin extends Plugin {
         IO.execute(() -> { if (token != null) backupDocuments.cancel(token); call.resolve(); });
     }
 
+    @PluginMethod public void extractOutfitStyle(PluginCall call) {
+        final String image = call.getString("image");
+        if (image == null) { call.reject("请先选择一张服饰图。", "OUTFIT_EXTRACT"); return; }
+        if (!GENERATING.compareAndSet(false, true)) { rejectBusy(call); return; }
+        IO.execute(() -> {
+            try {
+                var context = getContext().getApplicationContext();
+                var result = new CaptionModel(context, new CaptionStorage(context)).extractOutfit(image);
+                call.resolve(new JSObject(result.toString()));
+            } catch (CaptionModel.Failure failure) {
+                call.reject(failure.getMessage(), "OUTFIT_EXTRACT");
+            } catch (IllegalArgumentException invalid) {
+                call.reject("服饰图无法读取，请重新选择本机 PNG 或 JPEG。", "OUTFIT_EXTRACT");
+            } catch (Exception failure) {
+                call.reject("未能提取款式，原说明未改动。请核对用量后再试。", "OUTFIT_EXTRACT");
+            } finally { GENERATING.set(false); }
+        });
+    }
+
     @PluginMethod public void generate(PluginCall call) {
         final var provider = requestProvider(call);
         if (provider == null) return;

@@ -34,6 +34,15 @@ export function getAndroidProvider(id: string) {
 }
 export const ANDROID_REFERENCE_LIMIT = 6
 
+export const OUTFIT_STYLE_LABELS = { upper: '上装／连体', lower: '下装', shoes: '鞋袜', accessories: '配饰' } as const
+export type OutfitStyleFields = Record<keyof typeof OUTFIT_STYLE_LABELS, string>
+
+export function describeOutfitStyle(fields: OutfitStyleFields): string {
+  return (Object.keys(OUTFIT_STYLE_LABELS) as Array<keyof OutfitStyleFields>).flatMap(key => {
+    const value = typeof fields[key] === 'string' ? fields[key].trim().slice(0, 180) : ''
+    return value ? [OUTFIT_STYLE_LABELS[key] + '：' + value] : []
+  }).join('\n')
+}
 export type AndroidPhoto = { dataUrl: string; name: string } | { cancelled: true }
 type GenerationRequest = { provider: AndroidProvider; model: string; prompt: string; images: string[]; size: string; quality: string }
 interface RoleStudioBridge extends AndroidGalleryBridge, AndroidBackupBridge, GalleryZipBridge {
@@ -45,6 +54,7 @@ interface RoleStudioBridge extends AndroidGalleryBridge, AndroidBackupBridge, Ga
   pasteKeyFromClipboard(): Promise<{ key: string }>
   clearKey(input: { provider: AndroidProvider }): Promise<void>
   pickImage(): Promise<AndroidPhoto>
+  extractOutfitStyle(input: { image: string }): Promise<{ fields: OutfitStyleFields; cached: boolean }>
   generate(input: GenerationRequest): Promise<{ dataUrl: string }>
   saveImage(input: { dataUrl: string; name: string }): Promise<void>
 }
@@ -83,6 +93,7 @@ export const androidStudio: RoleStudioBridge = {
   writeBackupChunk: async (input) => bridge().writeBackupChunk(input),
   finishBackup: async (input) => bridge().finishBackup(input),
   cancelBackup: async (input) => bridge().cancelBackup(input),
+  extractOutfitStyle: async input => bridge().extractOutfitStyle(input),
   generate: async (input) => bridge().generate(input),
   saveImage: async (input) => bridge().saveImage(input),
 }

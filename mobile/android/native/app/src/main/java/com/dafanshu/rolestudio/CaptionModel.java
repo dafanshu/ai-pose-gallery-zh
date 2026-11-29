@@ -29,31 +29,43 @@ final class CaptionModel {
     CaptionModel(Context context, CaptionStorage store) { this.context=context; this.store=store; }
 
     private JSONObject request(String model,String system,JSONObject input,String image,int maxOutput,Consumer<Call> active) throws Exception {
+        return request(model,system,input,image,maxOutput,active,false);
+    }
+    private JSONObject request(String model,String system,JSONObject input,String image,int maxOutput,Consumer<Call> active,boolean singleAttempt) throws Exception {
         StudioKeyVault.Credential secret;
         try { secret=new StudioKeyVault(context,CloudImageProviders.GPT).resolve(); }
         catch(Exception e) { throw new Failure("无法解密本机 OpenAI 密钥；请检查设置。",false); }
         if(secret==null) throw new Failure("请先在设置中配置 OpenAI 的 API Key。",false);
         Object user=input.toString();
         if(image!=null) user=new JSONArray().put(new JSONObject().put("type","text").put("text",user))
-            .put(new JSONObject().put("type","image_url").put("image_url",new JSONObject().put("url",image).put("detail","low")));
+            .put(new JSONObject().put("type","image_url").put("image_url",new JSONObject().put("url",image).put("detail",singleAttempt?"high":"low")));
         var messages=new JSONArray().put(new JSONObject().put("role","system").put("content",system))
             .put(new JSONObject().put("role","user").put("content",user));
         var body=new JSONObject().put("model",model).put("messages",messages)
             .put("max_completion_tokens",maxOutput)
             .put("response_format",new JSONObject().put("type","json_object"));
+        byte[] payload=body.toString().getBytes(StandardCharsets.UTF_8);
+        RequestBody requestBody=singleAttempt?new RequestBody() {
+            @Override public MediaType contentType() { return JSON; }
+            @Override public long contentLength() { return payload.length; }
+            @Override public boolean isOneShot() { return true; }
+            @Override public void writeTo(okio.BufferedSink sink) throws IOException { sink.write(payload); }
+        }:RequestBody.create(payload,JSON);
         var request=new Request.Builder().url("https://"+DESTINATION+"/v1/chat/completions")
-            .header("Authorization","Bearer "+secret.key).post(RequestBody.create(body.toString(),JSON)).build();
-        for(int attempt=0;attempt<3;attempt++) {
+            .header("Authorization","Bearer "+secret.key).post(requestBody).build();
+        int attempts=singleAttempt?1:3;
+        for(int attempt=0;attempt<attempts;attempt++) {
             var call=HTTP.newCall(request); active.accept(call);
             long delay=0;
             try(var res=call.execute()) {
                 if(!res.isSuccessful()) {
-                    if(res.code()==429 && attempt<2) {
+                    if(res.code()==429 && attempt+1<attempts) {
                         String wait=res.header("Retry-After","");
                         if(!wait.isEmpty()&&!wait.matches("[0-9]{1,3}")) throw new Failure("厂商限流，请稍后重试。",false);
                         delay=wait.isEmpty()?(1L<<attempt):Long.parseLong(wait);
                         if(delay>20) throw new Failure("厂商要求较长限流等待，请稍后重试。",false);
-                    } else if(res.code()==401 || res.code()==403) throw new Failure("OpenAI 鉴权或模型权限不足，请检查配置。",false);
+                    } else if(singleAttempt && res.code()==429) throw new Failure("OpenAI 限流或额度不足，未自动重试。",false);
+                    else if(res.code()==401 || res.code()==403) throw new Failure("OpenAI 鉴权或模型权限不足，请检查配置。",false);
                     else if(res.code()==400 || res.code()==404 || res.code()==422) throw new Failure("OpenAI 拒绝该模型或参数，请确认模型支持文本／图像输入和 JSON 输出。",false);
                     else if(res.code()>=500 || res.code()==408) throw new Failure("厂商未确认请求结果。请核对用量后手动重试。",true);
                     else throw new Failure("OpenAI 请求未完成（HTTP "+res.code()+"）。",false);
@@ -66,7 +78,7 @@ final class CaptionModel {
                     return new JSONObject(choice.getJSONObject("message").getString("content"));
                 }
             } catch(java.net.UnknownHostException e) {
-                if(attempt>=2) throw new Failure("无法解析 OpenAI 域名，请检查网络。",false);
+                if(attempt+1>=attempts) throw new Failure("无法解析 OpenAI 域名，请检查网络。",false);
                 delay=1L<<attempt;
             } catch(IOException e) { throw new Failure("连接中断，无法确认是否已经计费。核对后手动重试。",true); }
             // Keep a canceled Call registered during backoff so Android lifecycle can stop another submission.
@@ -76,6 +88,26 @@ final class CaptionModel {
             }
         }
         throw new Failure("厂商限流，请稍后重试。",false);
+    }
+
+    JSONObject extractOutfit(String dataUrl) throws Exception {
+        var source=StudioImages.reference(dataUrl);
+        final String model;
+        try { model=store.config().visionModel(); }
+        catch(Exception e) { throw new Failure("读取视觉模型设置失败，请在批量配文中检查设置。",false); }
+        String key=OutfitVision.cacheKey(model,source.bytes);
+        try {
+            var cached=store.analysis(key);
+            if(cached!=null) return new JSONObject().put("fields",OutfitVision.normalize(cached)).put("cached",true);
+        } catch(IOException | org.json.JSONException e) {
+            throw new Failure("读取本地款式缓存失败。未发起识图请求，请检查应用存储。",false);
+        }
+        var raw=request(model,OutfitVision.SYSTEM,OutfitVision.input(),StudioImages.outfitPreview(source),900,ignored->{},true);
+        final JSONObject result;
+        try { result=OutfitVision.normalize(raw); }
+        catch(org.json.JSONException e) { throw new Failure("没有识别到可确认的服饰细节，未更改款式说明。",false); }
+        keepAnalysisResult(result,()->store.saveAnalysis(key,result));
+        return new JSONObject().put("fields",result).put("cached",false);
     }
 
     JSONObject analyze(CaptionCore.Image image,CaptionCore.Config c,boolean force,Consumer<Call> active) throws Exception {
