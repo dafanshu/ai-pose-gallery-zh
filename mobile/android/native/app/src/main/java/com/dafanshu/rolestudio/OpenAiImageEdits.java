@@ -40,6 +40,11 @@ final class OpenAiImageEdits {
     }
 
     static Request buildRequest(String apiKey, String model, String prompt, String size, String quality, List<StudioImages.Encoded> images) {
+        return buildRequest(apiKey, model, prompt, size, quality, images, null);
+    }
+
+    static Request buildRequest(String apiKey, String model, String prompt, String size, String quality,
+            List<StudioImages.Encoded> images, StudioImages.Encoded mask) {
         var fields = new MultipartBody.Builder().setType(MultipartBody.FORM)
             .addFormDataPart("model", model).addFormDataPart("prompt", prompt)
             .addFormDataPart("size", size).addFormDataPart("quality", quality)
@@ -49,6 +54,9 @@ final class OpenAiImageEdits {
             String extension = "image/png".equals(image.mime) ? "png" : "jpg";
             fields.addFormDataPart("image[]", "reference-" + (index + 1) + "." + extension,
                 RequestBody.create(image.bytes, MediaType.get(image.mime)));
+        }
+        if (mask != null) {
+            fields.addFormDataPart("mask", "head-mask.png", RequestBody.create(mask.bytes, MediaType.get("image/png")));
         }
         var multipart = fields.build();
         // A paid POST may already be accepted even if its response was lost. Prevent
@@ -64,7 +72,12 @@ final class OpenAiImageEdits {
     }
 
     static byte[] generate(String apiKey, String model, String prompt, String size, String quality, List<StudioImages.Encoded> images) throws Failure {
-        var request = buildRequest(apiKey, model, prompt, size, quality, images);
+        return generate(apiKey, model, prompt, size, quality, images, null);
+    }
+
+    static byte[] generate(String apiKey, String model, String prompt, String size, String quality,
+            List<StudioImages.Encoded> images, StudioImages.Encoded mask) throws Failure {
+        var request = buildRequest(apiKey, model, prompt, size, quality, images, mask);
         try (var response = CLIENT.newCall(request).execute()) {
             int status = response.code();
             if (status < 200 || status >= 300) throw httpFailure(response, apiKey, prompt);

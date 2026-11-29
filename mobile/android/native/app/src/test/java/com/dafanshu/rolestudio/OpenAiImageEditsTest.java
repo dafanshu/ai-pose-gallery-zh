@@ -26,9 +26,26 @@ public class OpenAiImageEditsTest {
         assertTrue(payload.matches("(?s).*name=\"n\"\r\n(?:Content-Length: [0-9]+\r\n)?\r\n1\r\n.*"));
         assertTrue(payload.matches("(?s).*name=\"output_format\"\r\n(?:Content-Length: [0-9]+\r\n)?\r\npng\r\n.*"));
         assertTrue(payload.contains("测试提示词"));
+        assertFalse(payload.contains("name=\"mask\""));
         assertFalse(payload.contains("input_fidelity"));
         assertFalse(payload.contains("response_format"));
         assertFalse(payload.contains("synthetic-test-key"));
+    }
+
+    @Test public void headEditSendsWholeBaseFirstThenIdentityAndSeparatePngMask() throws Exception {
+        var png = new StudioImages.Encoded(new byte[]{42}, "image/png");
+        var jpeg = new StudioImages.Encoded(new byte[]{43}, "image/jpeg");
+        var request = OpenAiImageEdits.buildRequest("fixture", "gpt-image-2", "head edit", "1024x1536", "medium",
+            java.util.List.of(png, jpeg), png);
+        assertTrue(request.body().isOneShot());
+        var stream = new Buffer();
+        request.body().writeTo(stream);
+        var payload = stream.readUtf8();
+        int base = payload.indexOf("name=\"image[]\"; filename=\"reference-1.png\"");
+        int identity = payload.indexOf("name=\"image[]\"; filename=\"reference-2.jpg\"");
+        int mask = payload.indexOf("name=\"mask\"; filename=\"head-mask.png\"");
+        assertTrue(base >= 0 && identity > base && mask > identity);
+        assertTrue(payload.substring(mask).contains("Content-Type: image/png"));
     }
 
     @Test public void onlySupportedOptionsAndNonemptyPromptPass() {

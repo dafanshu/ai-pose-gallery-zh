@@ -44,6 +44,7 @@ export function describeOutfitStyle(fields: OutfitStyleFields): string {
   }).join('\n')
 }
 export type AndroidPhoto = { dataUrl: string; name: string } | { cancelled: true }
+type HeadEditRequest = { model: string; prompt: string; size: string; base: string; identity: string; mask: string; consent: boolean }
 type GenerationRequest = { provider: AndroidProvider; model: string; prompt: string; images: string[]; size: string; quality: string }
 interface RoleStudioBridge extends AndroidGalleryBridge, AndroidBackupBridge, GalleryZipBridge {
   openCaptionWorkbench(input: { images: ReturnType<typeof captionIndex>; selectedId?: string }): Promise<void>
@@ -56,6 +57,7 @@ interface RoleStudioBridge extends AndroidGalleryBridge, AndroidBackupBridge, Ga
   pickImage(): Promise<AndroidPhoto>
   extractOutfitStyle(input: { image: string }): Promise<{ fields: OutfitStyleFields; cached: boolean }>
   generate(input: GenerationRequest): Promise<{ dataUrl: string }>
+  editHead(input: HeadEditRequest): Promise<{ dataUrl: string }>
   saveImage(input: { dataUrl: string; name: string }): Promise<void>
 }
 type CapacitorWindow = Window & { Capacitor?: { getPlatform?: () => string; Plugins?: { RoleStudio?: RoleStudioBridge } } }
@@ -95,6 +97,7 @@ export const androidStudio: RoleStudioBridge = {
   cancelBackup: async (input) => bridge().cancelBackup(input),
   extractOutfitStyle: async input => bridge().extractOutfitStyle(input),
   generate: async (input) => bridge().generate(input),
+  editHead: async (input: HeadEditRequest) => bridge().editHead(input),
   saveImage: async (input) => bridge().saveImage(input),
 }
 

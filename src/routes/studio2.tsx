@@ -1,6 +1,7 @@
 import { createFileRoute, Link, useBlocker } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AndroidBodyProfile } from '@/components/studio/AndroidBodyProfile'
+import { AndroidHeadEdit } from '@/components/studio/AndroidHeadEdit'
 import { AndroidGalleryDialog } from '@/components/studio/AndroidGalleryDialog'
 import { AndroidImageViewer } from '@/components/studio/AndroidStudioUi'
 import { Button } from '@/components/ui/button'
@@ -63,6 +64,7 @@ function Studio2Page() {
   const [outfitSuggestion, setOutfitSuggestion] = useState<{ imageId: string; fields: OutfitStyleFields; cached: boolean }>()
   const [extractingOutfit, setExtractingOutfit] = useState(false)
   const [editor, setEditor] = useState<Editor>()
+  const [headBase, setHeadBase] = useState<string>()
   const [presets, setPresets] = useState<BodyPreset[]>()
   const [extra, setExtra] = useState<ExtraKind>('background')
   const [gallery, setGallery] = useState<{ slot: 'portrait' | 'costume' | 'pose'; target: PickTarget }>()
@@ -485,6 +487,10 @@ function Studio2Page() {
           <Button type="button" disabled={busy} variant="outline" onClick={() => { setOutfitSuggestion(undefined); setOutfitExtractError(''); saveDraft(restoreStudio2Draft(item)); window.scrollTo({ top: 0 }) }}>还原表单</Button>
           <Button type="button" variant="outline" onClick={() => copyPrompt(item.prompt)}>复制提示词</Button>
           <Button type="button" disabled={busy} variant="outline" onClick={() => void promote(() => readStudio2Image(item.result), item.version.body, item.id)}>保存为人物母版</Button>
+          <Button type="button" disabled={busy} variant="outline" onClick={() => void run(async () => {
+            const base = await readStudio2Image(item.result)
+            if (active.current) setHeadBase(base)
+          })}>更换头部</Button>
         </div>
         <details className="text-xs"><summary className="cursor-pointer">查看当时的图片和提示词</summary>
           <div className="mt-2 grid grid-cols-3 gap-1">{item.references.map(({ image, roles }, i) => thumb(image, `图${i + 1} · ${roles.map(role => STUDIO2_ROLE_LABELS[role]).join('、')}`))}</div>
@@ -499,6 +505,7 @@ function Studio2Page() {
       setGallery(undefined)
       void run(() => setReferencePhoto(target, item.dataUrl))
     }} />}
+    {headBase && <AndroidHeadEdit base={headBase} model={draft.model} onClose={() => setHeadBase(undefined)} />}
     {preview && <AndroidImageViewer imageUrl={previewSrc ?? ''} open onOpenChange={open => { if (!open) setPreview(undefined) }}
       albumKey={androidAlbumKey(previewRecord)}
       loadStatus={!previewImage || previewSrc === '' ? '本机图片读取失败' : previewSrc === undefined ? '正在读取图片…' : undefined}

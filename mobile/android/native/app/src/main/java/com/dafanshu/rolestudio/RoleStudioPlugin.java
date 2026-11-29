@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.ClipDescription;
 import android.content.ClipboardManager;
 import android.content.Intent;
+import android.graphics.BitmapFactory;
 import android.provider.DocumentsContract;
 import androidx.activity.result.ActivityResult;
 import com.getcapacitor.JSObject;
@@ -523,6 +524,45 @@ public final class RoleStudioPlugin extends Plugin {
                 call.reject("未收到可保存的生成结果。不会自动重试，请先核对用量。", "GENERATION_FAILURE");
             } finally { GENERATING.set(false); }
         });
+    }
+
+    @PluginMethod public void editHead(PluginCall call) {
+        final String model = call.getString("model"), prompt = call.getString("prompt"), size = call.getString("size");
+        final String baseUrl = call.getString("base"), identityUrl = call.getString("identity"), maskUrl = call.getString("mask");
+        if (!Boolean.TRUE.equals(call.getBoolean("consent", false)) || "auto".equals(size) ||
+            !OpenAiImageEdits.validForm(model, prompt, size, "medium") || baseUrl == null || identityUrl == null || maskUrl == null) {
+            call.reject("请确认图片使用权限并选定合适的底图、头部参考和修改范围。", "INVALID_FORM");
+            return;
+        }
+        if (!GENERATING.compareAndSet(false, true)) { rejectBusy(call); return; }
+        IO.execute(() -> {
+            try {
+                var base = StudioImages.reference(baseUrl);
+                var identity = StudioImages.reference(identityUrl);
+                var mask = StudioImages.reference(maskUrl);
+                if (!matchesHeadPng(base, size) || !matchesHeadPng(mask, size)) throw new IllegalArgumentException("Invalid head edit size");
+                final StudioKeyVault.Credential credential;
+                try { credential = vault(CloudImageProviders.GPT).resolve(); }
+                catch (Exception failure) { call.reject("本机密钥不能解密，请清除后重新输入。", "KEY_STORAGE"); return; }
+                if (credential == null) { call.reject("请先配置 OpenAI 的 API Key。", "KEY_REQUIRED"); return; }
+                var png = OpenAiImageEdits.generate(credential.key, model, prompt, size, "medium", java.util.List.of(base, identity), mask);
+                call.resolve(new JSObject().put("dataUrl", StudioImages.pngDataUrl(png)));
+            } catch (IllegalArgumentException failure) {
+                call.reject("底图、参考图或编辑范围无效。图片单张最多 5 MiB，底图与选区须同尺寸。", "INVALID_REFERENCES");
+            } catch (OpenAiImageEdits.Failure failure) {
+                call.reject(failure.getMessage(), failure.code);
+            } catch (Exception failure) {
+                call.reject("未收到可保存的头部编辑结果。不会自动重试，请先核对用量。", "GENERATION_FAILURE");
+            } finally { GENERATING.set(false); }
+        });
+    }
+
+    private static boolean matchesHeadPng(StudioImages.Encoded image, String size) {
+        if (!"image/png".equals(image.mime)) return false;
+        var bounds = new BitmapFactory.Options();
+        bounds.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(image.bytes, 0, image.bytes.length, bounds);
+        return size.equals(bounds.outWidth + "x" + bounds.outHeight);
     }
 
     @PluginMethod public void saveImage(PluginCall call) {
