@@ -136,8 +136,8 @@ test('a confirmed shape image is authoritative only for shape and leaves styling
     ['master', ['master']], ['identity', ['identity']], ['shape', ['shape']],
     ['flat-lay', ['outfit']], ['pose', ['pose']],
   ])
-  assert.match(result.prompt, /编辑图1中的同一人物/)
-  assert.match(result.prompt, /参考图2的脸型/)
+  assert.match(result.prompt, /以图1为编辑底图/)
+  assert.match(result.prompt, /以图2为面部与发型的唯一身份来源/)
   assert.match(result.prompt, /图3在形体基准角色下.*唯一视觉基准/)
   assert.match(result.prompt, /不以图1的衣服外轮廓推断身体/)
   assert.match(result.prompt, /只采用图4的服装与配饰/)
@@ -153,7 +153,7 @@ test('same image is sent once with its separate roles, and keeps the pose framin
   const another = { ...version, identity: img, shape: img }
   const result = planFixedEdit(draft({ changes: ['pose'], pose: ref('pose'), followPoseFraming: true }), another)
   assert.deepEqual(result.references.map(x => x.roles), [['master'], ['identity', 'shape'], ['pose']])
-  assert.match(result.prompt, /参考图2的脸型/)
+  assert.match(result.prompt, /以图2为面部与发型的唯一身份来源/)
   assert.match(result.prompt, /图2在形体基准角色下/)
   assert.match(result.prompt, /镜头与构图跟随图3/)
   const explicitMaster = planFixedEdit(draft({ outfit: ref('outfit') }), { ...version, shape: master })
@@ -301,4 +301,28 @@ test('style-only uses the actual shape image number, and pose-only does not add 
   const poseOnly = planFixedEdit({ ...d, changes: ['pose'] }, selected)
   assert.doesNotMatch(poseOnly.prompt, /保持可辨认的胸部体量|领口、胸省/)
   assert.match(poseOnly.prompt, /保持图1的服饰与配饰/)
+})
+
+test('background-only with a separate portrait applies identity while keeping the master as body and styling source', () => {
+  const identity = ref('front-portrait')
+  const d = draft({ changes: ['background'], descriptions: { background: '客厅阳台' } })
+  const { references, modules, prompt } = planFixedEdit(d, { ...version, identity })
+  assert.deepEqual(references, [{ image: master, roles: ['master'] }, { image: identity, roles: ['identity'] }])
+  assert.match(prompt, /以图1为编辑底图。只修改：按身份参考应用面部与发型、背景；/)
+  assert.match(modules.IDENTITY_PROMPT.join(' '), /以图2为面部与发型的唯一身份来源.*不沿用底图原来的面部与发型/)
+  assert.match(prompt, /图1是身体形体的唯一视觉基准/)
+  assert.match(prompt, /保持图1的服饰与配饰/)
+  assert.match(prompt, /保持图1的动作/)
+  assert.match(prompt, /镜头与构图沿用图1/)
+  assert.match(prompt, /本项修改目标：客厅阳台/)
+  assert.match(prompt, /核对面部与发型来自图2，身体形体以图1为准/)
+  assert.doesNotMatch(prompt, /保持图1的人物身份|图3/)
+})
+
+test('background-only with the master as identity preserves its face and sends one image', () => {
+  const { references, prompt } = planFixedEdit(draft({ changes: ['background'], descriptions: { background: '客厅阳台' } }), version)
+  assert.deepEqual(references, [{ image: master, roles: ['master', 'identity'] }])
+  assert.match(prompt, /只修改：背景；未选的属性保持母版原样/)
+  assert.match(prompt, /保持图1的人物身份/)
+  assert.doesNotMatch(prompt, /应用面部与发型|图2/)
 })

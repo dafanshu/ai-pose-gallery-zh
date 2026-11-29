@@ -296,7 +296,7 @@ function Studio2Page() {
         <label className="grid gap-1 text-sm">人物名称<Input value={editor.name} maxLength={60} onChange={e => setEditor({ ...editor, name: e.currentTarget.value })} /></label>
         <label className="grid gap-1 text-sm">本地描述<Input value={editor.description} maxLength={160} onChange={e => setEditor({ ...editor, description: e.currentTarget.value })} /></label>
         <div className="grid grid-cols-2 gap-2">{editor.master && thumb(editor.master, '造型母版')}{editor.identity && thumb(editor.identity, '身份参考')}</div>
-        <p className="text-xs text-muted-foreground">造型母版仍是主要编辑图，决定未选中修改的项目。母版衣物遮挡多时，可另选形体基准。</p>
+        <p className="text-xs text-muted-foreground">造型母版是编辑底图。选了单独的身份图，脸和发型按身份图；同图则保留母版身份。母版衣物遮挡多时，可另选形体基准。</p>
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" type="button" onClick={() => void pick('master')}>从相册选造型母版</Button>
           <Button variant="outline" type="button" onClick={() => void pick('identity')}>从相册选身份图</Button>
@@ -358,7 +358,7 @@ function Studio2Page() {
     </section>
     <section className={panel}>
       <h2 className="font-semibold">本次修改</h2>
-      <p className="text-xs text-muted-foreground">只改勾选的项目。附加参考只负责背景、光影或画风；需要改变人物形体时，请另建人物版本。</p>
+      <p className="text-xs text-muted-foreground">勾选要改的项目。{version && version.identity.id !== version.master.id ? '当前版本选了单独身份图，生成时也会按它应用脸和发型。' : '未勾选的项目沿用母版。'}附加参考只负责背景、光影或画风；需要改变人物形体时，请另建人物版本。</p>
       <fieldset disabled={busy} className="space-y-3">
         {changeKeys.map(key => <div key={key} className="space-y-2">
           <label className="flex min-h-9 items-center gap-2 text-sm"><input type="checkbox" checked={draft.changes.includes(key)}

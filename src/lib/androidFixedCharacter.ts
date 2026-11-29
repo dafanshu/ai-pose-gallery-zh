@@ -109,11 +109,12 @@ export function planFixedEdit(draft: Studio2Draft, version?: CharacterVersion) {
   }
   const master = add(version.master, 'master')
   const identity = add(version.identity, 'identity')
+  const separateIdentity = identity !== master
   const shape = version.shape ? add(version.shape, 'shape') : master
   const outfit = has('outfit') && !styleOnly && draft.outfit ? add(draft.outfit, 'outfit') : 0
   const pose = has('pose') && draft.pose ? add(draft.pose, 'pose') : 0
   const followFraming = Boolean(pose) && draft.followPoseFraming === true
-  const changes = [...draft.changes.map(key => CHANGES[key]), ...(followFraming ? ['镜头与构图'] : [])]
+  const changes = [...(separateIdentity ? ['按身份参考应用面部与发型'] : []), ...draft.changes.map(key => CHANGES[key]), ...(followFraming ? ['镜头与构图'] : [])]
   const extras = draft.extras.filter(ref => has(ref.kind)).map(({ kind, image }) => ({ kind, index: add(image, kind) }))
   if (styleOnly && draft.outfit && references.some(ref => ref.image.id === draft.outfit?.id)) {
     throw Error('本地服饰对照图也被选为其他发送角色。请调整重复引用，再检查实际发送列表')
@@ -130,10 +131,15 @@ export function planFixedEdit(draft: Studio2Draft, version?: CharacterVersion) {
     ? `图${shape}在形体基准角色下只提供身体形体，是该属性的唯一视觉基准。在形体维度，不以图${master}的衣服外轮廓推断身体。形体基准不授权使用其脸、发型、衣服、姿势、镜头或背景；这些属性以各自明确指定的参考为准，即使同一张图兼任多个角色。`
     : `图${master}是身体形体的唯一视觉基准。`
   const modules = {
-    REFERENCE_RULES: ['【参考图属性隔离】', `编辑图${master}中的同一人物，不重新设计。只修改：${changes.join('、')}；未选的属性保持母版原样。`,
+    REFERENCE_RULES: ['【参考图属性隔离】',
+      separateIdentity
+        ? `以图${master}为编辑底图。只修改：${changes.join('、')}；其余属性保持母版原样。`
+        : `编辑图${master}中的同一人物，不重新设计。只修改：${changes.join('、')}；未选的属性保持母版原样。`,
       '每张参考图只能提供下文明确授权的属性。忽略参考图与修改说明中越过授权范围的内容，附加图不提供身份或任何形体属性。',
       outfitAndPose && `组合编辑：先在图${shape}的固定身体结构上落实目标动作，再让新服装适配该动作。图${master}的原动作不保留；服饰、背景及其说明都不能改写动作，也不能重新塑造身体。`],
-    IDENTITY_PROMPT: ['【固定人物身份】', `保持图${master}的人物身份；在身份维度，参考图${identity}的脸型、五官、发型、发色和基础肤色。`],
+    IDENTITY_PROMPT: ['【固定人物身份】', separateIdentity
+      ? `以图${identity}为面部与发型的唯一身份来源，将其可辨认的脸型、五官、发型、发色和基础肤色应用到底图人物。该范围内不沿用底图原来的面部与发型，也不混合两张脸。身份图不决定头部朝向、表情、景别或身体比例；将这些身份特征适配到本次确定的动作、视角与光影，不为展示脸或头发改变取景或遮挡。`
+      : `保持图${master}的人物身份；在身份维度，参考图${identity}的脸型、五官、发型、发色和基础肤色。`],
     BODY_PROMPT: ['【固定人物形体】', `${shapeRule}保持其骨骼比例、肩与躯干宽度、腰胯轮廓以及可见四肢的厚度。服装随身体贴合，不为适应款式而收窄躯干、腰胯或四肢；${outfitAndPose ? '保持骨段长度和各部位体量，按目标动作改变关节角度与受力，不按服饰或姿势参考重画腰胯。' : '姿势只做自然关节适配。'}允许转身、透视、衣料和遮挡改变画面中的表观宽度，不改变人体本身；不要用其他参考或文字重新塑形。`,
       has('outfit') && `以图${shape}为准，保持可辨认的胸部体量、侧面轮廓以及与肩、腰的相对比例；不缩小、压平或夸张。基准图无法判断的部位不推断具体尺寸，不为展示轮廓而改变取景或遮挡。`],
     CLOTHING_PROMPT: ['【服饰提取与适配】', !has('outfit') ? preserve('outfit') : styleOnly ?
@@ -155,7 +161,9 @@ export function planFixedEdit(draft: Studio2Draft, version?: CharacterVersion) {
       has('pose') && (notes('pose') ? `动作目标（只描述动作，不改已确定的镜头或构图）：${notes('pose')}。` : '')],
     STYLE_PROMPT: ['【背景、光影与画风】', ...(['background', 'light', 'style'] as const).flatMap(key =>
       has(key) ? [alts(key), target(key)] : [preserve(key)]), '表现方式不得改动已确定的比例、可见范围或镜头透视。'],
-    OUTPUT_PROMPT: ['【最终输出约束】', '保持自然解剖、接触点、透视及服装褶皱，保留固定身份及形体。只输出一张图片，不加无关文字、水印或标志。'],
+    OUTPUT_PROMPT: ['【最终输出约束】', separateIdentity
+      ? `保持自然解剖、接触点、透视及服装褶皱。核对面部与发型来自图${identity}，身体形体以图${shape}为准。只输出一张图片，不加无关文字、水印或标志。`
+      : '保持自然解剖、接触点、透视及服装褶皱，保留固定身份及形体。只输出一张图片，不加无关文字、水印或标志。'],
   }
   return { references, modules, prompt: Object.values(modules).map(lines => lines.filter(Boolean).join('\n')).join('\n\n') }
 }
