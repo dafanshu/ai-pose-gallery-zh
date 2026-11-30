@@ -69,7 +69,7 @@ export function planPhotoLineArt(input: { photo?: StoredImage; model: string; qu
     throw Error('请选择安卓版支持的 OpenAI 模型和输出参数')
   }
   const prompt = [
-    '将唯一输入照片转换为白底黑线的人体轮廓稿，供比对可见人体比例。只改变画法，不重新设计人物。',
+    '将唯一输入照片转换为白底黑线的人体轮廓稿，供比对可见人体比例。必须是不透明的纯白背景、清晰黑线，不用透明背景或反色。只改变画法，不重新设计人物。',
     '保持原图的视角、动作、可见范围、头身比例、肩宽、腰胯外轮廓和四肢相对长度。不瘦身、不拉腿、不旋转视角。画布比例不同时用白底留边，不拉伸、不裁掉原本可见的部分。',
     '去掉背景、颜色、阴影、衣物纹饰和非必要褶皱。用清晰、连续的线条描绘可见轮廓及主要关节位置，保留必要的衣物边界与遮挡关系。',
     '遵循原图衣物覆盖；只描绘可见信息，不移除衣物，不推断衣物下方的轮廓，不补画原图之外或被遮挡的部分。不要加文字、标线或水印。',
@@ -255,6 +255,51 @@ export async function stageSketchMasterResult(dataUrl: string) {
   const original = await stageStudio2Image(dataUrl, true)
   const master = original.image.bytes <= maxSource ? original : await stageStudio2Image(dataUrl)
   return { original, master }
+}
+
+/** Input is sampled after compositing on white. This detects unusable contrast, not subject fidelity. */
+export function lineArtContrastIssue(pixels: Uint8ClampedArray) {
+  const count = pixels.length / 4
+  let light = 0
+  let dark = 0
+  for (let i = 0; i < pixels.length; i += 4) {
+    const brightness = (299 * pixels[i] + 587 * pixels[i + 1] + 114 * pixels[i + 2]) / 1000
+    if (brightness >= 220) light++
+    if (brightness < 180) dark++
+  }
+  if (light < Math.max(1, count * .05)) return '返回的线稿过暗或接近全黑，未采用。'
+  if (dark < Math.max(1, count * .0005)) return '返回的线稿近乎空白，没有可辨线条，未采用。'
+  return undefined
+}
+
+export async function stagePhotoLineArt(dataUrl: string) {
+  if (!dataUrl) throw Error('模型未返回线稿图片，未采用。')
+  try { imageBytes(dataUrl, maxResult) } catch { throw Error('返回的线稿格式或大小不受支持，未采用。') }
+  const image = new Image()
+  image.src = dataUrl
+  try { await image.decode() } catch { throw Error('返回的线稿无法解码，未采用。') }
+  const scale = Math.min(1, 2048 / Math.max(image.naturalWidth, image.naturalHeight))
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(1, Math.round(image.naturalWidth * scale))
+  canvas.height = Math.max(1, Math.round(image.naturalHeight * scale))
+  const ctx = canvas.getContext('2d', { alpha: false })
+  if (!ctx) throw Error('设备无法处理返回的线稿，未采用。')
+  ctx.fillStyle = '#fff'
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
+  ctx.drawImage(image, 0, 0, canvas.width, canvas.height)
+
+  const sample = document.createElement('canvas')
+  const sampleScale = Math.min(1, 384 / Math.max(canvas.width, canvas.height))
+  sample.width = Math.max(1, Math.round(canvas.width * sampleScale))
+  sample.height = Math.max(1, Math.round(canvas.height * sampleScale))
+  const sampleCtx = sample.getContext('2d', { willReadFrequently: true })
+  if (!sampleCtx) throw Error('设备无法检查返回的线稿，未采用。')
+  sampleCtx.drawImage(canvas, 0, 0, sample.width, sample.height)
+  const issue = lineArtContrastIssue(sampleCtx.getImageData(0, 0, sample.width, sample.height).data)
+  if (issue) throw Error(issue)
+
+  // Preview, album export and subsequent reference all start from the same white-background image.
+  return stageSketchMasterResult(canvas.toDataURL('image/png'))
 }
 
 const imageKey = (image: StoredImage, thumbnail: boolean) => `${KEY}:${thumbnail ? 'thumb' : 'image'}:${image.id}`

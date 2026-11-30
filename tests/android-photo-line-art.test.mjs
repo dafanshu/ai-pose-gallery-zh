@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { planPhotoLineArt } from '../src/lib/androidFixedCharacter.ts'
+import { lineArtContrastIssue, planPhotoLineArt, stagePhotoLineArt } from '../src/lib/androidFixedCharacter.ts'
 
 const photo = { id: 'selected', bytes: 100, name: 'private.png' }
 const form = { photo, model: 'gpt-image-2.6-flare', quality: 'medium' }
@@ -22,4 +22,23 @@ test('conversion rejects missing, oversized, or unsupported inputs without needi
   assert.throws(() => planPhotoLineArt({ ...form, photo: { ...photo, bytes: 5 * 1024 ** 2 + 1 } }), /超出限制/)
   assert.throws(() => planPhotoLineArt({ ...form, model: 'unknown' }), /模型/)
   assert.throws(() => planPhotoLineArt({ ...form, quality: 'unknown' }), /输出参数/)
+})
+
+function rgba(grayValues) {
+  return new Uint8ClampedArray(grayValues.flatMap(value => [value, value, value, 255]))
+}
+
+test('opaque black and nearly black line art are not accepted', () => {
+  assert.match(lineArtContrastIssue(rgba(Array(100).fill(0))), /接近全黑/)
+  assert.match(lineArtContrastIssue(rgba([...Array(99).fill(12), 230])), /接近全黑/)
+})
+
+test('blank backgrounds are not accepted, but sparse dark strokes on white are', () => {
+  assert.match(lineArtContrastIssue(rgba(Array(100).fill(255))), /空白/)
+  assert.equal(lineArtContrastIssue(rgba([...Array(999).fill(255), 75])), undefined)
+})
+
+test('missing and invalid generated output are reported instead of showing a placeholder', async () => {
+  await assert.rejects(stagePhotoLineArt(''), /未返回线稿/)
+  await assert.rejects(stagePhotoLineArt('data:image/png;base64,AA=='), /格式或大小/)
 })

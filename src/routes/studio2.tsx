@@ -9,7 +9,7 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { ANDROID_IMAGE_MODELS, androidStudio, describeOutfitStyle, isAndroidStudio, OUTFIT_STYLE_LABELS, type OutfitStyleFields } from '@/lib/androidStudio'
 import { CHANGES, MODEL_QUALITIES, MODEL_SIZES, STUDIO2_ROLE_LABELS, emptyStudio2, makeCharacterVersion, planFixedEdit, planPhotoLineArt, planSketchMaster,
-  readStudio2, readStudio2Image, studio2OutfitPoseConflict, restoreStudio2Draft, stageSketchMasterResult, stageStudio2Image, writeStudio2, writeStudio2Draft,
+  readStudio2, readStudio2Image, studio2OutfitPoseConflict, restoreStudio2Draft, stagePhotoLineArt, stageSketchMasterResult, stageStudio2Image, writeStudio2, writeStudio2Draft,
   type Change, type ExtraKind, type SketchMasterSources, type StoredImage, type Studio2Draft, type Studio2State } from '@/lib/androidFixedCharacter'
 import { androidAlbumKey } from '@/lib/androidAlbumMarks'
 import { copyStudioPrompt } from '@/lib/copyStudioPrompt'
@@ -33,7 +33,7 @@ type PendingPhoto = Awaited<ReturnType<typeof stageStudio2Image>>
 type SketchCandidate = { sources: SketchMasterSources; original: PendingPhoto; master: PendingPhoto }
 type SketchForm = Partial<Record<SketchSlot, StoredImage>> & {
   candidate?: SketchCandidate
-  conversion?: { photo?: PendingPhoto; result?: Awaited<ReturnType<typeof stageSketchMasterResult>> }
+  conversion?: { photo?: PendingPhoto; result?: Awaited<ReturnType<typeof stagePhotoLineArt>>; previewStatus?: 'ready' | 'failed' }
 }
 type PickTarget = SketchSlot | 'master' | 'identity' | 'shape' | 'outfit' | 'pose' | ExtraKind
 type Editor = { assetId?: string; name: string; description: string; master?: StoredImage; identity?: StoredImage; shape?: StoredImage;
@@ -72,6 +72,7 @@ function Studio2Page() {
   const [extractingOutfit, setExtractingOutfit] = useState(false)
   const [editor, setEditor] = useState<Editor>()
   const [sketchForm, setSketchForm] = useState<SketchForm>()
+  const [lineArtPending, setLineArtPending] = useState(false)
   const [headBase, setHeadBase] = useState<string>()
   const [presets, setPresets] = useState<BodyPreset[]>()
   const [extra, setExtra] = useState<ExtraKind>('background')
@@ -225,19 +226,32 @@ function Studio2Page() {
     const { model, quality } = latest.current!.draft
     const plan = planPhotoLineArt({ photo: photo?.image, model, quality })
     if (!photo) return
-    const { dataUrl } = await androidStudio.generate({ provider: 'gpt', ...plan, images: [photo.value] })
-    const result = await stageSketchMasterResult(dataUrl)
-    if (active.current) {
-      setSketchForm(form => form?.conversion && ({ ...form, conversion: { ...form.conversion, result } }))
+    setLineArtPending(true)
+    setSketchForm(form => form?.conversion && ({ ...form, conversion: { photo } }))
+    try {
+      const response = await androidStudio.generate({ provider: 'gpt', ...plan, images: [photo.value] })
+      const result = await stagePhotoLineArt(response?.dataUrl)
+      if (active.current) {
+        setSketchForm(form => form?.conversion && ({ ...form, conversion: { ...form.conversion, result } }))
+      }
+    } finally {
+      if (active.current) setLineArtPending(false)
     }
   }, true)
+  const markLineArtPreview = (resultId: string, status: 'ready' | 'failed') => setSketchForm(form => {
+    const conversion = form?.conversion
+    if (conversion?.result?.original.image.id !== resultId || conversion.previewStatus === status) return form
+    return { ...form, conversion: { ...conversion, previewStatus: status } }
+  })
   const acceptLineArt = () => run(async () => {
-    const result = sketchForm?.conversion?.result
-    if (!result) return
+    const conversion = sketchForm?.conversion
+    const result = conversion?.result
+    if (!result || conversion.previewStatus !== 'ready') return
     await persist(latest.current!, [result.master])
     if (active.current) {
       setSketchForm(form => form && ({ ...form, sketch: result.master.image, candidate: undefined, conversion: undefined }))
       setGenerationError('')
+      toast.success('已用作形体线稿')
     }
   })
   const saveAsset = () => run(async () => {
@@ -324,6 +338,8 @@ function Studio2Page() {
     <h1>合成台 2</h1><p role="status">{error || '正在读取本机人物资产…'}</p>
     {error && <Button onClick={() => void load().catch(() => setError('读取本机人物资产失败，请重试'))}>重试</Button>}
   </div>
+  const conversion = sketchForm?.conversion
+  const shownLineArt = conversion?.result?.original
   const changeKeys = Object.keys(CHANGES) as Change[]
   const outfitStyleOnly = draft.outfitMode === 'style-only'
   const outfitPoseConflict = studio2OutfitPoseConflict(draft)
@@ -384,24 +400,31 @@ function Studio2Page() {
           <div className="flex flex-wrap gap-2">
             <Button type="button" variant="outline" onClick={() => void pickLineArtPhoto()}>从相册选照片</Button>
             <Button type="button" disabled={!sketchForm.conversion.photo} onClick={() => void generateLineArt()}>
-              {sketchForm.conversion.result ? '重新转线稿' : '生成线稿'}
+              {lineArtPending ? '正在转线稿…' : shownLineArt ? '重新转线稿' : '生成线稿'}
             </Button>
             <Button type="button" variant="outline" onClick={() => {
               setGenerationError(''); setSketchForm(form => form && ({ ...form, conversion: undefined }))
             }}>关闭转线稿</Button>
           </div>
-          {generationError && <p role="alert" className="select-text whitespace-pre-wrap break-words text-sm text-destructive">{generationError}</p>}
+          {lineArtPending && <p role="status" className="text-sm">正在生成并检查线稿，请稍候…</p>}
+          {generationError && <p role="alert" className="select-text whitespace-pre-wrap break-words text-sm text-destructive">转线稿失败：{generationError}</p>}
+          {shownLineArt && conversion?.previewStatus === undefined && <p role="status" className="text-sm">线稿已返回，正在加载预览…</p>}
+          {conversion?.previewStatus === 'failed' && <p role="alert" className="text-sm text-destructive">线稿预览加载失败，未采用。</p>}
+          {conversion?.previewStatus === 'ready' && <p role="status" className="text-sm">线稿生成成功，请核对预览。</p>}
           {sketchForm.conversion.photo && <div className="grid grid-cols-2 gap-2">
             <figure><img src={sketchForm.conversion.photo.value} alt="转线稿所用照片" className="aspect-[2/3] w-full rounded-md object-contain" />
               <figcaption className="text-xs">所用照片</figcaption></figure>
-            {sketchForm.conversion.result && <figure><img src={sketchForm.conversion.result.original.value} alt="生成的线稿" className="aspect-[2/3] w-full rounded-md object-contain" />
+            {shownLineArt && conversion?.previewStatus !== 'failed' && <figure><img src={shownLineArt.value} alt="生成的线稿"
+              className="aspect-[2/3] w-full rounded-md bg-white object-contain"
+              onLoad={() => markLineArtPreview(shownLineArt.image.id, 'ready')}
+              onError={() => markLineArtPreview(shownLineArt.image.id, 'failed')} />
               <figcaption className="text-xs">生成的线稿</figcaption></figure>}
           </div>}
-          {sketchForm.conversion.result && <>
+          {shownLineArt && conversion?.previewStatus === 'ready' && <>
             <p className="text-xs text-muted-foreground">模型会重绘，不保证精确描边。先核对肩宽、腰胯和腿长，再采用。采用只替换线稿，不会自动生成母版。</p>
             <div className="flex flex-wrap gap-2">
               <Button type="button" onClick={() => void acceptLineArt()}>用作形体线稿</Button>
-              <AndroidSaveImage dataUrl={sketchForm.conversion.result.original.value} name="角色线稿.png" />
+              <AndroidSaveImage dataUrl={shownLineArt.value} name="角色线稿.png" />
             </div>
           </>}
         </section>}
