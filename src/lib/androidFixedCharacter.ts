@@ -60,6 +60,23 @@ export function makeCharacterVersion(input: Omit<CharacterVersion, 'number' | 'c
   }
 }
 
+/** Generate a reviewable sketch from one photo, not from other master references. */
+export function planPhotoLineArt(input: { photo?: StoredImage; model: string; quality: string }) {
+  const { photo, model, quality } = input
+  if (!photo) throw Error('请先选择要转换的照片')
+  if (photo.bytes <= 0 || photo.bytes > maxSource) throw Error('参考图大小超出限制，请换用较小图片')
+  if (!ANDROID_IMAGE_MODELS.some(item => item.value === model) || !(MODEL_QUALITIES as readonly string[]).includes(quality)) {
+    throw Error('请选择安卓版支持的 OpenAI 模型和输出参数')
+  }
+  const prompt = [
+    '将唯一输入照片转换为白底黑线的人体轮廓稿，供比对可见人体比例。只改变画法，不重新设计人物。',
+    '保持原图的视角、动作、可见范围、头身比例、肩宽、腰胯外轮廓和四肢相对长度。不瘦身、不拉腿、不旋转视角。画布比例不同时用白底留边，不拉伸、不裁掉原本可见的部分。',
+    '去掉背景、颜色、阴影、衣物纹饰和非必要褶皱。用清晰、连续的线条描绘可见轮廓及主要关节位置，保留必要的衣物边界与遮挡关系。',
+    '遵循原图衣物覆盖；只描绘可见信息，不移除衣物，不推断衣物下方的轮廓，不补画原图之外或被遮挡的部分。不要加文字、标线或水印。',
+  ].join('\n\n')
+  return { images: [photo], prompt, model, size: 'auto', quality }
+}
+
 /** Candidate creation deliberately has no pre-existing photo master. */
 export function planSketchMaster(input: { sketch?: StoredImage; portrait?: StoredImage; outfit?: StoredImage; model: string; quality: string }) {
   const { sketch, portrait, outfit, model, quality } = input

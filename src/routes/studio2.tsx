@@ -3,12 +3,12 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { AndroidBodyProfile } from '@/components/studio/AndroidBodyProfile'
 import { AndroidHeadEdit } from '@/components/studio/AndroidHeadEdit'
 import { AndroidGalleryDialog } from '@/components/studio/AndroidGalleryDialog'
-import { AndroidImageViewer } from '@/components/studio/AndroidStudioUi'
+import { AndroidImageViewer, AndroidSaveImage } from '@/components/studio/AndroidStudioUi'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { ANDROID_IMAGE_MODELS, androidStudio, describeOutfitStyle, isAndroidStudio, OUTFIT_STYLE_LABELS, type OutfitStyleFields } from '@/lib/androidStudio'
-import { CHANGES, MODEL_QUALITIES, MODEL_SIZES, STUDIO2_ROLE_LABELS, emptyStudio2, makeCharacterVersion, planFixedEdit, planSketchMaster,
+import { CHANGES, MODEL_QUALITIES, MODEL_SIZES, STUDIO2_ROLE_LABELS, emptyStudio2, makeCharacterVersion, planFixedEdit, planPhotoLineArt, planSketchMaster,
   readStudio2, readStudio2Image, studio2OutfitPoseConflict, restoreStudio2Draft, stageSketchMasterResult, stageStudio2Image, writeStudio2, writeStudio2Draft,
   type Change, type ExtraKind, type SketchMasterSources, type StoredImage, type Studio2Draft, type Studio2State } from '@/lib/androidFixedCharacter'
 import { androidAlbumKey } from '@/lib/androidAlbumMarks'
@@ -31,7 +31,10 @@ const extraKinds: ExtraKind[] = ['background', 'light', 'style']
 type SketchSlot = 'sketch' | 'sketchPortrait' | 'sketchOutfit'
 type PendingPhoto = Awaited<ReturnType<typeof stageStudio2Image>>
 type SketchCandidate = { sources: SketchMasterSources; original: PendingPhoto; master: PendingPhoto }
-type SketchForm = Partial<Record<SketchSlot, StoredImage>> & { candidate?: SketchCandidate }
+type SketchForm = Partial<Record<SketchSlot, StoredImage>> & {
+  candidate?: SketchCandidate
+  conversion?: { photo?: PendingPhoto; result?: Awaited<ReturnType<typeof stageSketchMasterResult>> }
+}
 type PickTarget = SketchSlot | 'master' | 'identity' | 'shape' | 'outfit' | 'pose' | ExtraKind
 type Editor = { assetId?: string; name: string; description: string; master?: StoredImage; identity?: StoredImage; shape?: StoredImage;
   confirmed: boolean; reviewShape?: boolean; reviewBody: boolean; body: BodyProfile; sourceHistoryId?: string; sketchCandidate?: SketchCandidate }
@@ -208,6 +211,35 @@ function Studio2Page() {
     const result = await androidStudio.pickImage()
     if (!('cancelled' in result)) await setReferencePhoto(target, result.dataUrl)
   })
+  const pickLineArtPhoto = () => run(async () => {
+    const selected = await androidStudio.pickImage()
+    if ('cancelled' in selected) return
+    const photo = await stageStudio2Image(selected.dataUrl)
+    if (active.current) {
+      setSketchForm(form => form && ({ ...form, conversion: { photo } }))
+      setGenerationError('')
+    }
+  })
+  const generateLineArt = () => run(async () => {
+    const photo = sketchForm?.conversion?.photo
+    const { model, quality } = latest.current!.draft
+    const plan = planPhotoLineArt({ photo: photo?.image, model, quality })
+    if (!photo) return
+    const { dataUrl } = await androidStudio.generate({ provider: 'gpt', ...plan, images: [photo.value] })
+    const result = await stageSketchMasterResult(dataUrl)
+    if (active.current) {
+      setSketchForm(form => form?.conversion && ({ ...form, conversion: { ...form.conversion, result } }))
+    }
+  }, true)
+  const acceptLineArt = () => run(async () => {
+    const result = sketchForm?.conversion?.result
+    if (!result) return
+    await persist(latest.current!, [result.master])
+    if (active.current) {
+      setSketchForm(form => form && ({ ...form, sketch: result.master.image, candidate: undefined, conversion: undefined }))
+      setGenerationError('')
+    }
+  })
   const saveAsset = () => run(async () => {
     if (!editor?.confirmed || !editor.reviewBody || !editor.master || !editor.identity || !editor.name.trim())
       throw Error('请填写名称并确认身份、造型母版和形体快照')
@@ -339,10 +371,40 @@ function Studio2Page() {
         <legend className="px-1 text-sm font-semibold">从线稿创建母版</legend>
         <p className="text-xs text-muted-foreground">线稿只定形体，人像只定脸和发型，服饰图只定穿搭。不需要现有母版，默认生成正面全身照片。</p>
         <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="outline" onClick={() => void pick('sketch')}>从相册选全身线稿</Button>
+          <Button type="button" variant="outline" disabled={!!sketchForm.conversion} onClick={() => void pick('sketch')}>从相册选全身线稿</Button>
+          <Button type="button" variant="outline" disabled={!!sketchForm.conversion} onClick={() => {
+            setGenerationError(''); setSketchForm(form => form && ({ ...form, conversion: {} }))
+          }}>从照片转线稿</Button>
           {galleryButton('portrait', 'sketchPortrait', '从人像库选身份')}
           {galleryButton('costume', 'sketchOutfit', '从服饰库选穿搭')}
         </div>
+        {sketchForm.conversion && <section aria-label="照片转线稿" className="space-y-2 rounded-lg border p-2">
+          <p className="text-sm font-medium">照片转线稿</p>
+          <p className="text-xs text-muted-foreground">建议选正面全身、轮廓清楚的照片。点击生成只会把这张照片发给 OpenAI，不会发送已选的人像和服饰，可能产生一次图像编辑费用。</p>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" onClick={() => void pickLineArtPhoto()}>从相册选照片</Button>
+            <Button type="button" disabled={!sketchForm.conversion.photo} onClick={() => void generateLineArt()}>
+              {sketchForm.conversion.result ? '重新转线稿' : '生成线稿'}
+            </Button>
+            <Button type="button" variant="outline" onClick={() => {
+              setGenerationError(''); setSketchForm(form => form && ({ ...form, conversion: undefined }))
+            }}>关闭转线稿</Button>
+          </div>
+          {generationError && <p role="alert" className="select-text whitespace-pre-wrap break-words text-sm text-destructive">{generationError}</p>}
+          {sketchForm.conversion.photo && <div className="grid grid-cols-2 gap-2">
+            <figure><img src={sketchForm.conversion.photo.value} alt="转线稿所用照片" className="aspect-[2/3] w-full rounded-md object-contain" />
+              <figcaption className="text-xs">所用照片</figcaption></figure>
+            {sketchForm.conversion.result && <figure><img src={sketchForm.conversion.result.original.value} alt="生成的线稿" className="aspect-[2/3] w-full rounded-md object-contain" />
+              <figcaption className="text-xs">生成的线稿</figcaption></figure>}
+          </div>}
+          {sketchForm.conversion.result && <>
+            <p className="text-xs text-muted-foreground">模型会重绘，不保证精确描边。先核对肩宽、腰胯和腿长，再采用。采用只替换线稿，不会自动生成母版。</p>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" onClick={() => void acceptLineArt()}>用作形体线稿</Button>
+              <AndroidSaveImage dataUrl={sketchForm.conversion.result.original.value} name="角色线稿.png" />
+            </div>
+          </>}
+        </section>}
         <div className="grid grid-cols-3 gap-2">
           {sketchForm.sketch && thumb(sketchForm.sketch, '形体线稿')}
           {sketchForm.sketchPortrait && thumb(sketchForm.sketchPortrait, '人像参考')}
@@ -350,12 +412,12 @@ function Studio2Page() {
         </div>
         <p className="text-xs text-muted-foreground">点击生成会将这三张图发送给 OpenAI，使用当前的模型和画质，可能产生费用。线稿只做参考，不保证精确锁定比例。</p>
         <div className="flex flex-wrap gap-2">
-          <Button type="button" disabled={!sketchForm.sketch || !sketchForm.sketchPortrait || !sketchForm.sketchOutfit}
+          <Button type="button" disabled={!!sketchForm.conversion || !sketchForm.sketch || !sketchForm.sketchPortrait || !sketchForm.sketchOutfit}
             onClick={() => void generateSketch()}>{busy ? '处理中…' : sketchForm.candidate ? '重新生成候选' : '生成候选母版'}</Button>
           <Button type="button" variant="outline" onClick={() => { setSketchForm(undefined); setGenerationError('') }}>关闭</Button>
         </div>
-        {generationError && <p role="alert" className="select-text whitespace-pre-wrap break-words text-sm text-destructive">{generationError}</p>}
-        {sketchForm.candidate && <div className="space-y-2">
+        {!sketchForm.conversion && generationError && <p role="alert" className="select-text whitespace-pre-wrap break-words text-sm text-destructive">{generationError}</p>}
+        {!sketchForm.conversion && sketchForm.candidate && <div className="space-y-2">
           <div className="grid grid-cols-2 items-start gap-2">
             {sketchForm.sketch && thumb(sketchForm.sketch, '生成所用线稿')}
             <img src={sketchForm.candidate.original.value} alt="候选母版" className="w-full rounded-md object-contain" />
