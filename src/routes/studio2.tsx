@@ -8,9 +8,9 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { ANDROID_IMAGE_MODELS, androidStudio, describeOutfitStyle, isAndroidStudio, OUTFIT_STYLE_LABELS, type OutfitStyleFields } from '@/lib/androidStudio'
-import { CHANGES, MODEL_QUALITIES, MODEL_SIZES, STUDIO2_ROLE_LABELS, emptyStudio2, makeCharacterVersion, planFixedEdit,
-  readStudio2, readStudio2Image, studio2OutfitPoseConflict, restoreStudio2Draft, stageStudio2Image, writeStudio2, writeStudio2Draft,
-  type Change, type ExtraKind, type StoredImage, type Studio2Draft, type Studio2State } from '@/lib/androidFixedCharacter'
+import { CHANGES, MODEL_QUALITIES, MODEL_SIZES, STUDIO2_ROLE_LABELS, emptyStudio2, makeCharacterVersion, planFixedEdit, planSketchMaster,
+  readStudio2, readStudio2Image, studio2OutfitPoseConflict, restoreStudio2Draft, stageSketchMasterResult, stageStudio2Image, writeStudio2, writeStudio2Draft,
+  type Change, type ExtraKind, type SketchMasterSources, type StoredImage, type Studio2Draft, type Studio2State } from '@/lib/androidFixedCharacter'
 import { androidAlbumKey } from '@/lib/androidAlbumMarks'
 import { copyStudioPrompt } from '@/lib/copyStudioPrompt'
 import { defaultBodyProfile, type BodyProfile, type BodyPreset } from '@/lib/bodyProfile'
@@ -28,9 +28,13 @@ export const Route = createFileRoute('/studio2')({
 const panel = 'space-y-3 rounded-xl border bg-card p-3'
 const field = 'min-h-11 min-w-0 w-full rounded-lg border bg-background px-2 text-sm'
 const extraKinds: ExtraKind[] = ['background', 'light', 'style']
-type PickTarget = 'master' | 'identity' | 'shape' | 'outfit' | 'pose' | ExtraKind
+type SketchSlot = 'sketch' | 'sketchPortrait' | 'sketchOutfit'
+type PendingPhoto = Awaited<ReturnType<typeof stageStudio2Image>>
+type SketchCandidate = { sources: SketchMasterSources; original: PendingPhoto; master: PendingPhoto }
+type SketchForm = Partial<Record<SketchSlot, StoredImage>> & { candidate?: SketchCandidate }
+type PickTarget = SketchSlot | 'master' | 'identity' | 'shape' | 'outfit' | 'pose' | ExtraKind
 type Editor = { assetId?: string; name: string; description: string; master?: StoredImage; identity?: StoredImage; shape?: StoredImage;
-  confirmed: boolean; reviewShape?: boolean; reviewBody: boolean; body: BodyProfile; sourceHistoryId?: string }
+  confirmed: boolean; reviewShape?: boolean; reviewBody: boolean; body: BodyProfile; sourceHistoryId?: string; sketchCandidate?: SketchCandidate }
 
 function Studio2Entry() {
   return isAndroidStudio() ? <Studio2Page /> : <Link to="/studio">返回合成台</Link>
@@ -64,6 +68,7 @@ function Studio2Page() {
   const [outfitSuggestion, setOutfitSuggestion] = useState<{ imageId: string; fields: OutfitStyleFields; cached: boolean }>()
   const [extractingOutfit, setExtractingOutfit] = useState(false)
   const [editor, setEditor] = useState<Editor>()
+  const [sketchForm, setSketchForm] = useState<SketchForm>()
   const [headBase, setHeadBase] = useState<string>()
   const [presets, setPresets] = useState<BodyPreset[]>()
   const [extra, setExtra] = useState<ExtraKind>('background')
@@ -147,6 +152,7 @@ function Studio2Page() {
     if (latest.current) saveDraft({ ...latest.current.draft, ...patch })
   }
   const startEditor = () => {
+    setSketchForm(undefined)
     setPresets(bodyPresets)
     setEditor({ name: '', description: '', confirmed: false, reviewBody: false, body: defaultBodyProfile(false) })
   }
@@ -155,6 +161,7 @@ function Studio2Page() {
     const prior = latest.current!
     await persist(prior, [image])
     if (!active.current) return
+    setSketchForm(undefined)
     setPresets(bodyPresets)
     setEditor({ name: '', description: '', master: image.image, identity: image.image, sourceHistoryId,
       confirmed: false, reviewBody: false, body: body ?? defaultBodyProfile(false) })
@@ -174,6 +181,14 @@ function Studio2Page() {
   const setReferencePhoto = async (target: PickTarget, dataUrl: string) => {
     const image = await stageStudio2Image(dataUrl)
     const prior = latest.current!
+    if (target === 'sketch' || target === 'sketchPortrait' || target === 'sketchOutfit') {
+      await persist(prior, [image])
+      if (active.current) {
+        setSketchForm(form => form && ({ ...form, [target]: image.image, candidate: undefined }))
+        setGenerationError('')
+      }
+      return
+    }
     if (target === 'master' || target === 'identity' || target === 'shape') {
       await persist(prior, [image])
       if (active.current) setEditor(value => value && ({ ...value, [target]: image.image, confirmed: false,
@@ -199,13 +214,19 @@ function Studio2Page() {
     if (editor.shape && !editor.reviewShape) throw Error('请确认形体基准图是同一目标人物，且能看清身体轮廓')
     const prior = latest.current!
     const existing = prior.assets.find(asset => asset.id === editor.assetId)
-    await Promise.all([editor.master, editor.identity, ...(editor.shape ? [editor.shape] : [])].map(image => readStudio2Image(image)))
-    const version = makeCharacterVersion({ master: editor.master, identity: editor.identity, shape: editor.shape, body: editor.body, sourceHistoryId: editor.sourceHistoryId }, existing)
+    const candidate = editor.sketchCandidate
+    const photos = candidate ? [candidate.original, candidate.master].filter((photo, index, all) =>
+      all.findIndex(item => item.image.id === photo.image.id) === index) : []
+    const inputs = [editor.master, editor.identity, ...(editor.shape ? [editor.shape] : []),
+      ...(candidate ? [candidate.sources.sketch, candidate.sources.portrait, candidate.sources.outfit] : [])]
+    await Promise.all(inputs.filter(image => !photos.some(photo => photo.image.id === image.id)).map(image => readStudio2Image(image)))
+    const version = makeCharacterVersion({ master: editor.master, identity: editor.identity, shape: editor.shape, body: editor.body,
+      sourceHistoryId: editor.sourceHistoryId, sketchSources: candidate?.sources }, existing)
     const asset = { id: existing?.id ?? crypto.randomUUID(), name: editor.name.trim(), description: editor.description.trim(),
       versions: [...(existing?.versions ?? []), version] }
     await persist({ ...prior, assets: [asset, ...prior.assets.filter(a => a.id !== asset.id)],
-      draft: { ...prior.draft, assetId: asset.id, version: version.number } })
-    if (active.current) { setEditor(undefined); setLastRun(''); toast.success(`已保存人物母版 v${version.number}`) }
+      draft: { ...prior.draft, assetId: asset.id, version: version.number } }, photos)
+    if (active.current) { setEditor(undefined); if (candidate) setSketchForm(undefined); setLastRun(''); toast.success(`已保存人物母版 v${version.number}`) }
   })
   const asset = state?.assets.find(a => a.id === state.draft.assetId)
   const version = asset?.versions.find(v => v.number === state?.draft.version)
@@ -229,9 +250,29 @@ function Studio2Page() {
   }
   const startVersion = () => {
     if (!version || !asset) return
+    setSketchForm(undefined)
     setPresets(bodyPresets)
     setEditor({ assetId: asset.id, name: asset.name, description: asset.description, master: version.master, identity: version.identity, shape: version.shape,
       body: version.body ?? defaultBodyProfile(false), confirmed: false, reviewBody: false, sourceHistoryId: version.sourceHistoryId })
+  }
+  const generateSketch = () => run(async () => {
+    const { model, quality } = latest.current!.draft
+    const plan = planSketchMaster({ sketch: sketchForm?.sketch, portrait: sketchForm?.sketchPortrait,
+      outfit: sketchForm?.sketchOutfit, model, quality })
+    const images = await Promise.all(plan.images.map(image => readStudio2Image(image)))
+    const { dataUrl } = await androidStudio.generate({ provider: 'gpt', model: plan.model, size: plan.size, quality: plan.quality,
+      images, prompt: plan.prompt })
+    const { original, master } = await stageSketchMasterResult(dataUrl)
+    const [sketch, portrait, outfit] = plan.images
+    if (active.current) setSketchForm(form => form && ({ ...form, candidate: { original, master, sources: {
+      sketch, portrait, outfit, original: original.image, prompt: plan.prompt, model: plan.model, quality: plan.quality, size: plan.size,
+    } } }))
+  }, true)
+  const reviewSketch = (candidate: SketchCandidate, asNewVersion = false) => {
+    setPresets(bodyPresets)
+    setEditor({ assetId: asNewVersion ? asset?.id : undefined, name: asNewVersion ? asset?.name ?? '' : '',
+      description: asNewVersion ? asset?.description ?? '' : '', master: candidate.master.image, identity: candidate.master.image,
+      confirmed: false, reviewBody: false, body: defaultBodyProfile(false), sketchCandidate: candidate })
   }
   const generate = () => run(async () => {
     const prior = latest.current!
@@ -290,18 +331,56 @@ function Studio2Page() {
       <div className="flex flex-wrap gap-2">
         <Button type="button" disabled={busy} onClick={startEditor}>创建人物资产</Button>
         {version && <Button type="button" disabled={busy} variant="outline" onClick={startVersion}>创建新版本</Button>}
+        <Button type="button" disabled={busy || !!editor || !!sketchForm} variant="outline" onClick={() => {
+          setGenerationError(''); setSketchForm({})
+        }}>从线稿创建母版</Button>
       </div>
+      {sketchForm && !editor && <fieldset disabled={busy} className="space-y-3 rounded-lg border p-2">
+        <legend className="px-1 text-sm font-semibold">从线稿创建母版</legend>
+        <p className="text-xs text-muted-foreground">线稿只定形体，人像只定脸和发型，服饰图只定穿搭。不需要现有母版，默认生成正面全身照片。</p>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="outline" onClick={() => void pick('sketch')}>从相册选全身线稿</Button>
+          {galleryButton('portrait', 'sketchPortrait', '从人像库选身份')}
+          {galleryButton('costume', 'sketchOutfit', '从服饰库选穿搭')}
+        </div>
+        <div className="grid grid-cols-3 gap-2">
+          {sketchForm.sketch && thumb(sketchForm.sketch, '形体线稿')}
+          {sketchForm.sketchPortrait && thumb(sketchForm.sketchPortrait, '人像参考')}
+          {sketchForm.sketchOutfit && thumb(sketchForm.sketchOutfit, '服饰参考')}
+        </div>
+        <p className="text-xs text-muted-foreground">点击生成会将这三张图发送给 OpenAI，使用当前的模型和画质，可能产生费用。线稿只做参考，不保证精确锁定比例。</p>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" disabled={!sketchForm.sketch || !sketchForm.sketchPortrait || !sketchForm.sketchOutfit}
+            onClick={() => void generateSketch()}>{busy ? '处理中…' : sketchForm.candidate ? '重新生成候选' : '生成候选母版'}</Button>
+          <Button type="button" variant="outline" onClick={() => { setSketchForm(undefined); setGenerationError('') }}>关闭</Button>
+        </div>
+        {generationError && <p role="alert" className="select-text whitespace-pre-wrap break-words text-sm text-destructive">{generationError}</p>}
+        {sketchForm.candidate && <div className="space-y-2">
+          <div className="grid grid-cols-2 items-start gap-2">
+            {sketchForm.sketch && thumb(sketchForm.sketch, '生成所用线稿')}
+            <img src={sketchForm.candidate.original.value} alt="候选母版" className="w-full rounded-md object-contain" />
+          </div>
+          <p className="text-xs text-muted-foreground">确认脸、体型和穿搭都满意后再保存。保存后默认用这张照片作为身份和形体基准，原线稿只留作来源。</p>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" onClick={() => reviewSketch(sketchForm.candidate!)}>保存为新人物</Button>
+            {asset && <Button type="button" variant="outline" onClick={() => reviewSketch(sketchForm.candidate!, true)}>保存为「{asset.name}」的新版本</Button>}
+          </div>
+          <details><summary className="text-sm">本次提示词</summary><pre className="whitespace-pre-wrap break-words text-xs">{sketchForm.candidate.sources.prompt}</pre></details>
+        </div>}
+      </fieldset>}
       {editor && <fieldset disabled={busy} className="space-y-3 rounded-lg border p-2">
         <legend className="px-1 text-sm font-semibold">{editor.assetId ? '确认新版本' : '确认新人物母版'}</legend>
         <label className="grid gap-1 text-sm">人物名称<Input value={editor.name} maxLength={60} onChange={e => setEditor({ ...editor, name: e.currentTarget.value })} /></label>
         <label className="grid gap-1 text-sm">本地描述<Input value={editor.description} maxLength={160} onChange={e => setEditor({ ...editor, description: e.currentTarget.value })} /></label>
-        <div className="grid grid-cols-2 gap-2">{editor.master && thumb(editor.master, '造型母版')}{editor.identity && thumb(editor.identity, '身份参考')}</div>
+        <div className="grid grid-cols-2 gap-2">{editor.sketchCandidate ? <img src={editor.sketchCandidate.master.value} alt="造型母版" className="w-full rounded-md" /> : editor.master && thumb(editor.master, '造型母版')}{editor.identity && editor.identity.id !== editor.sketchCandidate?.master.image.id && thumb(editor.identity, '身份参考')}</div>
         <p className="text-xs text-muted-foreground">造型母版是编辑底图。选了单独的身份图，脸和发型按身份图；同图则保留母版身份。母版衣物遮挡多时，可另选形体基准。</p>
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" type="button" onClick={() => void pick('master')}>从相册选造型母版</Button>
+          {!editor.sketchCandidate && <Button variant="outline" type="button" onClick={() => void pick('master')}>从相册选造型母版</Button>}
           <Button variant="outline" type="button" onClick={() => void pick('identity')}>从相册选身份图</Button>
           {galleryButton('portrait', 'identity', '从人像库选身份图')}
           {editor.master && <Button variant="outline" type="button" onClick={() => setEditor({ ...editor, identity: editor.master, confirmed: false })}>母版兼作身份图</Button>}
+          {editor.sketchCandidate && <Button variant="outline" type="button" onClick={() =>
+            setEditor({ ...editor, identity: editor.sketchCandidate?.sources.portrait, confirmed: false })}>后续沿用库里的人像参考</Button>}
         </div>
         <div className="space-y-2 rounded-lg border p-2">
           <p className="text-sm font-medium">形体基准（可选）</p>
@@ -352,6 +431,14 @@ function Studio2Page() {
         </select></label>
         <div className="grid max-w-sm grid-cols-2 gap-2">{thumb(version.master, '造型母版')}{thumb(version.identity, '身份参考')}{version.shape && thumb(version.shape, '形体基准')}</div>
         <p className="text-xs text-muted-foreground">{version.shape ? '该版本以单独的形体基准图为准。' : '未设单独形体基准，沿用造型母版。'}</p>
+        {version.sketchSources && <details>
+          <summary className="cursor-pointer text-sm">查看线稿与生成来源</summary>
+          <div className="grid grid-cols-2 gap-2">
+            {thumb(version.sketchSources.sketch, '生成所用线稿')}{thumb(version.sketchSources.original, '候选原图')}
+            {thumb(version.sketchSources.portrait, '原始人像参考')}{thumb(version.sketchSources.outfit, '原始服饰参考')}
+          </div>
+          <pre className="whitespace-pre-wrap break-words text-xs">{version.sketchSources.prompt}</pre>
+        </details>}
         {asset.description && <p className="text-sm">{asset.description}</p>}
         <div className="text-xs text-muted-foreground">{version.body?.enabled ? `本地形体快照：${version.body.headRatio.toFixed(1)} 头身 · ${version.body.bodyType}（不发送）` : '未启用形体文字快照'}</div>
       </>}
@@ -472,10 +559,10 @@ function Studio2Page() {
       </details> : <p role="status" className="text-sm text-muted-foreground">{planned.problem}</p>}
       <p className="text-xs text-muted-foreground">点击后仅将上方列出的参考图与提示词发送给 OpenAI，可能产生费用。</p>
       <div className="flex flex-wrap gap-2">
-        <Button type="button" disabled={busy || !!editor || !!visibleSuggestion || !planned.plan} onClick={() => void generate()}>{busy ? '处理中…' : '生成图片'}</Button>
+        <Button type="button" disabled={busy || !!editor || !!sketchForm || !!visibleSuggestion || !planned.plan} onClick={() => void generate()}>{busy ? '处理中…' : '生成图片'}</Button>
         {planned.plan && <Button type="button" variant="outline" onClick={() => copyPrompt(planned.plan!.prompt)}>复制本次提示词</Button>}
       </div>
-      {generationError && <p role="alert" className="select-text whitespace-pre-wrap break-words rounded-lg border border-destructive/50 p-2 text-sm text-destructive">{generationError}</p>}
+      {!sketchForm && generationError && <p role="alert" className="select-text whitespace-pre-wrap break-words rounded-lg border border-destructive/50 p-2 text-sm text-destructive">{generationError}</p>}
       {lastRun && state.history[0]?.id === lastRun && <div className="w-28">{thumb(state.history[0].result, '最新结果', () => showHistory(lastRun))}</div>}
     </section>
     <details className={panel}>

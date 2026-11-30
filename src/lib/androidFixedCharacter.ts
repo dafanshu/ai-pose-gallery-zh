@@ -3,10 +3,14 @@ import { normalizeBodyProfile, type BodyProfile } from './bodyProfile'
 import { idbRead, idbWrite, idbWriteMany } from './idbStorage'
 
 export type StoredImage = { id: string; bytes: number }
+export type SketchMasterSources = {
+  sketch: StoredImage; portrait: StoredImage; outfit: StoredImage; original: StoredImage
+  prompt: string; model: string; quality: string; size: string
+}
 export type CharacterVersion = {
   number: number; createdAt: number
   identity: StoredImage; master: StoredImage; shape?: StoredImage; body?: BodyProfile
-  sourceHistoryId?: string
+  sourceHistoryId?: string; sketchSources?: SketchMasterSources
 }
 export type CharacterAsset = { id: string; name: string; description: string; versions: CharacterVersion[] }
 export const CHANGES = { outfit: '服饰与配饰', pose: '动作', background: '背景', light: '光影', style: '画风' } as const
@@ -48,8 +52,32 @@ export function makeCharacterVersion(input: Omit<CharacterVersion, 'number' | 'c
   return {
     number: (asset?.versions.at(-1)?.number ?? 0) + 1, createdAt: now, identity: { ...input.identity }, master: { ...input.master },
     ...(input.shape && { shape: { ...input.shape } }),
+    ...(input.sketchSources && { sketchSources: {
+      ...input.sketchSources, sketch: { ...input.sketchSources.sketch }, portrait: { ...input.sketchSources.portrait },
+      outfit: { ...input.sketchSources.outfit }, original: { ...input.sketchSources.original },
+    } }),
     body: normalizeBodyProfile(input.body), sourceHistoryId: input.sourceHistoryId,
   }
+}
+
+/** Candidate creation deliberately has no pre-existing photo master. */
+export function planSketchMaster(input: { sketch?: StoredImage; portrait?: StoredImage; outfit?: StoredImage; model: string; quality: string }) {
+  const { sketch, portrait, outfit, model, quality } = input
+  if (!sketch || !portrait || !outfit) throw Error('请先选齐全身线稿、人像和服饰')
+  const images = [sketch, portrait, outfit]
+  if (new Set(images.map(image => image.id)).size !== 3) throw Error('线稿、人像和服饰应分别使用不同的图片')
+  if (images.some(image => image.bytes <= 0 || image.bytes > maxSource)) throw Error('参考图大小超出限制，请换用较小图片')
+  if (!ANDROID_IMAGE_MODELS.some(item => item.value === model) || !(MODEL_QUALITIES as readonly string[]).includes(quality)) {
+    throw Error('请选择安卓版支持的 OpenAI 模型和输出参数')
+  }
+  const prompt = [
+    '生成一张写实全身人物照片，作为待确认的人物母版。三张图职责互不替代。',
+    '图1是身体比例与可见体型轮廓的唯一来源：保留其头身比例、肩宽、躯干与四肢的相对长度、腰胯轮廓。只取形体，不复制线条画风、面部、服饰、姿势或背景。对线稿未表达的侧面厚度不推断具体尺寸。',
+    '图2只提供人物身份：脸型、五官、发型、发色和基础肤色。不采用该图的身材、姿势、服饰或背景。',
+    '图3只提供服装和配饰的款式、颜色、层次、面料与细节。让衣物自然适配图1的形体，不继承服饰模特的人体比例或轮廓。对未明确可见的衣面，使用与原设计连贯的不透明面料，不自行添加开口或镂空。',
+    '正面全身，从头到脚均在画面内，自然站立，双臂稍离躯干。简洁纯色背景，柔和均匀光照，避免广角拉伸。不要为适配服饰而改变身体。只输出一张照片，不加文字或水印。',
+  ].join('\n\n')
+  return { images, prompt, model, size: '1024x1536', quality }
 }
 
 /** 1030 followed the camera only when it actually sent a pose-role image. */
@@ -204,6 +232,12 @@ export async function stageStudio2Image(dataUrl: string, result = false): Promis
   const digest = await crypto.subtle.digest('SHA-256', bytes.buffer as ArrayBuffer)
   const id = Array.from(new Uint8Array(digest), x => x.toString(16).padStart(2, '0')).join('')
   return { image: { id, bytes: bytes.length }, value, thumb: convert(256, .8, 'image/webp') }
+}
+
+export async function stageSketchMasterResult(dataUrl: string) {
+  const original = await stageStudio2Image(dataUrl, true)
+  const master = original.image.bytes <= maxSource ? original : await stageStudio2Image(dataUrl)
+  return { original, master }
 }
 
 const imageKey = (image: StoredImage, thumbnail: boolean) => `${KEY}:${thumbnail ? 'thumb' : 'image'}:${image.id}`
