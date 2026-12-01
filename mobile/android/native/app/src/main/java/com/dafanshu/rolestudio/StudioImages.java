@@ -173,7 +173,20 @@ final class StudioImages {
         byte[] bytes;
         try { bytes = outputPng(dataUrl.substring(prefix.length())); }
         catch (IllegalArgumentException failure) { throw new InvalidAlbumImage(); }
-        Uri target = resolver.insert(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), imageValues(name));
+        saveVerified(resolver, new Encoded(bytes, "image/png"), name);
+    }
+
+    static Encoded backupImage(String dataUrl) {
+        if (dataUrl == null) throw new IllegalArgumentException("No backup image");
+        String mime = dataUrl.startsWith("data:image/png;base64,") ? "image/png"
+            : dataUrl.startsWith("data:image/jpeg;base64,") ? "image/jpeg" : null;
+        if (mime == null) throw new IllegalArgumentException("Invalid backup image");
+        return new Encoded(decode(dataUrl.substring(dataUrl.indexOf(',') + 1), MAX_OUTPUT_BYTES), mime);
+    }
+
+    static void saveVerified(ContentResolver resolver, Encoded image, String name) throws IOException {
+        var bytes = image.bytes;
+        Uri target = resolver.insert(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), imageValues(name, image.mime));
         if (target == null) throw new IOException("Album unavailable");
         try {
             try (var output = resolver.openOutputStream(target, "w")) {
@@ -189,10 +202,11 @@ final class StudioImages {
         }
     }
 
-    private static ContentValues imageValues(String name) {
+    private static ContentValues imageValues(String name, String mime) {
         var values = new ContentValues();
-        values.put(MediaStore.Images.Media.DISPLAY_NAME, albumFileName(name));
-        values.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
+        String filename = albumFileName(name);
+        values.put(MediaStore.Images.Media.DISPLAY_NAME, "image/jpeg".equals(mime) ? filename.replaceFirst("\\.png$", ".jpg") : filename);
+        values.put(MediaStore.Images.Media.MIME_TYPE, mime);
         values.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/RoleStudio");
         values.put(MediaStore.Images.Media.IS_PENDING, 1);
         return values;

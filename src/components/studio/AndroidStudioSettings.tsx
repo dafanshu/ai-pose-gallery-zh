@@ -1,3 +1,4 @@
+import { AndroidRemoteBackupPanel } from '@/components/studio/AndroidRemoteBackupPanel'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link } from '@tanstack/react-router'
 import { LoaderCircleIcon } from 'lucide-react'
@@ -191,6 +192,7 @@ export function AndroidStudioSettings({ fromStudio2 = false }: { fromStudio2?: b
         void plugin.open().catch(() => toast.error('无法打开应用更新'))
       }}>检查更新</Button>
     </div>
+    <details className="rounded-lg border p-3"><summary className="cursor-pointer text-sm font-medium">远程结果备份</summary><div className="pt-3"><AndroidRemoteBackupPanel /></div></details>
     <details className="rounded-lg border p-3"><summary className="cursor-pointer text-sm font-medium">导出与还原备份</summary><div className="pt-3"><AndroidBackupPanel /></div></details>
   </>
 }

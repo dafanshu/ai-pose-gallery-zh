@@ -1,0 +1,94 @@
+import type { GenerationHistoryItem } from '@/types/gallery'
+import type { Studio2History } from './androidFixedCharacter'
+import { BODY_FIELDS, LOCAL_BODY_FIELDS, type BodyProfile } from './bodyProfile'
+
+export type BackupSource = 'studio' | 'studio2'
+export interface BackupMetadata {
+  schemaVersion: 1
+  source: BackupSource
+  historyId: string
+  createdAt: string
+  appVersionCode: number | null
+  generation: { provider: string; model: string; finalPrompt: string; params: Record<string, string | boolean | number> }
+  form: Record<string, unknown> | null
+}
+
+// Do not serialize internal store objects. Identifiers containing paths, data
+// URLs, whitespace or other unexpected material are replaced by opaque hashes.
+async function identifier(value: string): Promise<string> {
+  if (/^[a-zA-Z0-9_-]{1,150}$/.test(value)) return value
+  const bytes = new TextEncoder().encode(value)
+  const hash = await crypto.subtle.digest('SHA-256', bytes)
+  return 'ref-' + Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('')
+}
+const ref = async (image?: { id: string } | null) => image ? { refId: await identifier(image.id) } : null
+function bodySnapshot(body?: BodyProfile) {
+  if (!body) return null
+  return {
+    enabled: body.enabled, headRatio: body.headRatio, customDescription: body.customDescription,
+    ...(body.presetId && /^[a-z0-9-]{1,70}$/i.test(body.presetId) ? { presetId: body.presetId } : {}),
+    ...Object.fromEntries(BODY_FIELDS.map(field => [field, body[field]])),
+  }
+}
+const base = (source: BackupSource, item: { id: string; createdAt: number }, appVersionCode: number | null) =>
+  ({ schemaVersion: 1 as const, source, historyId: item.id, createdAt: new Date(item.createdAt).toISOString(), appVersionCode })
+
+// Match the Android native provider request, not merely the options visible
+// in a saved form. Other providers do not send the GPT size/quality fields.
+function params(provider: string, model: string, size?: string, quality?: string): BackupMetadata['generation']['params'] {
+  switch (provider) {
+    case 'gpt': return { ...(size ? { size } : {}), ...(quality ? { quality } : {}), n: 1, outputFormat: 'png' }
+    case 'qwen': return { n: 1, watermark: true, responseFormat: 'b64_json' }
+    case 'doubao': return { size: '2K', watermark: true, responseFormat: 'b64_json',
+      ...(model === 'doubao-seedream-5-5-261028' ? { outputFormat: 'png' } : { sequentialImageGeneration: 'disabled' }) }
+    default: return {}
+  }
+}
+
+export async function studioBackupMetadata(item: GenerationHistoryItem, version: number | null): Promise<BackupMetadata> {
+  const snapshot = item.snapshot
+  const recipe = snapshot?.recipe
+  const style = snapshot?.settings.stylePreset
+  const form = recipe ? {
+    kind: 'studio',
+    slots: {
+      portrait: await ref(recipe.portrait),
+      outfit: recipe.costume ? { ...(await ref(recipe.costume)),
+        ...(recipe.costume.selectedView ? { viewId: await identifier(recipe.costume.selectedView) } : {}) } : null,
+      pose: recipe.pose ? { ...(await ref(recipe.pose)), useDepth: recipe.pose.useDepth === true } : null,
+    },
+    extras: await Promise.all((recipe.extraImages ?? []).map(async (image, i) => ({
+      refId: await identifier(image.id), include: image.useFeatures ?? '', exclude: image.excludeFeatures ?? '',
+      useAsPose: image.useAsPose === true, hasCrop: !!image.cropUrl,
+      ...(image.role === 'character_sheet' ? { role: image.role } : {}),
+      ...(snapshot?.submittedExtraOffsets ? { sent: snapshot.submittedExtraOffsets.includes(i) } : {}),
+      ...(image.bodyOverrides?.length ? { bodyOverrides: Object.fromEntries(LOCAL_BODY_FIELDS.filter(field => image.bodyOverrides?.includes(field)).map(field => [field, true])) } : {}),
+    }))),
+    bodyProfile: bodySnapshot(recipe.bodyProfile), style: style ? { name: style } : null, customPrompt: snapshot?.customPrompt ?? '',
+  } : null
+  return { ...base('studio', item, version), form, generation: {
+    provider: item.provider, model: item.model, finalPrompt: item.prompt,
+    params: params(item.provider, item.model, snapshot?.settings.gptParams.size, snapshot?.settings.gptParams.quality),
+  } }
+}
+
+export async function studio2BackupMetadata(item: Studio2History, version: number | null): Promise<BackupMetadata> {
+  const draft = item.draft
+  const edits = ['outfit', 'pose', 'background', 'light', 'style'] as const
+  const form = {
+    kind: 'studio2', changes: draft.changes.filter(key => edits.includes(key)),
+    outfitMode: draft.outfitMode ?? (draft.changes.includes('outfit') ? 'image' : null),
+    followPoseFraming: draft.followPoseFraming === true,
+    descriptions: Object.fromEntries(edits.flatMap(key => typeof draft.descriptions[key] === 'string' ? [[key, draft.descriptions[key]]] : [])),
+    outfitStyle: draft.outfitStyle ? { description: draft.outfitStyle } : null,
+    character: { assetId: await identifier(draft.assetId), version: item.version.number, bodyProfile: bodySnapshot(item.version.body) },
+    slots: { master: await ref(item.version.master), identity: await ref(item.version.identity), shape: await ref(item.version.shape),
+      outfit: await ref(draft.outfit), pose: await ref(draft.pose),
+      extras: await Promise.all(draft.extras.map(async extra => ({ kind: extra.kind, refId: await identifier(extra.image.id) }))) },
+    references: await Promise.all(item.references.map(async (entry, i) =>
+      ({ order: i + 1, roles: [...entry.roles], refId: await identifier(entry.image.id) }))),
+  }
+  return { ...base('studio2', item, version), form, generation: {
+    provider: 'gpt', model: draft.model, finalPrompt: item.prompt, params: params('gpt', draft.model, draft.size, draft.quality),
+  } }
+}

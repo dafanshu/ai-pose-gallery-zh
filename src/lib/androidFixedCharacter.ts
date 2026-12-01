@@ -324,8 +324,8 @@ export async function readStudio2Image(image: StoredImage, thumbnail = false) {
 export function writeStudio2Draft(draft: Studio2Draft) {
   return enqueue(() => idbWrite(KEY + ':draft', draft))
 }
-export function writeStudio2({ draft, ...manifest }: Studio2State, images: PendingImage[] = []) {
-  return enqueue(() => idbWriteMany([[KEY, manifest], [KEY + ':draft', draft], ...images.flatMap(item => [
+export function writeStudio2({ draft, ...manifest }: Studio2State, images: PendingImage[] = [], additionalEntries: [string, unknown][] = []) {
+  return enqueue(() => idbWriteMany([[KEY, manifest], [KEY + ':draft', draft], ...additionalEntries, ...images.flatMap(item => [
     [imageKey(item.image, false), item.value], [imageKey(item.image, true), item.thumb],
   ] as [string, unknown][])]))
 }

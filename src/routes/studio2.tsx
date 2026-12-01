@@ -1,3 +1,5 @@
+import { remoteBackupEntries, wakeRemoteBackups } from '@/lib/androidRemoteBackup'
+import { studio2BackupMetadata } from '@/lib/remoteBackupMetadata'
 import { createFileRoute, Link, useBlocker } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AndroidBodyProfile } from '@/components/studio/AndroidBodyProfile'
@@ -133,8 +135,8 @@ function Studio2Page() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hydrated])
 
-  const persist = async (next: Studio2State, photos: Awaited<ReturnType<typeof stageStudio2Image>>[] = []) => {
-    await writeStudio2(next, photos)
+  const persist = async (next: Studio2State, photos: Awaited<ReturnType<typeof stageStudio2Image>>[] = [], entries: [string, unknown][] = []) => {
+    await writeStudio2(next, photos, entries)
     latest.current = next
     if (active.current) setState(next)
   }
@@ -347,8 +349,22 @@ function Studio2Page() {
     catch { throw Error('已收到生成结果，但无法在本机处理图片。再次生成会发起新请求。') }
     const record = { id: crypto.randomUUID(), createdAt: Date.now(), assetName: asset.name, version,
       draft: prior.draft, references, prompt, result: saved.image }
-    try { await persist({ ...prior, history: [record, ...prior.history] }, [saved]) }
+    let entries: [string, unknown][] = []
+    let backupProblem = false
+    try { entries = await remoteBackupEntries(code => studio2BackupMetadata(record, code), saved.value) }
+    catch { backupProblem = true }
+    const next = { ...prior, history: [record, ...prior.history] }
+    try {
+      try { await persist(next, [saved], entries) }
+      catch (failure) {
+        if (!entries.length) throw failure
+        await persist(next, [saved])
+        backupProblem = true
+      }
+    }
     catch { throw Error('图片已生成，但未能保存到本机历史。请检查存储空间。再次生成会发起新请求。') }
+    if (backupProblem) toast.error('已保存本机历史，但这张图未加入远程备份队列')
+    else if (entries.length) wakeRemoteBackups()
     if (active.current) { setLastRun(record.id); showHistory(record.id) }
   }, true)
 

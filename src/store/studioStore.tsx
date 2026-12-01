@@ -1,3 +1,5 @@
+import { remoteBackupEntries, startRemoteBackupWorker, wakeRemoteBackups } from '@/lib/androidRemoteBackup'
+import { studioBackupMetadata } from '@/lib/remoteBackupMetadata'
 import { referenceFavoritesKey, type ReferenceFavorite } from '@/lib/androidReferenceFavorites'
 import { androidReferencePlan, selectExtraPose } from '@/lib/androidReferencePlan'
 import { defaultBodyProfile, normalizeBodyProfile, selectLocalBodySource, type BodyPreset, type BodyProfile, type LocalBodyField } from '@/lib/bodyProfile'
@@ -578,11 +580,13 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setApiConfig((prev) => ({ ...prev, comfyuiParams: { ...prev.comfyuiParams, ...patch } }))
   }
 
-  const persistHistory = (update: (current: GenerationHistoryItem[]) => GenerationHistoryItem[]) => {
+  useEffect(() => isAndroidStudio() ? startRemoteBackupWorker() : undefined, [])
+  const persistHistory = (update: (current: GenerationHistoryItem[]) => GenerationHistoryItem[], entries: [string, unknown][] = []) => {
     if (importingRef.current) return Promise.reject(new Error('正在导入备份，请稍后修改历史记录'))
     const write = historyWrites.current.catch(() => {}).then(async () => {
       const next = update(historyRef.current)
-      await idbWrite(HISTORY_KEY, next)
+      if (entries.length) await idbWriteMany([[HISTORY_KEY, next], ...entries])
+      else await idbWrite(HISTORY_KEY, next)
       historyRef.current = next
       setHistory(next)
     })
@@ -692,10 +696,26 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     signal.throwIfAborted()
     setPreviewUrl(imageUrl)
     const id = record.task ? `comfy:${record.task.baseUrl}:${record.task.promptId}` : crypto.randomUUID()
-    await persistHistory((current) => {
+    const item = { id, createdAt: Date.now(), imageUrl, provider: result.providerUsed, model: result.modelUsed,
+      prompt: record.prompt, recipeSummary: record.summary, snapshot: record.snapshot }
+    let entries: [string, unknown][] = []
+    let backupProblem = false
+    if (isAndroidStudio()) {
+      try { entries = await remoteBackupEntries(code => studioBackupMetadata(item, code), imageUrl) }
+      catch { backupProblem = true }
+    }
+    const update = (current: GenerationHistoryItem[]) => {
       signal.throwIfAborted()
-      return [{ id, createdAt: Date.now(), imageUrl, provider: result.providerUsed, model: result.modelUsed, prompt: record.prompt, recipeSummary: record.summary, snapshot: record.snapshot }, ...current.filter((x) => x.id !== id)].slice(0, 30)
-    })
+      return [item, ...current.filter((x) => x.id !== id)].slice(0, 30)
+    }
+    try { await persistHistory(update, entries) }
+    catch (failure) {
+      if (!entries.length || signal.aborted) throw failure
+      await persistHistory(update)
+      backupProblem = true
+    }
+    if (backupProblem) toast.error('已保存本机历史，但这张图未加入远程备份队列')
+    else if (entries.length) wakeRemoteBackups()
     signal.throwIfAborted()
     await saveActive(null)
     toast.success('角色图已完成并保存')

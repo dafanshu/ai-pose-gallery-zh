@@ -468,6 +468,116 @@ public final class RoleStudioPlugin extends Plugin {
         IO.execute(() -> { if (token != null) backupDocuments.cancel(token); call.resolve(); });
     }
 
+    private static final ExecutorService BACKUP_IO = Executors.newSingleThreadExecutor();
+    private StudioKeyVault backupVault() { return new StudioKeyVault(getContext().getApplicationContext(), null); }
+
+    // Origin + random binding are encrypted with the backup credential. A different token
+    // or origin never silently sends the old account's pending images to the new account.
+    private record BackupConnection(okhttp3.HttpUrl origin, String binding, String token, boolean enabled) {}
+    private BackupConnection backupConnection() throws Exception {
+        var stored = backupVault().resolve();
+        if (stored == null) return null;
+        String[] parts = stored.workspaceId.split(";", 3);
+        if (parts.length != 3 || !RemoteBackupClient.validId(parts[0]) || !parts[1].matches("[01]"))
+            throw new IllegalStateException("Backup connection record");
+        return new BackupConnection(RemoteBackupClient.origin(parts[2], true), parts[0], stored.key, "1".equals(parts[1]));
+    }
+    private JSObject backupStatus(BackupConnection connection) throws Exception {
+        var info = getContext().getPackageManager().getPackageInfo(getContext().getPackageName(), 0);
+        var status = new JSObject().put("configured", connection != null)
+            .put("enabled", connection != null && connection.enabled)
+            .put("appVersionCode", info.getLongVersionCode());
+        if (connection != null) status.put("origin", connection.origin.toString()).put("binding", connection.binding);
+        return status;
+    }
+
+    @PluginMethod public void remoteBackupStatus(PluginCall call) {
+        BACKUP_IO.execute(() -> {
+            try { call.resolve(backupStatus(backupConnection())); }
+            catch (Exception failure) { call.reject("无法读取本机备份配置。", "BACKUP_STORAGE"); }
+        });
+    }
+
+    @PluginMethod public void remoteBackupConfigure(PluginCall call) {
+        final String suppliedToken = call.getString("token", "").trim();
+        call.getData().remove("token");
+        final String address = call.getString("origin", "");
+        final boolean enabled = Boolean.TRUE.equals(call.getBoolean("enabled", false));
+        final boolean allowPlain = Boolean.TRUE.equals(call.getBoolean("allowPlainHttp", false));
+        BACKUP_IO.execute(() -> {
+            try {
+                var origin = RemoteBackupClient.origin(address, allowPlain);
+                var previous = backupConnection();
+                boolean sameOrigin = previous != null && previous.origin.equals(origin);
+                final String token = suppliedToken.isEmpty() && sameOrigin ? previous.token : suppliedToken;
+                if (!StudioKeyVault.validBackupToken(token)) {
+                    call.reject("请输入此地址的备份专用 Token。", "BACKUP_CONFIG");
+                    return;
+                }
+                String binding = sameOrigin && token.equals(previous.token) ? previous.binding : java.util.UUID.randomUUID().toString();
+                backupVault().save(token, binding + ";" + (enabled ? "1" : "0") + ";" + origin);
+                call.resolve(backupStatus(new BackupConnection(origin, binding, token, enabled)));
+            } catch (IllegalArgumentException invalid) {
+                call.reject(invalid.getMessage(), "BACKUP_CONFIG");
+            } catch (Exception failure) { call.reject("备份配置未能保存，请检查本机安全存储。", "BACKUP_STORAGE"); }
+        });
+    }
+
+    @PluginMethod public void remoteBackupClear(PluginCall call) {
+        BACKUP_IO.execute(() -> {
+            try { backupVault().clear(); call.resolve(backupStatus(null)); }
+            catch (Exception failure) { call.reject("无法清除本机备份配置。", "BACKUP_STORAGE"); }
+        });
+    }
+
+    @PluginMethod public void remoteBackupRequest(PluginCall call) {
+        final String operation = call.getString("operation", "");
+        final String id = call.getString("id");
+        final String binding = call.getString("binding");
+        final String cursor = call.getString("cursor");
+        final var metadata = call.getObject("metadata");
+        final String image = call.getString("image");
+        call.getData().remove("image");
+        BACKUP_IO.execute(() -> {
+            try {
+                var connection = backupConnection();
+                if (connection == null || !connection.binding.equals(binding) || ("upload".equals(operation) && !connection.enabled)) {
+                    call.resolve(new JSObject().put("ok", false).put("code", "BACKUP_PAUSED").put("message", "备份已暂停或服务配置已变更。"));
+                    return;
+                }
+                if (!"list".equals(operation) && !RemoteBackupClient.validId(id))
+                    throw new IllegalArgumentException("无效的备份 ID。");
+                var result = new JSObject().put("ok", true);
+                switch (operation) {
+                    case "list" -> result.put("data", RemoteBackupClient.list(connection.origin, connection.token, cursor));
+                    case "detail" -> result.put("data", RemoteBackupClient.detail(connection.origin, connection.token, id));
+                    case "download" -> {
+                        var original = RemoteBackupClient.download(connection.origin, connection.token, id);
+                        try { StudioImages.saveVerified(getContext().getContentResolver(), original, "role-studio-backup-" + id); }
+                        catch (Exception failure) { throw new RemoteBackupClient.Failure("BACKUP_ALBUM", "原图已校验，但无法写入相册。", 0); }
+                    }
+                    case "upload" -> {
+                        if (metadata == null) throw new IllegalArgumentException("缺少备份元数据。");
+                        var original = StudioImages.backupImage(image);
+                        RemoteBackupClient.upload(connection.origin, connection.token, id, metadata, original.mime, original.bytes);
+                    }
+                    default -> throw new IllegalArgumentException("不支持的备份操作。");
+                }
+                call.resolve(result);
+            } catch (RemoteBackupClient.Failure failure) {
+                call.resolve(new JSObject().put("ok", false).put("code", failure.code).put("message", failure.getMessage()).put("retryAt", failure.retryAt));
+            } catch (javax.net.ssl.SSLException tls) {
+                call.resolve(new JSObject().put("ok", false).put("code", "BACKUP_TLS").put("message", "HTTPS 证书校验失败，请检查服务证书，不会跳过校验。"));
+            } catch (java.io.IOException network) {
+                call.resolve(new JSObject().put("ok", false).put("code", "BACKUP_RETRY").put("message", "备份服务未能连接或中途断开。"));
+            } catch (IllegalArgumentException invalid) {
+                call.resolve(new JSObject().put("ok", false).put("code", "BACKUP_INVALID").put("message", invalid.getMessage()));
+            } catch (Exception failure) {
+                call.resolve(new JSObject().put("ok", false).put("code", "BACKUP_LOCAL").put("message", "本机无法处理这次备份。"));
+            }
+        });
+    }
+
     @PluginMethod public void extractOutfitStyle(PluginCall call) {
         final String image = call.getString("image");
         if (image == null) { call.reject("请先选择一张服饰图。", "OUTFIT_EXTRACT"); return; }

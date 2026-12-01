@@ -1,0 +1,57 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { defaultBodyProfile } from '../src/lib/bodyProfile.ts'
+import { studioBackupMetadata, studio2BackupMetadata } from '../src/lib/remoteBackupMetadata.ts'
+import { backgroundRetryAt } from '../src/lib/androidRemoteBackup.ts'
+
+const item = { id: '11111111-1111-4111-8111-111111111111', createdAt: Date.UTC(2026, 10, 30), prompt: '最终提示词' }
+
+test('ordinary backup is allowlisted, keeps snapshot and uses actual native request fields', async () => {
+  const data = await studioBackupMetadata({
+    ...item, model: 'qwen-image-3.0-pro', provider: 'qwen', imageUrl: 'data:image/png;base64,SECRET_IMAGE',
+    snapshot: {
+      recipe: { portrait: { id: 'https://signed.invalid/private?token=secret', 原图: 'file:///internal/ref' },
+        costume: { id: 'costume-1', selectedView: 'back' }, pose: null, bodyProfile: { ...defaultBodyProfile(true), headRatio: 8.2, secret: 'hidden' },
+        extraImages: [{ id: 'extra-1', useFeatures: '袖口', excludeFeatures: '脸', cropUrl: 'data:image/png;base64,CROP',
+          bodyOverrides: ['chestShape', 'unexpected'], url: 'file:///private/reference' }], workflowImages: { a: 'hidden' } },
+      submittedExtraOffsets: [], customPrompt: '用户填写',
+      settings: { gptParams: { size: '1024x1536', quality: 'high' }, stylePreset: '自然写实', apiKey: 'hidden' },
+      models: { qwen: { apiKey: 'hidden', baseUrl: 'https://provider.invalid' } },
+    },
+  }, 1042)
+  assert.equal(data.appVersionCode, 1042)
+  assert.equal(data.source, 'studio')
+  assert.equal(data.historyId, item.id)
+  assert.equal(data.generation.finalPrompt, item.prompt)
+  assert.deepEqual(data.generation.params, { n: 1, watermark: true, responseFormat: 'b64_json' })
+  assert.match(data.form.slots.portrait.refId, /^ref-[a-f0-9]{64}$/)
+  assert.equal(data.form.bodyProfile.headRatio, 8.2)
+  assert.deepEqual(data.form.extras[0], { refId: 'extra-1', include: '袖口', exclude: '脸', useAsPose: false,
+    hasCrop: true, sent: false, bodyOverrides: { chestShape: true } })
+  assert.doesNotMatch(JSON.stringify(data), /secret|hidden|file:|data:image|provider.invalid|cropUrl|baseUrl/)
+})
+
+test('fixed-character backup keeps selected slots apart from actual ordered images', async () => {
+  const master = { id: 'master-id', bytes: 42 }
+  const pose = { id: 'pose-id', bytes: 42 }
+  const data = await studio2BackupMetadata({
+    ...item, version: { number: 2, master, identity: master, body: defaultBodyProfile(true) },
+    draft: { assetId: 'char-1', changes: ['outfit', 'pose'], outfitMode: 'style-only', outfitStyle: '白上衣', outfit: { id: 'outfit-42' },
+      pose, extras: [], descriptions: { pose: '回头', unknown: 'hidden' }, model: 'gpt-image-2', size: 'auto', quality: 'high' },
+    references: [{ image: master, roles: ['master', 'identity'] }, { image: pose, roles: ['pose'] }],
+  }, 1042)
+  assert.equal(data.form.character.version, 2)
+  assert.deepEqual(data.form.slots.outfit, { refId: 'outfit-42' })
+  assert.deepEqual(data.form.references, [
+    { order: 1, roles: ['master', 'identity'], refId: 'master-id' }, { order: 2, roles: ['pose'], refId: 'pose-id' },
+  ])
+  assert.deepEqual(data.generation.params, { size: 'auto', quality: 'high', n: 1, outputFormat: 'png' })
+  assert.doesNotMatch(JSON.stringify(data), /hidden|bytes/)
+})
+
+test('automatic retry backs off and never goes before Retry-After', () => {
+  const now = 100_000
+  assert.equal(backgroundRetryAt(1, undefined, now), now + 15_000)
+  assert.equal(backgroundRetryAt(2, now + 120_000, now), now + 120_000)
+  assert.equal(backgroundRetryAt(99, undefined, now), now + 900_000)
+})

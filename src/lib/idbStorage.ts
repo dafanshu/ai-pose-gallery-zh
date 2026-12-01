@@ -84,3 +84,27 @@ export async function idbDelete(key: string): Promise<void> {
     })
   } finally { db.close() }
 }
+
+export async function idbListPrefix<T>(prefix: string): Promise<T[]> {
+  const db = await openDb()
+  try {
+    return await new Promise<T[]>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readonly')
+      const req = tx.objectStore(STORE_NAME).getAll(IDBKeyRange.bound(prefix, prefix + '\uffff'))
+      req.onsuccess = () => resolve(req.result as T[])
+      req.onerror = tx.onabort = () => reject(req.error || tx.error)
+    })
+  } finally { db.close() }
+}
+
+export async function idbDeleteMany(keys: string[]): Promise<void> {
+  const db = await openDb()
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite')
+      for (const key of keys) tx.objectStore(STORE_NAME).delete(key)
+      tx.oncomplete = () => resolve()
+      tx.onerror = tx.onabort = () => reject(tx.error || new Error('无法清除本机队列记录'))
+    })
+  } finally { db.close() }
+}

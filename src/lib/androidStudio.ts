@@ -1,3 +1,4 @@
+import type { BackupMetadata, BackupSource } from './remoteBackupMetadata'
 import type { captionIndex } from './androidCaptionSource'
 import type { GalleryZipBridge } from './androidGalleryZip'
 import type { AndroidBackupBridge } from './androidBackup'
@@ -46,7 +47,21 @@ export function describeOutfitStyle(fields: OutfitStyleFields): string {
 export type AndroidPhoto = { dataUrl: string; name: string } | { cancelled: true }
 type HeadEditRequest = { model: string; prompt: string; size: string; base: string; identity: string; mask: string; consent: boolean }
 type GenerationRequest = { provider: AndroidProvider; model: string; prompt: string; images: string[]; size: string; quality: string }
+export type RemoteBackupStatus = { configured: boolean; enabled: boolean; appVersionCode: number; origin?: string; binding?: string }
+export type RemoteBackupItem = { backupId: string; source: BackupSource; createdAt: string; model: string; result: { mimeType: string; sizeBytes: number; sha256: string } }
+export type RemoteBackupPage = { items: RemoteBackupItem[]; nextCursor: string | null }
+export type RemoteBackupDetail = { backupId: string; storedAt: string; metadata: BackupMetadata & { result: RemoteBackupItem['result'] } }
+export type RemoteBackupRequest = { binding: string } & (
+  | { operation: 'list'; cursor?: string }
+  | { operation: 'detail' | 'download'; id: string }
+  | { operation: 'upload'; id: string; metadata: BackupMetadata; image: string }
+)
+type BackupReply = { ok: true; data?: unknown } | { ok: false; code: string; message: string; retryAt?: number }
 interface RoleStudioBridge extends AndroidGalleryBridge, AndroidBackupBridge, GalleryZipBridge {
+  remoteBackupStatus(): Promise<RemoteBackupStatus>
+  remoteBackupConfigure(input: { origin: string; token: string; enabled: boolean; allowPlainHttp: boolean }): Promise<RemoteBackupStatus>
+  remoteBackupClear(): Promise<RemoteBackupStatus>
+  remoteBackupRequest(input: RemoteBackupRequest): Promise<BackupReply>
   openCaptionWorkbench(input: { images: ReturnType<typeof captionIndex>; selectedId?: string }): Promise<void>
   provideCaptionImage(input: { token: string; dataUrl?: string }): Promise<void>
   addListener(event: 'captionImageRequested', listener: (event: { token: string; id: string; version: string; purpose: 'preview' | 'analysis' | 'export' }) => void): Promise<{ remove(): Promise<void> }>
@@ -72,6 +87,10 @@ function bridge(): RoleStudioBridge {
 }
 
 export const androidStudio: RoleStudioBridge = {
+  remoteBackupStatus: async () => bridge().remoteBackupStatus(),
+  remoteBackupConfigure: async input => bridge().remoteBackupConfigure(input),
+  remoteBackupClear: async () => bridge().remoteBackupClear(),
+  remoteBackupRequest: async input => bridge().remoteBackupRequest(input),
   openCaptionWorkbench: async input => bridge().openCaptionWorkbench(input),
   provideCaptionImage: async input => bridge().provideCaptionImage(input),
   addListener: async (event, listener) => bridge().addListener(event, listener),

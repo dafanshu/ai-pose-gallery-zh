@@ -22,7 +22,7 @@ final class StudioKeyVault {
     private final CloudImageProviders provider;
     private static final int IV_LEN = 12;
     private static final int MAX_KEY_LEN = 1024;
-    private static final int MAX_RECORD_LEN = MAX_KEY_LEN + 64;
+    private static final int MAX_RECORD_LEN = MAX_KEY_LEN + 512;
     private final AtomicFile file;
 
     static final class Credential {
@@ -33,13 +33,17 @@ final class StudioKeyVault {
     StudioKeyVault(Context context, CloudImageProviders provider) {
         this.provider = provider;
         // Preserve the original OpenAI alias and record name for in-place upgrades.
-        alias = "RoleStudio." + provider.vaultName + ".AesGcm.v1";
-        String name = provider == CloudImageProviders.GPT ? "openai" : provider.id;
+        alias = "RoleStudio." + (provider == null ? "RemoteBackup" : provider.vaultName) + ".AesGcm.v1";
+        String name = provider == null ? "remote-backup" : provider == CloudImageProviders.GPT ? "openai" : provider.id;
         file = new AtomicFile(new File(context.getNoBackupFilesDir(), name + "-key.v1"));
     }
 
     static boolean validKey(String key) {
         return key != null && key.length() >= 8 && key.length() <= MAX_KEY_LEN && key.matches("[!-~]+");
+    }
+
+    static boolean validBackupToken(String token) {
+        return token != null && token.length() <= MAX_KEY_LEN && token.matches("[A-Za-z0-9._~+/-]+=*");
     }
 
     private static KeyStore store() throws Exception {
@@ -49,9 +53,11 @@ final class StudioKeyVault {
     }
 
     void save(String value, String workspaceId) throws Exception {
-        if (!validKey(value) || (provider == CloudImageProviders.QWEN && !CloudImageProviders.validWorkspace(workspaceId)))
+        if (!(provider == null ? validBackupToken(value) : validKey(value)) || (provider == CloudImageProviders.QWEN && !CloudImageProviders.validWorkspace(workspaceId)))
             throw new IllegalArgumentException("Invalid local credential");
-        String payload = provider == CloudImageProviders.QWEN ? workspaceId + "|" + value : value;
+        if (provider == null && (workspaceId == null || !workspaceId.matches("[!-~]{1,480}") || workspaceId.contains("|")))
+            throw new IllegalArgumentException("Invalid backup connection metadata");
+        String payload = (provider == null || provider == CloudImageProviders.QWEN) ? workspaceId + "|" + value : value;
         synchronized (LOCK) {
             var store = store();
             SecretKey key = (SecretKey) store.getKey(alias, null);
@@ -103,14 +109,14 @@ final class StudioKeyVault {
             try {
                 var value = new String(plain, StandardCharsets.US_ASCII);
                 String workspaceId = null;
-                if (provider == CloudImageProviders.QWEN) {
+                if (provider == null || provider == CloudImageProviders.QWEN) {
                     int separator = value.indexOf('|');
                     if (separator < 1) throw new IllegalStateException("Invalid workspace metadata");
                     workspaceId = value.substring(0, separator);
-                    if (!CloudImageProviders.validWorkspace(workspaceId)) throw new IllegalStateException("Invalid workspace metadata");
+                    if (provider == CloudImageProviders.QWEN && !CloudImageProviders.validWorkspace(workspaceId)) throw new IllegalStateException("Invalid workspace metadata");
                     value = value.substring(separator + 1);
                 }
-                if (!validKey(value)) throw new IllegalStateException("Invalid credential");
+                if (!(provider == null ? validBackupToken(value) : validKey(value))) throw new IllegalStateException("Invalid credential");
                 return new Credential(value, workspaceId);
             } finally { Arrays.fill(plain, (byte) 0); }
         }
