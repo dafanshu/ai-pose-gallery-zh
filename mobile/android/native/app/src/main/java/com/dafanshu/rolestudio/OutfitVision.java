@@ -32,8 +32,16 @@ final class OutfitVision {
     }
 
     static String cacheKey(String model, byte[] picture) throws GeneralSecurityException {
+        return digestKey("outfit-v1\0OpenAI\0" + model + "\0", picture);
+    }
+
+    static String imageCacheKey(byte[] picture) throws GeneralSecurityException {
+        return digestKey("outfit-v2\0", picture);
+    }
+
+    private static String digestKey(String scope, byte[] picture) throws GeneralSecurityException {
         var digest = MessageDigest.getInstance("SHA-256");
-        digest.update(("outfit-v1\0OpenAI\0" + model + "\0").getBytes(StandardCharsets.UTF_8));
+        digest.update(scope.getBytes(StandardCharsets.UTF_8));
         byte[] hash = digest.digest(picture);
         var key = new StringBuilder("outfit-");
         for (byte b : hash) key.append(Character.forDigit((b >>> 4) & 15, 16)).append(Character.forDigit(b & 15, 16));

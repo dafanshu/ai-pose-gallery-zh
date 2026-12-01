@@ -499,6 +499,10 @@ public final class RoleStudioPlugin extends Plugin {
         });
     }
 
+    private java.io.File backupPreviewDir() {
+        return new java.io.File(getContext().getCacheDir(), "remote-backup-previews");
+    }
+
     @PluginMethod public void remoteBackupConfigure(PluginCall call) {
         final String suppliedToken = call.getString("token", "").trim();
         call.getData().remove("token");
@@ -517,6 +521,7 @@ public final class RoleStudioPlugin extends Plugin {
                 }
                 String binding = sameOrigin && token.equals(previous.token) ? previous.binding : java.util.UUID.randomUUID().toString();
                 backupVault().save(token, binding + ";" + (enabled ? "1" : "0") + ";" + origin);
+                if (previous == null || !binding.equals(previous.binding)) RemoteBackupPreviewCache.clear(backupPreviewDir());
                 call.resolve(backupStatus(new BackupConnection(origin, binding, token, enabled)));
             } catch (IllegalArgumentException invalid) {
                 call.reject(invalid.getMessage(), "BACKUP_CONFIG");
@@ -526,7 +531,7 @@ public final class RoleStudioPlugin extends Plugin {
 
     @PluginMethod public void remoteBackupClear(PluginCall call) {
         BACKUP_IO.execute(() -> {
-            try { backupVault().clear(); call.resolve(backupStatus(null)); }
+            try { backupVault().clear(); RemoteBackupPreviewCache.clear(backupPreviewDir()); call.resolve(backupStatus(null)); }
             catch (Exception failure) { call.reject("无法清除本机备份配置。", "BACKUP_STORAGE"); }
         });
     }
@@ -536,6 +541,7 @@ public final class RoleStudioPlugin extends Plugin {
         final String id = call.getString("id");
         final String binding = call.getString("binding");
         final String cursor = call.getString("cursor");
+        final String revision = call.getString("resultSha256");
         final var metadata = call.getObject("metadata");
         final String image = call.getString("image");
         call.getData().remove("image");
@@ -553,9 +559,13 @@ public final class RoleStudioPlugin extends Plugin {
                     case "list" -> result.put("data", RemoteBackupClient.list(connection.origin, connection.token, cursor));
                     case "detail" -> result.put("data", RemoteBackupClient.detail(connection.origin, connection.token, id));
                     case "preview" -> {
-                        var original = RemoteBackupClient.download(connection.origin, connection.token, id);
-                        try { result.put("data", new JSObject().put("dataUrl", StudioImages.previewJpeg(original))); }
-                        catch (Exception failure) { throw new RemoteBackupClient.Failure("BACKUP_PREVIEW", "原图已校验，但无法生成预览。", 0); }
+                        String preview = RemoteBackupPreviewCache.get(backupPreviewDir(), binding, id, revision, () -> {
+                            var original = RemoteBackupClient.download(connection.origin, connection.token, id,
+                                RemoteBackupPreviewCache.validRevision(revision) ? revision : null);
+                            try { return StudioImages.previewJpeg(original); }
+                            catch (Exception failure) { throw new RemoteBackupClient.Failure("BACKUP_PREVIEW", "原图已校验，但无法生成预览。", 0); }
+                        });
+                        result.put("data", new JSObject().put("dataUrl", preview));
                     }
                     case "download" -> {
                         var original = RemoteBackupClient.download(connection.origin, connection.token, id);
@@ -587,11 +597,12 @@ public final class RoleStudioPlugin extends Plugin {
     @PluginMethod public void extractOutfitStyle(PluginCall call) {
         final String image = call.getString("image");
         if (image == null) { call.reject("请先选择一张服饰图。", "OUTFIT_EXTRACT"); return; }
-        if (!GENERATING.compareAndSet(false, true)) { rejectBusy(call); return; }
+        final boolean cachedOnly = Boolean.TRUE.equals(call.getBoolean("cachedOnly", false));
+        if (!cachedOnly && !GENERATING.compareAndSet(false, true)) { rejectBusy(call); return; }
         IO.execute(() -> {
             try {
                 var context = getContext().getApplicationContext();
-                var result = new CaptionModel(context, new CaptionStorage(context)).extractOutfit(image);
+                var result = new CaptionModel(context, new CaptionStorage(context)).extractOutfit(image, cachedOnly);
                 call.resolve(new JSObject(result.toString()));
             } catch (CaptionModel.Failure failure) {
                 call.reject(failure.getMessage(), "OUTFIT_EXTRACT");
@@ -599,7 +610,7 @@ public final class RoleStudioPlugin extends Plugin {
                 call.reject("服饰图无法读取，请重新选择本机 PNG 或 JPEG。", "OUTFIT_EXTRACT");
             } catch (Exception failure) {
                 call.reject("未能提取款式，原说明未改动。请核对用量后再试。", "OUTFIT_EXTRACT");
-            } finally { GENERATING.set(false); }
+            } finally { if (!cachedOnly) GENERATING.set(false); }
         });
     }
 

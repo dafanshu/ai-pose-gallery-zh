@@ -90,24 +90,42 @@ final class CaptionModel {
         throw new Failure("厂商限流，请稍后重试。",false);
     }
 
-    JSONObject extractOutfit(String dataUrl) throws Exception {
-        var source=StudioImages.reference(dataUrl);
+    JSONObject extractOutfit(String dataUrl, boolean cachedOnly) throws Exception {
+        var source = StudioImages.reference(dataUrl);
+        String key = OutfitVision.imageCacheKey(source.bytes);
+        JSONObject cached = readOutfit(key);
+        if (cached != null) return new JSONObject().put("fields", cached).put("cached", true);
+
         final String model;
-        try { model=store.config().visionModel(); }
-        catch(Exception e) { throw new Failure("读取视觉模型设置失败，请在批量配文中检查设置。",false); }
-        String key=OutfitVision.cacheKey(model,source.bytes);
-        try {
-            var cached=store.analysis(key);
-            if(cached!=null) return new JSONObject().put("fields",OutfitVision.normalize(cached)).put("cached",true);
-        } catch(IOException | org.json.JSONException e) {
-            throw new Failure("读取本地款式缓存失败。未发起识图请求，请检查应用存储。",false);
+        try { model = store.config().visionModel(); }
+        catch (Exception e) {
+            if (cachedOnly) return new JSONObject().put("cached", false);
+            throw new Failure("读取视觉模型设置失败，请在批量配文中检查设置。", false);
         }
-        var raw=request(model,OutfitVision.SYSTEM,OutfitVision.input(),StudioImages.outfitPreview(source),900,ignored->{},true);
+        // Promote existing model-scoped entries without ever resubmitting a matching image.
+        for (String legacyModel : new LinkedHashSet<>(List.of(model, CaptionCore.DEFAULT_MODEL))) {
+            var legacy = readOutfit(OutfitVision.cacheKey(legacyModel, source.bytes));
+            if (legacy != null) {
+                keepAnalysisResult(legacy, () -> store.saveAnalysis(key, legacy));
+                return new JSONObject().put("fields", legacy).put("cached", true);
+            }
+        }
+        if (cachedOnly) return new JSONObject().put("cached", false);
+        var raw = request(model, OutfitVision.SYSTEM, OutfitVision.input(), StudioImages.outfitPreview(source), 900, ignored -> {}, true);
         final JSONObject result;
-        try { result=OutfitVision.normalize(raw); }
-        catch(org.json.JSONException e) { throw new Failure("没有识别到可确认的服饰细节，未更改款式说明。",false); }
-        keepAnalysisResult(result,()->store.saveAnalysis(key,result));
-        return new JSONObject().put("fields",result).put("cached",false);
+        try { result = OutfitVision.normalize(raw); }
+        catch (org.json.JSONException e) { throw new Failure("没有识别到可确认的服饰细节，未更改款式说明。", false); }
+        keepAnalysisResult(result, () -> store.saveAnalysis(key, result));
+        return new JSONObject().put("fields", result).put("cached", false);
+    }
+
+    private JSONObject readOutfit(String key) throws Exception {
+        try {
+            var cached = store.analysis(key);
+            return cached == null ? null : OutfitVision.normalize(cached);
+        } catch (IOException | org.json.JSONException e) {
+            throw new Failure("读取本地款式缓存失败。未发起识图请求，请检查应用存储。", false);
+        }
     }
 
     JSONObject analyze(CaptionCore.Image image,CaptionCore.Config c,boolean force,Consumer<Call> active) throws Exception {

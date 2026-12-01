@@ -1,3 +1,4 @@
+import { createAndroidAlbumMarks } from './androidAlbumMarks'
 import { androidStudio, type RemoteBackupStatus } from './androidStudio'
 import { idbDeleteMany, idbListPrefix, idbRead, idbWrite } from './idbStorage'
 import { historyBackupId, type BackupMetadata, type BackupSource } from './remoteBackupMetadata'
@@ -21,6 +22,17 @@ export function subscribeRemoteBackup(callback: () => void) {
   return () => { listeners.delete(callback) }
 }
 
+const manualBackupMarks = createAndroidAlbumMarks(() => window.localStorage, 'android-personal:manual-backup-marks:v1')
+const markKey = (binding: string, backupId: string) => JSON.stringify([binding, backupId])
+export function hasManualBackupMark(backupId?: string) {
+  return Boolean(status?.configured && status.binding && backupId && manualBackupMarks.has(markKey(status.binding, backupId)))
+}
+export function subscribeManualBackupMarks(callback: () => void) {
+  const stopConfig = subscribeRemoteBackup(callback)
+  const stopMarks = manualBackupMarks.subscribe(callback)
+  return () => { stopConfig(); stopMarks() }
+}
+
 export function setRemoteBackupStatus(next: RemoteBackupStatus) {
   status = next
   changed()
@@ -29,7 +41,13 @@ export function setRemoteBackupStatus(next: RemoteBackupStatus) {
 export async function readRemoteBackupStatus() {
   if (status) return status
   if (!loaded) {
-    loaded = androidStudio.remoteBackupStatus().then(value => (status ??= value)).finally(() => { loaded = undefined })
+    loaded = androidStudio.remoteBackupStatus().then(value => {
+      if (!status) {
+        status = value
+        changed()
+      }
+      return status
+    }).finally(() => { loaded = undefined })
   }
   return loaded
 }
@@ -65,6 +83,7 @@ export async function backupHistoryNow(
       if (reply.code === 'BACKUP_HTTP_409') throw Error('远端返回 409，未覆盖。请确认服务支持手动覆盖更新。')
       throw Error(reply.message)
     }
+    manualBackupMarks.mark(markKey(config.binding, id))
     // A successful manual update supersedes any pending automatic copy for
     // this same destination; never remove a different destination's copy.
     if (matching) await removeBackupJob(matching).catch(() => {})

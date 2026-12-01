@@ -7,14 +7,14 @@ export function androidAlbumKey(item?: { id: string; createdAt: number }): strin
   return JSON.stringify([item.id, item.createdAt])
 }
 
-export function createAndroidAlbumMarks(storage: () => MarkStorage) {
+export function createAndroidAlbumMarks(storage: () => MarkStorage, storageKey = STORAGE_KEY) {
   let saved: Set<string> | undefined
   const listeners = new Set<() => void>()
   function load() {
     if (!saved) {
       saved = new Set()
       try {
-        const raw: unknown = JSON.parse(storage().getItem(STORAGE_KEY) ?? '[]')
+        const raw: unknown = JSON.parse(storage().getItem(storageKey) ?? '[]')
         if (Array.isArray(raw)) for (const key of raw.slice(-MAX_MARKS)) {
           if (typeof key === 'string' && key.length <= 512) saved.add(key)
         }
@@ -30,7 +30,7 @@ export function createAndroidAlbumMarks(storage: () => MarkStorage) {
       const wasSaved = marks.delete(key)
       marks.add(key)
       if (marks.size > MAX_MARKS) marks.delete(marks.values().next().value!)
-      try { storage().setItem(STORAGE_KEY, JSON.stringify([...marks])) } catch { /* In-session status is still accurate. */ }
+      try { storage().setItem(storageKey, JSON.stringify([...marks])) } catch { /* In-session status is still accurate. */ }
       if (!wasSaved) for (const listener of listeners) listener()
     },
     subscribe(listener: () => void) {

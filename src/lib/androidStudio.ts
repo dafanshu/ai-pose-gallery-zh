@@ -53,7 +53,8 @@ export type RemoteBackupPage = { items: RemoteBackupItem[]; nextCursor: string |
 export type RemoteBackupDetail = { backupId: string; storedAt: string; metadata: BackupMetadata & { result: RemoteBackupItem['result'] } }
 export type RemoteBackupRequest = { binding: string } & (
   | { operation: 'list'; cursor?: string }
-  | { operation: 'detail' | 'preview' | 'download'; id: string }
+  | { operation: 'detail' | 'download'; id: string }
+  | { operation: 'preview'; id: string; resultSha256?: string }
   | { operation: 'upload' | 'uploadManual'; id: string; metadata: BackupMetadata; image: string }
 )
 type BackupReply = { ok: true; data?: unknown } | { ok: false; code: string; message: string; retryAt?: number }
@@ -70,7 +71,7 @@ interface RoleStudioBridge extends AndroidGalleryBridge, AndroidBackupBridge, Ga
   pasteKeyFromClipboard(input?: { purpose: 'backup-token' }): Promise<{ key: string }>
   clearKey(input: { provider: AndroidProvider }): Promise<void>
   pickImage(): Promise<AndroidPhoto>
-  extractOutfitStyle(input: { image: string }): Promise<{ fields: OutfitStyleFields; cached: boolean }>
+  extractOutfitStyle(input: { image: string; cachedOnly?: boolean }): Promise<{ fields?: OutfitStyleFields; cached: boolean }>
   generate(input: GenerationRequest): Promise<{ dataUrl: string }>
   editHead(input: HeadEditRequest): Promise<{ dataUrl: string }>
   saveImage(input: { dataUrl: string; name: string }): Promise<void>

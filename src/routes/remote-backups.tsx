@@ -80,7 +80,7 @@ function RemoteBackupsPage() {
   }
   const actionsFor = (row: RemoteBackupItem) => <div className="flex flex-wrap gap-2">
     <Button type="button" variant="outline" size="sm" className="min-h-11" disabled={busy} onClick={() => void run(async destination => {
-      const result = await request({ binding: destination, operation: 'preview', id: row.backupId }) as { dataUrl?: string }
+      const result = await request({ binding: destination, operation: 'preview', id: row.backupId, resultSha256: row.result?.sha256 }) as { dataUrl?: string }
       if (!isAndroidLocalImage(result?.dataUrl)) throw Error('无法读取图片预览。')
       setPreview(result.dataUrl)
     })}>预览图片</Button>

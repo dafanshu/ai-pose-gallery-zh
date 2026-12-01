@@ -1,8 +1,10 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Button } from '@/components/ui/button'
-import { backupHistoryNow } from '@/lib/androidRemoteBackup'
+import { backupHistoryNow, hasManualBackupMark, readRemoteBackupStatus, subscribeManualBackupMarks } from '@/lib/androidRemoteBackup'
 import { toast } from '@/lib/notifications'
-import type { BackupMetadata, BackupSource } from '@/lib/remoteBackupMetadata'
+import { historyBackupId, type BackupMetadata, type BackupSource } from '@/lib/remoteBackupMetadata'
+
+const notBackedUp = () => false
 
 export function AndroidHistoryBackupButton({ source, id, readOriginal, build, disabled, className }: {
   source: BackupSource
@@ -14,6 +16,18 @@ export function AndroidHistoryBackupButton({ source, id, readOriginal, build, di
 }) {
   const pending = useRef(false)
   const [busy, setBusy] = useState(false)
+  const [resolved, setResolved] = useState<{ source: BackupSource; id: string; backupId: string }>()
+  const backupId = resolved?.source === source && resolved.id === id ? resolved.backupId : undefined
+  const backedUp = useSyncExternalStore(subscribeManualBackupMarks, () => hasManualBackupMark(backupId), notBackedUp)
+  useEffect(() => {
+    let active = true
+    void readRemoteBackupStatus().catch(() => {})
+    void historyBackupId(source, id).then(backupId => {
+      if (active) setResolved({ source, id, backupId })
+    }, () => { /* The button still reports errors on manual backup. */ })
+    return () => { active = false }
+  }, [source, id])
+
   const backup = async () => {
     if (pending.current) return
     pending.current = true
@@ -31,7 +45,8 @@ export function AndroidHistoryBackupButton({ source, id, readOriginal, build, di
     }
   }
   return <Button type="button" variant="outline" className={className} disabled={disabled || busy} aria-busy={busy}
-    title="备份这条记录；已备份时覆盖同一远端记录" onClick={() => void backup()}>
-    {busy ? '正在备份…' : '备份到远端'}
+    title={backedUp ? '当前备份服务曾确认保存。再次点击会覆盖同一条远端记录。' : '备份这条记录；重复备份时覆盖同一条远端记录。'}
+    onClick={() => void backup()}>
+    {busy ? '正在备份…' : backedUp ? '已备份 · 再次备份' : '备份到远端'}
   </Button>
 }

@@ -295,6 +295,22 @@ function Studio2Page() {
   const asset = state?.assets.find(a => a.id === state.draft.assetId)
   const version = asset?.versions.find(v => v.number === state?.draft.version)
   const draft = state?.draft
+  const outfitSource = draft?.outfit
+  const outfitCacheSource = draft?.outfitMode === 'style-only' && draft.changes.includes('outfit')
+    && outfitSource && ![version?.master?.id, version?.identity?.id, version?.shape?.id].includes(outfitSource.id)
+    ? outfitSource : undefined
+  useEffect(() => {
+    if (!outfitCacheSource) return
+    let current = true
+    void readStudio2Image(outfitCacheSource).then(image => current
+      ? androidStudio.extractOutfitStyle({ image, cachedOnly: true }) : undefined).then(result => {
+      if (current && !op.current && result?.fields && result.cached && describeOutfitStyle(result.fields)) {
+        const suggestion = { imageId: outfitCacheSource.id, fields: result.fields, cached: true }
+        setOutfitSuggestion(previous => previous?.imageId === outfitCacheSource.id ? previous : suggestion)
+      }
+    }).catch(() => { /* A local cache miss or read error never triggers model usage here. */ })
+    return () => { current = false }
+  }, [outfitCacheSource])
   const planned = useMemo(() => {
     if (!draft) return {}
     try { return { plan: planFixedEdit(draft, version) } }
@@ -390,7 +406,7 @@ function Studio2Page() {
     try {
       const result = await androidStudio.extractOutfitStyle({ image: await readStudio2Image(source) })
       if (!result?.fields || !describeOutfitStyle(result.fields)) throw Error('没有识别到可确认的服饰细节。')
-      if (active.current && latest.current?.draft.outfit?.id === source.id) setOutfitSuggestion({ imageId: source.id, ...result })
+      if (active.current && latest.current?.draft.outfit?.id === source.id) setOutfitSuggestion({ imageId: source.id, fields: result.fields, cached: result.cached })
     } catch (cause) {
       const message = cause instanceof Error ? cause.message
         : cause && typeof cause === 'object' && 'message' in cause && typeof cause.message === 'string' ? cause.message : undefined
@@ -430,11 +446,11 @@ function Studio2Page() {
         <Textarea aria-label="款式描述" value={draft.outfitStyle ?? ''}
           placeholder="例如：高腰水洗蓝牛仔喇叭裤，明线缝制，膝下裤管放开"
           maxLength={1000} onChange={e => updateDraft({ outfitStyle: e.currentTarget.value })} />
-        <p className="text-xs text-muted-foreground">可先选服饰图，再自动提取，或自行填写。换装只发送确认后的款式文字，不发送服饰图。</p>
+        <p className="text-xs text-muted-foreground">选择已识别的服饰图会直接显示本机识别结果，可核对后采用。新图可点自动提取，或自行填写。换装只发送确认后的款式文字，不发送服饰图。</p>
         <Button type="button" variant="outline" disabled={!draft.outfit || !!visibleSuggestion} onClick={() => void extractOutfit()}>
           {extractingOutfit ? '正在提取…' : '自动提取款式'}
         </Button>
-        <p className="text-xs text-muted-foreground">点击后优先读取本机缓存。没有缓存时，仅把所选服饰图发给批量配文所用的 OpenAI 视觉模型，可能产生一次识图费用。不上传人物母版，不生图。</p>
+        <p className="text-xs text-muted-foreground">只有点击提取且本机没有该图的识别结果时，才把服饰图发给 OpenAI 视觉模型，可能产生费用。不上传人物母版，不生图。</p>
         {outfitExtractError && <p role="alert" className="text-sm text-destructive">{outfitExtractError}</p>}
         {visibleSuggestion && <div className="space-y-2 rounded-lg border p-2">
           <p className="text-sm font-medium">检查识别结果{visibleSuggestion.cached ? '（本机缓存）' : ''}</p>

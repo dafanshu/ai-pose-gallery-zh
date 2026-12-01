@@ -184,6 +184,10 @@ final class RemoteBackupClient {
     }
 
     static StudioImages.Encoded download(HttpUrl origin, String token, String id) throws Exception {
+        return download(origin, token, id, null);
+    }
+
+    static StudioImages.Encoded download(HttpUrl origin, String token, String id, String previewRevision) throws Exception {
         var metadata = detail(origin, token, id).getJSONObject("metadata");
         var result = metadata.optJSONObject("result");
         if (result == null) throw format();
@@ -192,6 +196,8 @@ final class RemoteBackupClient {
         int size = result.optInt("sizeBytes");
         if (!validHash(expectedHash) || size <= 0 || size > IMAGE_LIMIT
             || !("image/png".equals(mime) || "image/jpeg".equals(mime))) throw format();
+        if (previewRevision != null && !previewRevision.equals(expectedHash))
+            throw new Failure("BACKUP_CHANGED", "这条备份的图片已更新，请刷新列表后再预览。", 0);
         try (var response = HTTP.newCall(request(origin, token, id, true, null)
             .header("Accept", mime).header("Accept-Encoding", "identity").get().build()).execute()) {
             check(response, false);

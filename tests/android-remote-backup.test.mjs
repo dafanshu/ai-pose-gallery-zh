@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { defaultBodyProfile } from '../src/lib/bodyProfile.ts'
 import { historyBackupId, studioBackupMetadata, studio2BackupMetadata } from '../src/lib/remoteBackupMetadata.ts'
-import { backgroundRetryAt } from '../src/lib/androidRemoteBackup.ts'
+import { androidStudio } from '../src/lib/androidStudio.ts'
+import { backupHistoryNow, backgroundRetryAt, hasManualBackupMark, setRemoteBackupStatus } from '../src/lib/androidRemoteBackup.ts'
 
 const item = { id: '11111111-1111-4111-8111-111111111111', createdAt: Date.UTC(2026, 10, 30), prompt: '最终提示词' }
 
@@ -64,4 +65,48 @@ test('manual backups preserve existing remote UUID and deterministically map leg
   assert.match(mapped, /^[a-f0-9]{8}-[a-f0-9]{4}-8[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/)
   assert.equal(await historyBackupId('studio', id), mapped)
   assert.notEqual(await historyBackupId('studio2', id), mapped)
+})
+
+
+test('manual backup marks only confirmed records and still overwrites when marked', async () => {
+  const send = androidStudio.remoteBackupRequest
+  const windowBefore = globalThis.window
+  const documentBefore = globalThis.document
+  globalThis.document = { visibilityState: 'hidden' }
+  const data = new Map()
+  globalThis.window = { localStorage: { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value) } }
+  const config = { configured: true, enabled: false, appVersionCode: 1046, binding: 'test-binding-a' }
+  const calls = []
+  let rejectUpload = true
+  androidStudio.remoteBackupRequest = async input => {
+    calls.push(input)
+    return rejectUpload ? { ok: false, code: 'BACKUP_HTTP_409', message: 'conflict' } : { ok: true }
+  }
+  const run = () => backupHistoryNow('studio', item.id, async () => 'data:image/png;base64,fixture', async () => ({ historyId: item.id }))
+  try {
+    setRemoteBackupStatus(config)
+    await assert.rejects(run, /未覆盖/)
+    assert.equal(hasManualBackupMark(item.id), false)
+    assert.equal(data.size, 0)
+    rejectUpload = false
+    await run()
+    assert.equal(hasManualBackupMark(item.id), true)
+    assert.ok([...data.values()].some(v => v.includes(item.id)))
+    await run()
+    assert.deepEqual(calls.map(c => [c.operation, c.binding, c.id]), Array.from({ length: 3 }, () => ['uploadManual', config.binding, item.id]))
+    rejectUpload = true
+    await assert.rejects(run, /未覆盖/)
+    assert.equal(hasManualBackupMark(item.id), true)
+    setRemoteBackupStatus({ ...config, binding: 'test-binding-b' })
+    assert.equal(hasManualBackupMark(item.id), false)
+    setRemoteBackupStatus(config)
+    assert.equal(hasManualBackupMark(item.id), true)
+  } finally {
+    androidStudio.remoteBackupRequest = send
+    if (windowBefore === undefined) delete globalThis.window
+    else globalThis.window = windowBefore
+    setRemoteBackupStatus({ configured: false, enabled: false, appVersionCode: 1046 })
+    if (documentBefore === undefined) delete globalThis.document
+    else globalThis.document = documentBefore
+  }
 })
