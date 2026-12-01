@@ -1,3 +1,5 @@
+import { AndroidHistoryBackupButton } from '@/components/studio/AndroidHistoryBackupButton'
+import { studioBackupMetadata } from '@/lib/remoteBackupMetadata'
 import { AndroidReferenceFavoritesDialog } from '@/components/studio/AndroidReferenceFavoritesDialog'
 import { referenceFavorite, restoreExtraFavorite, sameFavorite, type FavoriteSlot } from '@/lib/androidReferenceFavorites'
 import { AndroidExtraCrop } from '@/components/studio/AndroidExtraCrop'
@@ -1925,6 +1927,8 @@ function StudioPage() {
                 {!h.snapshot && <p className="text-[11px] text-muted-foreground">旧记录仅能还原提示词</p>}
                 {restoreNotice && <p className="text-[11px] text-muted-foreground">{restoreNotice}</p>}
                 {!restoreNotice && missingReferences && <p className="text-[11px] text-muted-foreground">可还原表单，缺失参考图需从图库或附加参考图重选</p>}
+                {android && showImage && <AndroidHistoryBackupButton source="studio" id={h.id} className="min-h-11 w-full"
+                  readOriginal={async () => h.imageUrl} build={version => studioBackupMetadata(h, version)} />}
                 {android && showImage && <Button type="button" variant="outline" className="min-h-11 w-full" onClick={() => openCaptions(h.id)}>为这张图配文</Button>}
                 {android && showImage && <Button asChild variant="outline" className="min-h-11 w-full"><Link to="/studio2" search={{ source: h.id }}>保存为人物母版</Link></Button>}
                 {showImage && !missingReferences && <Button variant="outline" className="min-h-11 w-full" onClick={() => setComparisonResult(h)}>对比参考</Button>}

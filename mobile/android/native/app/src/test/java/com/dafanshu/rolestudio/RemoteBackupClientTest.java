@@ -12,6 +12,7 @@ import java.io.OutputStream;
 import java.util.TreeMap;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -25,6 +26,8 @@ public class RemoteBackupClientTest {
     private static final String API = "/api/v1/role-studio/backups";
     private static final String AT = "2026-11-30T04:00:00Z";
     private static final byte[] PNG = Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jKqkAAAAASUVORK5CYII=");
+
+    private static final byte[] REPLACEMENT = Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC");
 
     @Test public void allowsExplicitHttpIpButRejectsAmbiguousOrUnapprovedCleartext() {
         assertEquals("http://192.168.1.10:8080/", RemoteBackupClient.origin("http://192.168.1.10:8080", true).toString());
@@ -58,10 +61,10 @@ public class RemoteBackupClientTest {
 
     @Test public void exactMultipartRoundTripWithPagingAndSafeFailures() throws Exception {
         var store = new LinkedHashMap<String, JSONObject>();
+        var originals = new LinkedHashMap<String, byte[]>();
         var acceptedStatuses = new AtomicInteger(0);
         var phase = new AtomicInteger(0);
         var redirectHits = new AtomicInteger(0);
-        String sha = RemoteBackupClient.sha256(PNG);
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/unexpected", x -> { redirectHits.incrementAndGet(); x.sendResponseHeaders(403, -1); x.close(); });
         server.createContext(API, x -> {
@@ -87,7 +90,7 @@ public class RemoteBackupClientTest {
                     }
                     json(x, 200, new JSONObject().put("items", rows).put("nextCursor", more ? JSONObject.NULL : "page + next"));
                 } else if (path.endsWith("/result")) {
-                    byte[] bytes = PNG.clone();
+                    byte[] bytes = originals.get(path.substring(1, path.length() - "/result".length())).clone();
                     if (current == 3) bytes[bytes.length - 1] ^= 1;
                     respond(x, 200, "image/png", bytes);
                 } else if ("GET".equals(x.getRequestMethod())) {
@@ -106,16 +109,21 @@ public class RemoteBackupClientTest {
                     assertTrue(parts[1].contains("Content-Type: application/json"));
                     assertTrue(parts[2].contains("name=\"result\""));
                     assertTrue(parts[2].contains("Content-Type: image/png"));
-                    assertEquals(new String(PNG, StandardCharsets.ISO_8859_1), partBody(parts[2]));
+                    byte[] original = partBody(parts[2]).getBytes(StandardCharsets.ISO_8859_1);
+                    boolean overwrite = "overwrite=true".equals(x.getRequestURI().getQuery());
+                    assertTrue(overwrite || x.getRequestURI().getQuery() == null);
+                    assertTrue(Arrays.equals(PNG, original) || overwrite && Arrays.equals(REPLACEMENT, original));
+                    String originalSha = RemoteBackupClient.sha256(original);
                     var content = new JSONObject(new String(partBody(parts[1]).getBytes(StandardCharsets.ISO_8859_1), StandardCharsets.UTF_8));
-                    assertEquals(sha, content.getJSONObject("result").getString("sha256"));
-                    assertEquals(PNG.length, content.getJSONObject("result").getInt("sizeBytes"));
+                    assertEquals(originalSha, content.getJSONObject("result").getString("sha256"));
+                    assertEquals(original.length, content.getJSONObject("result").getInt("sizeBytes"));
                     JSONObject previous = store.get(id);
-                    if (previous != null && !content.toString().equals(previous.toString())) { json(x, 409, new JSONObject()); return; }
+                    if (!overwrite && previous != null && !content.toString().equals(previous.toString())) { json(x, 409, new JSONObject()); return; }
                     store.put(id, content);
+                    originals.put(id, original);
                     acceptedStatuses.incrementAndGet();
                     json(x, previous == null ? 201 : 200, new JSONObject().put("backupId", id).put("status", "stored")
-                        .put("storedAt", AT).put("resultSha256", current == 4 ? "invalid" : sha));
+                        .put("storedAt", AT).put("resultSha256", current == 4 ? "invalid" : originalSha));
                 }
             } catch (Throwable failure) {
                 json(x, 500, new JSONObject());
@@ -142,6 +150,13 @@ public class RemoteBackupClientTest {
             assertEquals(first, last.getJSONObject(10).getString("backupId"));
             assertEquals("测试 0", RemoteBackupClient.detail(url, TOKEN, first).getJSONObject("metadata").getJSONObject("generation").getString("finalPrompt"));
             assertArrayEquals(PNG, RemoteBackupClient.download(url, TOKEN, first).bytes);
+            RemoteBackupClient.upload(url, TOKEN, first, metadata(first, 2), "image/png", REPLACEMENT, true);
+            RemoteBackupClient.upload(url, TOKEN, first, metadata(first, 2), "image/png", REPLACEMENT, true);
+            assertEquals(31, store.size());
+            assertEquals("测试 2", RemoteBackupClient.detail(url, TOKEN, first).getJSONObject("metadata").getJSONObject("generation").getString("finalPrompt"));
+            assertArrayEquals(REPLACEMENT, RemoteBackupClient.download(url, TOKEN, first).bytes);
+            assertEquals("BACKUP_HTTP_409", assertThrows(RemoteBackupClient.Failure.class,
+                () -> RemoteBackupClient.upload(url, TOKEN, first, metadata(first, 0), "image/png", PNG)).code);
             assertEquals("BACKUP_HTTP_401", assertThrows(RemoteBackupClient.Failure.class, () -> RemoteBackupClient.list(url, "wrong", null)).code);
             phase.set(1);
             assertEquals("BACKUP_HTTP_302", assertThrows(RemoteBackupClient.Failure.class, () -> RemoteBackupClient.list(url, TOKEN, null)).code);
@@ -154,7 +169,7 @@ public class RemoteBackupClientTest {
             phase.set(3);
             assertEquals("BACKUP_CHECKSUM", assertThrows(RemoteBackupClient.Failure.class, () -> RemoteBackupClient.download(url, TOKEN, first)).code);
             phase.set(4);
-            assertEquals("BACKUP_FORMAT", assertThrows(RemoteBackupClient.Failure.class, () -> RemoteBackupClient.upload(url, TOKEN, first, metadata(first, 0), "image/png", PNG)).code);
+            assertEquals("BACKUP_FORMAT", assertThrows(RemoteBackupClient.Failure.class, () -> RemoteBackupClient.upload(url, TOKEN, first, metadata(first, 2), "image/png", REPLACEMENT, true)).code);
         } finally { server.stop(0); }
     }
 

@@ -556,10 +556,10 @@ public final class RoleStudioPlugin extends Plugin {
                         try { StudioImages.saveVerified(getContext().getContentResolver(), original, "role-studio-backup-" + id); }
                         catch (Exception failure) { throw new RemoteBackupClient.Failure("BACKUP_ALBUM", "原图已校验，但无法写入相册。", 0); }
                     }
-                    case "upload" -> {
+                    case "upload", "uploadManual" -> {
                         if (metadata == null) throw new IllegalArgumentException("缺少备份元数据。");
                         var original = StudioImages.backupImage(image);
-                        RemoteBackupClient.upload(connection.origin, connection.token, id, metadata, original.mime, original.bytes);
+                        RemoteBackupClient.upload(connection.origin, connection.token, id, metadata, original.mime, original.bytes, "uploadManual".equals(operation));
                     }
                     default -> throw new IllegalArgumentException("不支持的备份操作。");
                 }

@@ -150,7 +150,7 @@ final class RemoteBackupClient {
         }
     }
 
-    static Request uploadRequest(HttpUrl origin, String token, String id, JSONObject metadata, String mime, byte[] bytes) throws Exception {
+    static Request uploadRequest(HttpUrl origin, String token, String id, JSONObject metadata, String mime, byte[] bytes, boolean overwrite) throws Exception {
         if (!validId(id) || metadata.optInt("schemaVersion") != 1 || !id.equals(metadata.optString("historyId"))
             || !("studio".equals(metadata.optString("source")) || "studio2".equals(metadata.optString("source")))
             || metadata.optJSONObject("generation") == null || bytes.length > IMAGE_LIMIT || !raster(bytes, mime))
@@ -162,11 +162,16 @@ final class RemoteBackupClient {
             .addFormDataPart("metadata", "metadata.json", RequestBody.create(encoded, JSON))
             .addFormDataPart("result", "result." + ("image/png".equals(mime) ? "png" : "jpg"), RequestBody.create(bytes, MediaType.get(mime)))
             .build();
-        return request(origin, token, id, false, null).put(parts).build();
+        var request = request(origin, token, id, false, null).put(parts).build();
+        return overwrite ? request.newBuilder().url(request.url().newBuilder().addQueryParameter("overwrite", "true").build()).build() : request;
     }
 
     static void upload(HttpUrl origin, String token, String id, JSONObject metadata, String mime, byte[] bytes) throws Exception {
-        var request = uploadRequest(origin, token, id, metadata, mime, bytes);
+        upload(origin, token, id, metadata, mime, bytes, false);
+    }
+
+    static void upload(HttpUrl origin, String token, String id, JSONObject metadata, String mime, byte[] bytes, boolean overwrite) throws Exception {
+        var request = uploadRequest(origin, token, id, metadata, mime, bytes, overwrite);
         String hash = metadata.getJSONObject("result").getString("sha256");
         try (var response = HTTP.newCall(request).execute()) {
             check(response, true);

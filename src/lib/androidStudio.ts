@@ -54,7 +54,7 @@ export type RemoteBackupDetail = { backupId: string; storedAt: string; metadata:
 export type RemoteBackupRequest = { binding: string } & (
   | { operation: 'list'; cursor?: string }
   | { operation: 'detail' | 'download'; id: string }
-  | { operation: 'upload'; id: string; metadata: BackupMetadata; image: string }
+  | { operation: 'upload' | 'uploadManual'; id: string; metadata: BackupMetadata; image: string }
 )
 type BackupReply = { ok: true; data?: unknown } | { ok: false; code: string; message: string; retryAt?: number }
 interface RoleStudioBridge extends AndroidGalleryBridge, AndroidBackupBridge, GalleryZipBridge {

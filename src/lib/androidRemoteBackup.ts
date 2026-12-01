@@ -1,6 +1,6 @@
 import { androidStudio, type RemoteBackupStatus } from './androidStudio'
 import { idbDeleteMany, idbListPrefix, idbRead, idbWrite } from './idbStorage'
-import type { BackupMetadata } from './remoteBackupMetadata'
+import { historyBackupId, type BackupMetadata, type BackupSource } from './remoteBackupMetadata'
 
 const PREFIX = 'android_remote_backup_v1:job:'
 const imageKey = (id: string) => 'android_remote_backup_v1:image:' + id
@@ -12,6 +12,8 @@ type QueueJob = {
 let status: RemoteBackupStatus | undefined
 let loaded: Promise<RemoteBackupStatus> | undefined
 let running: Promise<void> | undefined
+let manualActive = false
+const visibleOnline = () => document.visibilityState === 'visible' && navigator.onLine !== false
 const listeners = new Set<() => void>()
 const changed = () => listeners.forEach(callback => callback())
 export function subscribeRemoteBackup(callback: () => void) {
@@ -40,6 +42,37 @@ export async function remoteBackupEntries(build: (version: number | null) => Pro
   const job: QueueJob = { id: metadata.historyId, binding: config.binding, metadata, attempts: 0, nextAttempt: 0 }
   return [[jobKey(job.id), job], [imageKey(job.id), image]]
 }
+export async function backupHistoryNow(
+  source: BackupSource, localId: string, readOriginal: () => Promise<string>,
+  build: (version: number | null) => Promise<BackupMetadata>,
+) {
+  if (manualActive) throw Error('已有一条手动备份在进行，请稍后再试。')
+  manualActive = true
+  try {
+    const config = await readRemoteBackupStatus()
+    if (!config.configured || !config.binding) throw Error('请先到「设置 → 远程结果备份」保存服务地址和 Token。')
+    if (running) await running.catch(() => {})
+    const id = await historyBackupId(source, localId)
+    const [image, queued] = await Promise.all([
+      readOriginal(), idbRead<QueueJob>(jobKey(id)).catch(() => undefined),
+    ])
+    if (!/^data:image\/(?:png|jpeg);base64,/.test(image)) throw Error('本机没有可备份的 PNG 或 JPEG 原图。')
+    const matching = queued?.binding === config.binding ? queued : undefined
+    const metadata = { ...await build(matching?.metadata.appVersionCode ?? null), historyId: id }
+    if (status?.binding !== config.binding) throw Error('备份配置已变更，请重新点击备份。')
+    const reply = await androidStudio.remoteBackupRequest({ operation: 'uploadManual', binding: config.binding, id, metadata, image })
+    if (!reply.ok) {
+      if (reply.code === 'BACKUP_HTTP_409') throw Error('远端返回 409，未覆盖。请确认服务支持手动覆盖更新。')
+      throw Error(reply.message)
+    }
+    // A successful manual update supersedes any pending automatic copy for
+    // this same destination; never remove a different destination's copy.
+    if (matching) await removeBackupJob(matching).catch(() => {})
+  } finally {
+    manualActive = false
+    wakeRemoteBackups()
+  }
+}
 export const listBackupJobs = () => idbListPrefix<QueueJob>(PREFIX)
 function removeBackupJob(job: QueueJob) {
   return idbDeleteMany([jobKey(job.id), imageKey(job.id)])
@@ -63,7 +96,7 @@ export function backgroundRetryAt(attempts: number, serverTime: number | undefin
   return Math.max(now + Math.min(15 * 60_000, 15_000 * (2 ** Math.min(attempts - 1, 6))), serverTime || 0)
 }
 export function runRemoteBackups(): Promise<void> {
-  if (!status?.enabled || !status.binding) return Promise.resolve()
+  if (manualActive || !visibleOnline() || !status?.enabled || !status.binding) return Promise.resolve()
   if (running) return running
   const binding = status.binding
   running = (async () => {
@@ -71,8 +104,9 @@ export function runRemoteBackups(): Promise<void> {
       .sort((a, b) => a.metadata.createdAt.localeCompare(b.metadata.createdAt))
     if (jobs.some(job => job.nextAttempt > Date.now())) return
     for (const job of jobs) {
-      if (!status?.enabled || status.binding !== binding) break
+      if (manualActive || !visibleOnline() || !status?.enabled || status.binding !== binding) break
       const image = await idbRead<string>(imageKey(job.id))
+      if (manualActive || !visibleOnline() || !status?.enabled || status.binding !== binding) break
       if (!image) {
         await idbWrite(jobKey(job.id), { ...job, blocked: true, problem: '待上传原图已无法读取' })
         changed()

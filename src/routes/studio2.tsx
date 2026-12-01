@@ -1,3 +1,4 @@
+import { AndroidHistoryBackupButton } from '@/components/studio/AndroidHistoryBackupButton'
 import { remoteBackupEntries, wakeRemoteBackups } from '@/lib/androidRemoteBackup'
 import { studio2BackupMetadata } from '@/lib/remoteBackupMetadata'
 import { createFileRoute, Link, useBlocker } from '@tanstack/react-router'
@@ -713,6 +714,8 @@ function Studio2Page() {
         <div className="w-28">{thumb(item.result, '生成结果', () => showHistory(item.id))}</div>
         <div className="flex flex-wrap gap-2">
           <Button type="button" disabled={busy} variant="outline" onClick={() => { setOutfitSuggestion(undefined); setOutfitExtractError(''); saveDraft(restoreStudio2Draft(item)); window.scrollTo({ top: 0 }) }}>还原当时表单</Button>
+          <AndroidHistoryBackupButton source="studio2" id={item.id} disabled={busy}
+            readOriginal={() => readStudio2Image(item.result)} build={version => studio2BackupMetadata(item, version)} />
           <Button type="button" variant="outline" onClick={() => copyPrompt(item.prompt)}>复制提示词</Button>
           <Button type="button" disabled={busy} variant="outline" onClick={() => void promote(() => readStudio2Image(item.result), item.version.body, item.id)}>保存为人物母版</Button>
           <Button type="button" disabled={busy} variant="outline" onClick={() => void run(async () => {

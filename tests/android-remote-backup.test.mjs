@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { defaultBodyProfile } from '../src/lib/bodyProfile.ts'
-import { studioBackupMetadata, studio2BackupMetadata } from '../src/lib/remoteBackupMetadata.ts'
+import { historyBackupId, studioBackupMetadata, studio2BackupMetadata } from '../src/lib/remoteBackupMetadata.ts'
 import { backgroundRetryAt } from '../src/lib/androidRemoteBackup.ts'
 
 const item = { id: '11111111-1111-4111-8111-111111111111', createdAt: Date.UTC(2026, 10, 30), prompt: '最终提示词' }
@@ -54,4 +54,14 @@ test('automatic retry backs off and never goes before Retry-After', () => {
   assert.equal(backgroundRetryAt(1, undefined, now), now + 15_000)
   assert.equal(backgroundRetryAt(2, now + 120_000, now), now + 120_000)
   assert.equal(backgroundRetryAt(99, undefined, now), now + 900_000)
+})
+
+test('manual backups preserve existing remote UUID and deterministically map legacy IDs', async () => {
+  assert.equal(await historyBackupId('studio', item.id), item.id)
+  assert.equal(await historyBackupId('studio2', item.id), item.id)
+  const id = 'legacy:http://internal/path?token=do-not-expose'
+  const mapped = await historyBackupId('studio', id)
+  assert.match(mapped, /^[a-f0-9]{8}-[a-f0-9]{4}-8[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/)
+  assert.equal(await historyBackupId('studio', id), mapped)
+  assert.notEqual(await historyBackupId('studio2', id), mapped)
 })

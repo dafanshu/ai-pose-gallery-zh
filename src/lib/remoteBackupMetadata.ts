@@ -21,6 +21,17 @@ async function identifier(value: string): Promise<string> {
   const hash = await crypto.subtle.digest('SHA-256', bytes)
   return 'ref-' + Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('')
 }
+// 1043 uses the history UUID for the remote ID. Keep it for repeated uploads.
+export async function historyBackupId(source: BackupSource, localId: string): Promise<string> {
+  if (/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(localId)) return localId
+  if (!localId) throw Error('这条历史没有可用的记录 ID。')
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('role-studio-history-v1:' + source + ':' + localId))
+  const bytes = new Uint8Array(digest).slice(0, 16)
+  bytes[6] = (bytes[6] & 0x0f) | 0x80
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  const hex = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-')
+}
 const ref = async (image?: { id: string } | null) => image ? { refId: await identifier(image.id) } : null
 function bodySnapshot(body?: BodyProfile) {
   if (!body) return null
