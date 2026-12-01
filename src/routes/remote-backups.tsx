@@ -22,6 +22,39 @@ const request = async (input: RemoteBackupRequest) => {
 const messageOf = (error: unknown) => error && typeof error === 'object' && 'message' in error && typeof error.message === 'string'
   ? error.message : '无法读取备份，请重试。'
 
+// Read only the native preview cache, and only for cards near the viewport.
+function CachedBackupPreview({ binding, id, revision, refreshed }: {
+  binding: string; id: string; revision?: string; refreshed: number
+}) {
+  const container = useRef<HTMLDivElement>(null)
+  const [near, setNear] = useState(false)
+  const [image, setImage] = useState<string>()
+
+  useEffect(() => {
+    const element = container.current
+    if (!element) return
+    if (typeof IntersectionObserver !== 'function') { setNear(true); return }
+    const observer = new IntersectionObserver(([entry]) => setNear(entry.isIntersecting), { rootMargin: '100px 0px' })
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+
+  useEffect(() => {
+    if (!near || !revision) { setImage(undefined); return }
+    let active = true
+    void request({ binding, operation: 'previewCached', id, resultSha256: revision }).then(result => {
+      if (!active) return
+      const url = (result as { dataUrl?: string } | undefined)?.dataUrl
+      setImage(isAndroidLocalImage(url) ? url : undefined)
+    }).catch(() => { if (active) setImage(undefined) })
+    return () => { active = false }
+  }, [binding, id, revision, near, refreshed])
+
+  return <div ref={container} className="flex min-w-0 items-center justify-center">
+    {near && image && <img src={image} alt="已缓存的备份预览" className="max-h-44 w-full object-contain" onError={() => setImage(undefined)} />}
+  </div>
+}
+
 function RemoteBackupsPage() {
   const running = useRef(false)
   const [reload, setReload] = useState(0)
@@ -29,6 +62,7 @@ function RemoteBackupsPage() {
   const [page, setPage] = useState<RemoteBackupPage>()
   const [detail, setDetail] = useState<RemoteBackupDetail>()
   const [preview, setPreview] = useState<string>()
+  const [previewChanged, setPreviewChanged] = useState<{ id: string; revision?: string; count: number }>()
   const [busy, setBusy] = useState(true)
   const [notice, setNotice] = useState<{ text: string; error?: boolean }>()
 
@@ -55,6 +89,7 @@ function RemoteBackupsPage() {
     setNotice(undefined)
     setPage(undefined)
     setDetail(undefined)
+    setPreviewChanged(undefined)
     setReload(value => value + 1)
   }
   const run = async (task: (destination: string) => Promise<void>) => {
@@ -78,17 +113,18 @@ function RemoteBackupsPage() {
       })
     })
   }
-  const actionsFor = (row: RemoteBackupItem) => <div className="flex flex-wrap gap-2">
-    <Button type="button" variant="outline" size="sm" className="min-h-11" disabled={busy} onClick={() => void run(async destination => {
+  const actionsFor = (row: RemoteBackupItem) => <div className="flex min-w-0 flex-col gap-2">
+    <Button type="button" variant="outline" size="sm" className="h-auto min-h-11 w-full min-w-0 whitespace-normal break-words px-1.5 py-1 text-center leading-tight" disabled={busy} onClick={() => void run(async destination => {
       const result = await request({ binding: destination, operation: 'preview', id: row.backupId, resultSha256: row.result?.sha256 }) as { dataUrl?: string }
       if (!isAndroidLocalImage(result?.dataUrl)) throw Error('无法读取图片预览。')
       setPreview(result.dataUrl)
+      setPreviewChanged(previous => ({ id: row.backupId, revision: row.result?.sha256, count: (previous?.count ?? 0) + 1 }))
     })}>预览图片</Button>
-    <Button type="button" variant="outline" size="sm" className="min-h-11" disabled={busy} onClick={() => {
+    <Button type="button" variant="outline" size="sm" className="h-auto min-h-11 w-full min-w-0 whitespace-normal break-words px-1.5 py-1 text-center leading-tight" disabled={busy} onClick={() => {
       if (detail?.backupId === row.backupId) setDetail(undefined)
       else void run(async destination => setDetail(await request({ binding: destination, operation: 'detail', id: row.backupId }) as RemoteBackupDetail))
     }}>{detail?.backupId === row.backupId ? '收起详情' : '查看表单与提示词'}</Button>
-    <Button type="button" variant="outline" size="sm" className="min-h-11" disabled={busy} onClick={() => void run(async destination => {
+    <Button type="button" variant="outline" size="sm" className="h-auto min-h-11 w-full min-w-0 whitespace-normal break-words px-1.5 py-1 text-center leading-tight" disabled={busy} onClick={() => void run(async destination => {
       await request({ binding: destination, operation: 'download', id: row.backupId })
       setNotice({ text: '原图校验一致，已保存到相册。' })
     })}>原图保存到相册</Button>
@@ -109,7 +145,15 @@ function RemoteBackupsPage() {
     {page && <div className="space-y-2">
       {page.items.map(row => <article key={row.backupId} className="min-w-0 space-y-2 rounded-lg border p-3 text-sm">
         <p className="break-words font-medium">{row.source === 'studio2' ? '合成台 2' : '普通合成台'} · {new Date(row.createdAt).toLocaleString()} · {row.model}</p>
-        {actionsFor(row)}
+        <div className="grid min-h-44 grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-2">
+          {actionsFor(row)}
+          {binding && <CachedBackupPreview
+            key={JSON.stringify([binding, row.backupId, row.result?.sha256])}
+            binding={binding} id={row.backupId} revision={row.result?.sha256}
+            refreshed={previewChanged?.id === row.backupId && previewChanged.revision === row.result?.sha256
+              ? previewChanged.count : 0}
+          />}
+        </div>
         {detail?.backupId === row.backupId && <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded bg-muted p-2 text-xs select-text">{JSON.stringify(detail.metadata, null, 2)}</pre>}
       </article>)}
       {page.nextCursor && <Button type="button" variant="outline" className="min-h-11" disabled={busy} onClick={loadMore}>加载更多备份</Button>}

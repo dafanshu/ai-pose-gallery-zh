@@ -20,20 +20,35 @@ final class RemoteBackupPreviewCache {
 
     static String get(File dir, String binding, String id, String revision, Loader loader) throws Exception {
         if (!validRevision(revision)) return loader.load(); // Older lists without a revision must not serve stale images.
-        var key = RemoteBackupClient.sha256(("preview-v1\0" + binding + "\0" + id + "\0" + revision).getBytes(StandardCharsets.UTF_8));
-        var target = new File(dir, key + SUFFIX);
-        try {
-            if (target.isFile() && target.length() <= MAX_LENGTH) {
-                var hit = new String(Files.readAllBytes(target.toPath()), StandardCharsets.US_ASCII);
-                if (valid(hit)) {
-                    target.setLastModified(System.currentTimeMillis());
-                    return hit;
-                }
-            }
-        } catch (IOException ignored) { /* A damaged or missing cache is a miss. */ }
+        var target = entry(dir, binding, id, revision);
+        String hit = read(target);
+        if (hit != null) {
+            target.setLastModified(System.currentTimeMillis());
+            return hit;
+        }
         String preview = loader.load();
         if (valid(preview)) put(dir, target, preview);
         return preview;
+    }
+
+    /** A list thumbnail must neither download nor prolong a cache entry's lifetime. */
+    static String peek(File dir, String binding, String id, String revision) throws Exception {
+        return validRevision(revision) ? read(entry(dir, binding, id, revision)) : null;
+    }
+
+    private static File entry(File dir, String binding, String id, String revision) throws Exception {
+        var key = RemoteBackupClient.sha256(("preview-v1\0" + binding + "\0" + id + "\0" + revision).getBytes(StandardCharsets.UTF_8));
+        return new File(dir, key + SUFFIX);
+    }
+
+    private static String read(File target) {
+        try {
+            if (target.isFile() && target.length() <= MAX_LENGTH) {
+                var hit = new String(Files.readAllBytes(target.toPath()), StandardCharsets.US_ASCII);
+                if (valid(hit)) return hit;
+            }
+        } catch (IOException ignored) { /* A damaged or missing cache is a miss. */ }
+        return null;
     }
 
     private static boolean valid(String value) {

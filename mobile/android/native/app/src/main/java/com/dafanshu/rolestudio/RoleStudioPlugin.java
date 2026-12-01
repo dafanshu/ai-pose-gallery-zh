@@ -558,6 +558,10 @@ public final class RoleStudioPlugin extends Plugin {
                 switch (operation) {
                     case "list" -> result.put("data", RemoteBackupClient.list(connection.origin, connection.token, cursor));
                     case "detail" -> result.put("data", RemoteBackupClient.detail(connection.origin, connection.token, id));
+                    case "previewCached" -> {
+                        String preview = RemoteBackupPreviewCache.peek(backupPreviewDir(), binding, id, revision);
+                        result.put("data", preview == null ? new JSObject() : new JSObject().put("dataUrl", preview));
+                    }
                     case "preview" -> {
                         String preview = RemoteBackupPreviewCache.get(backupPreviewDir(), binding, id, revision, () -> {
                             var original = RemoteBackupClient.download(connection.origin, connection.token, id,

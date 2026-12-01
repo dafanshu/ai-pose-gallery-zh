@@ -54,7 +54,7 @@ export type RemoteBackupDetail = { backupId: string; storedAt: string; metadata:
 export type RemoteBackupRequest = { binding: string } & (
   | { operation: 'list'; cursor?: string }
   | { operation: 'detail' | 'download'; id: string }
-  | { operation: 'preview'; id: string; resultSha256?: string }
+  | { operation: 'preview' | 'previewCached'; id: string; resultSha256?: string }
   | { operation: 'upload' | 'uploadManual'; id: string; metadata: BackupMetadata; image: string }
 )
 type BackupReply = { ok: true; data?: unknown } | { ok: false; code: string; message: string; retryAt?: number }

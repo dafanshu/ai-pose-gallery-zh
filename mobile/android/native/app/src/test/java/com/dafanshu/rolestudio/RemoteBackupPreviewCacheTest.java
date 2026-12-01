@@ -31,6 +31,23 @@ public class RemoteBackupPreviewCacheTest {
         assertEquals(5, loads.get());
     }
 
+    @Test public void cardPeekReadsOnlyExistingMatchingPreviewsAndDoesNotTouchThem() throws Exception {
+        var dir = temp.newFolder();
+        assertNull(RemoteBackupPreviewCache.peek(dir, "binding", "record", A));
+        assertEquals(0, dir.listFiles().length);
+        RemoteBackupPreviewCache.get(dir, "binding", "record", A, () -> JPEG);
+        var file = dir.listFiles()[0];
+        assertTrue(file.setLastModified(123_000L));
+        assertEquals(JPEG, RemoteBackupPreviewCache.peek(dir, "binding", "record", A));
+        assertEquals(123_000L, file.lastModified());
+        assertNull(RemoteBackupPreviewCache.peek(dir, "other-binding", "record", A));
+        assertNull(RemoteBackupPreviewCache.peek(dir, "binding", "other-record", A));
+        assertNull(RemoteBackupPreviewCache.peek(dir, "binding", "record", B));
+        assertNull(RemoteBackupPreviewCache.peek(dir, "binding", "record", null));
+        RemoteBackupPreviewCache.clear(dir);
+        assertNull(RemoteBackupPreviewCache.peek(dir, "binding", "record", A));
+    }
+
     @Test public void unversionedInvalidOrFailedLoadsNeverPopulateCache() throws Exception {
         var dir = temp.newFolder();
         RemoteBackupPreviewCache.get(dir, "binding", "record", null, () -> JPEG);
