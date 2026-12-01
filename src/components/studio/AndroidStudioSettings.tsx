@@ -152,7 +152,7 @@ function ProviderSettings({ provider, model, active, status, updateStatus, onBus
     </Section>
 }
 
-export function AndroidStudioSettings({ fromStudio2 = false }: { fromStudio2?: boolean }) {
+export function AndroidStudioSettings({ fromStudio2 = false, showRemoteBackup = false }: { fromStudio2?: boolean; showRemoteBackup?: boolean }) {
   const { apiConfig } = useStudio()
   const [providerId, setProviderId] = useState<AndroidProvider>(() =>
     fromStudio2 ? 'gpt' : ANDROID_PROVIDERS.find(provider => provider.id === apiConfig.activeProvider)?.id ?? ANDROID_PROVIDERS[0].id,
@@ -176,7 +176,12 @@ export function AndroidStudioSettings({ fromStudio2 = false }: { fromStudio2?: b
   const provider = ANDROID_PROVIDERS.find(option => option.id === providerId) ?? ANDROID_PROVIDERS[0]
   const selected = apiConfig.providers[provider.id].model
   const model = provider.models.find(option => option.value === selected) ?? provider.models[0]
+  const remoteBackup = <details className="rounded-lg border p-3" open={showRemoteBackup ? true : undefined}>
+    <summary className="cursor-pointer text-sm font-medium">远程结果备份</summary>
+    <div className="pt-3"><AndroidRemoteBackupPanel /></div>
+  </details>
   return <>
+    {showRemoteBackup && remoteBackup}
     <PageHeader title="厂商连接设置" description="密钥按厂商分别保存在本机安全存储，不写入备份。已配置仅表示密钥已保存，不代表接口、余额或模型权限已验证。" actions={<Button variant="outline" size="sm" asChild>{fromStudio2 ? <Link to="/studio2" search={{ source: undefined }}>返回合成台 2</Link> : <Link to="/studio">返回合成台</Link>}</Button>} />
     <div role="group" aria-label="选择要配置的厂商" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
       {ANDROID_PROVIDERS.map(option => <Button key={option.id} type="button" variant={option.id === providerId ? 'default' : 'outline'} aria-pressed={option.id === providerId} disabled={busy} onClick={() => setProviderId(option.id)} className="h-auto min-h-12 min-w-0 flex-wrap gap-x-2 gap-y-1 whitespace-normal py-2">
@@ -192,7 +197,7 @@ export function AndroidStudioSettings({ fromStudio2 = false }: { fromStudio2?: b
         void plugin.open().catch(() => toast.error('无法打开应用更新'))
       }}>检查更新</Button>
     </div>
-    <details className="rounded-lg border p-3"><summary className="cursor-pointer text-sm font-medium">远程结果备份</summary><div className="pt-3"><AndroidRemoteBackupPanel /></div></details>
+    {!showRemoteBackup && remoteBackup}
     <details className="rounded-lg border p-3"><summary className="cursor-pointer text-sm font-medium">导出与还原备份</summary><div className="pt-3"><AndroidBackupPanel /></div></details>
   </>
 }

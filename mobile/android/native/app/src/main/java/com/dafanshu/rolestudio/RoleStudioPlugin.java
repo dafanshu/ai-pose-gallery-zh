@@ -552,6 +552,11 @@ public final class RoleStudioPlugin extends Plugin {
                 switch (operation) {
                     case "list" -> result.put("data", RemoteBackupClient.list(connection.origin, connection.token, cursor));
                     case "detail" -> result.put("data", RemoteBackupClient.detail(connection.origin, connection.token, id));
+                    case "preview" -> {
+                        var original = RemoteBackupClient.download(connection.origin, connection.token, id);
+                        try { result.put("data", new JSObject().put("dataUrl", StudioImages.previewJpeg(original))); }
+                        catch (Exception failure) { throw new RemoteBackupClient.Failure("BACKUP_PREVIEW", "原图已校验，但无法生成预览。", 0); }
+                    }
                     case "download" -> {
                         var original = RemoteBackupClient.download(connection.origin, connection.token, id);
                         try { StudioImages.saveVerified(getContext().getContentResolver(), original, "role-studio-backup-" + id); }

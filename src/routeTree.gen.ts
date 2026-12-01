@@ -14,6 +14,7 @@ import { Route as CostumesRouteImport } from './routes/costumes'
 import { Route as GuideRouteImport } from './routes/guide'
 import { Route as PortraitsRouteImport } from './routes/portraits'
 import { Route as PosesRouteImport } from './routes/poses'
+import { Route as RemoteBackupsRouteImport } from './routes/remote-backups'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as StudioRouteImport } from './routes/studio'
 import { Route as Studio2RouteImport } from './routes/studio2'
@@ -43,6 +44,11 @@ const PosesRoute = PosesRouteImport.update({
   path: '/poses',
   getParentRoute: () => rootRouteImport,
 } as any)
+const RemoteBackupsRoute = RemoteBackupsRouteImport.update({
+  id: '/remote-backups',
+  path: '/remote-backups',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SettingsRoute = SettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
@@ -65,6 +71,7 @@ export interface FileRoutesByFullPath {
   '/guide': typeof GuideRoute
   '/portraits': typeof PortraitsRoute
   '/poses': typeof PosesRoute
+  '/remote-backups': typeof RemoteBackupsRoute
   '/settings': typeof SettingsRoute
   '/studio': typeof StudioRoute
   '/studio2': typeof Studio2Route
@@ -75,6 +82,7 @@ export interface FileRoutesByTo {
   '/guide': typeof GuideRoute
   '/portraits': typeof PortraitsRoute
   '/poses': typeof PosesRoute
+  '/remote-backups': typeof RemoteBackupsRoute
   '/settings': typeof SettingsRoute
   '/studio': typeof StudioRoute
   '/studio2': typeof Studio2Route
@@ -86,6 +94,7 @@ export interface FileRoutesById {
   '/guide': typeof GuideRoute
   '/portraits': typeof PortraitsRoute
   '/poses': typeof PosesRoute
+  '/remote-backups': typeof RemoteBackupsRoute
   '/settings': typeof SettingsRoute
   '/studio': typeof StudioRoute
   '/studio2': typeof Studio2Route
@@ -98,6 +107,7 @@ export interface FileRouteTypes {
     | '/guide'
     | '/portraits'
     | '/poses'
+    | '/remote-backups'
     | '/settings'
     | '/studio'
     | '/studio2'
@@ -108,6 +118,7 @@ export interface FileRouteTypes {
     | '/guide'
     | '/portraits'
     | '/poses'
+    | '/remote-backups'
     | '/settings'
     | '/studio'
     | '/studio2'
@@ -118,6 +129,7 @@ export interface FileRouteTypes {
     | '/guide'
     | '/portraits'
     | '/poses'
+    | '/remote-backups'
     | '/settings'
     | '/studio'
     | '/studio2'
@@ -129,6 +141,7 @@ export interface RootRouteChildren {
   GuideRoute: typeof GuideRoute
   PortraitsRoute: typeof PortraitsRoute
   PosesRoute: typeof PosesRoute
+  RemoteBackupsRoute: typeof RemoteBackupsRoute
   SettingsRoute: typeof SettingsRoute
   StudioRoute: typeof StudioRoute
   Studio2Route: typeof Studio2Route
@@ -171,6 +184,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PosesRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/remote-backups': {
+      id: '/remote-backups'
+      path: '/remote-backups'
+      fullPath: '/remote-backups'
+      preLoaderRoute: typeof RemoteBackupsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/settings': {
       id: '/settings'
       path: '/settings'
@@ -201,6 +221,7 @@ const rootRouteChildren: RootRouteChildren = {
   GuideRoute: GuideRoute,
   PortraitsRoute: PortraitsRoute,
   PosesRoute: PosesRoute,
+  RemoteBackupsRoute: RemoteBackupsRoute,
   SettingsRoute: SettingsRoute,
   StudioRoute: StudioRoute,
   Studio2Route: Studio2Route,

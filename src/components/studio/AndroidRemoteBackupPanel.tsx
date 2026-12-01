@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Link } from '@tanstack/react-router'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { androidStudio, type RemoteBackupDetail, type RemoteBackupItem, type RemoteBackupPage, type RemoteBackupRequest, type RemoteBackupStatus } from '@/lib/androidStudio'
+import { androidStudio, type RemoteBackupStatus } from '@/lib/androidStudio'
 import { discardBackupJobs, listBackupJobs, readRemoteBackupStatus, retryBlockedBackups, setRemoteBackupStatus, subscribeRemoteBackup } from '@/lib/androidRemoteBackup'
 
 type Jobs = Awaited<ReturnType<typeof listBackupJobs>>
 const messageOf = (error: unknown) => error && typeof error === 'object' && 'message' in error && typeof error.message === 'string'
-  ? error.message : '无法读取备份，请重试。'
+  ? error.message : '无法处理备份设置，请重试。'
 
 export function AndroidRemoteBackupPanel() {
   const token = useRef<HTMLInputElement>(null)
@@ -18,9 +19,6 @@ export function AndroidRemoteBackupPanel() {
   const [jobs, setJobs] = useState<Jobs>([])
   const [queueError, setQueueError] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [rows, setRows] = useState<RemoteBackupItem[]>()
-  const [cursor, setCursor] = useState<string | null>(null)
-  const [detail, setDetail] = useState<RemoteBackupDetail>()
   const [notice, setNotice] = useState<{ text: string; error?: boolean }>()
   const [confirm, setConfirm] = useState<'clear' | 'old' | 'failed'>()
 
@@ -65,48 +63,22 @@ export function AndroidRemoteBackupPanel() {
       if (token.current === input) setNotice({ text: '无法读取可用的备份 Token，请复制纯文本 Token 后重试。', error: true })
     }
   })
-  const clearResults = () => { setRows(undefined); setCursor(null); setDetail(undefined) }
   const save = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     void withBusy(async () => {
       const next = await androidStudio.remoteBackupConfigure({ origin, enabled, allowPlainHttp: allowHttp, token: token.current?.value ?? '' })
       if (token.current) token.current.value = ''
-      const changed = next.binding !== config?.binding
       apply(next)
       setRemoteBackupStatus(next)
-      if (changed) clearResults()
       setNotice({ text: next.enabled ? '已保存。之后生成的结果会进入备份队列。' : '已保存。自动备份已暂停，待上传记录仍保留。' })
     })
   }
-  const remote = async (input: RemoteBackupRequest) => {
-    const result = await androidStudio.remoteBackupRequest(input)
-    if (!result.ok) throw Error(result.message)
-    return result.data
-  }
-  const load = (more = false) => void withBusy(async () => {
-    if (!config?.binding) return
-    const response = await remote({ binding: config.binding, operation: 'list', ...(more && cursor ? { cursor } : {}) }) as RemoteBackupPage
-    setRows(old => more ? [...(old ?? []), ...response.items.filter(item => !old?.some(previous => previous.backupId === item.backupId))] : response.items)
-    setCursor(more && response.nextCursor === cursor ? null : response.nextCursor)
-    setDetail(undefined)
-    if (!more) setNotice({ text: '已连接备份服务，读取列表成功。' })
-  })
-  const openRecord = (id: string) => void withBusy(async () => {
-    if (!config?.binding) return
-    setDetail(await remote({ binding: config.binding, operation: 'detail', id }) as RemoteBackupDetail)
-  })
-  const download = (id: string) => void withBusy(async () => {
-    if (!config?.binding) return
-    await remote({ binding: config.binding, operation: 'download', id })
-    setNotice({ text: '原图校验一致，已保存到相册。' })
-  })
   const confirmAction = () => void withBusy(async () => {
     if (confirm === 'clear') {
       const next = await androidStudio.remoteBackupClear()
       if (token.current) token.current.value = ''
       apply(next)
       setRemoteBackupStatus(next)
-      clearResults()
       setNotice({ text: '已清除本机备份地址和 Token。远端历史不变。' })
     } else if (confirm) {
       await discardBackupJobs(config?.binding, confirm === 'old')
@@ -139,7 +111,9 @@ export function AndroidRemoteBackupPanel() {
       <label className="flex min-h-9 items-center gap-2 text-sm"><input type="checkbox" checked={enabled} onChange={event => setEnabled(event.currentTarget.checked)} disabled={busy} /> 自动备份新生成的图片</label>
       <div className="flex flex-wrap gap-2">
         <Button className="min-h-11" type="submit" disabled={busy}>保存配置</Button>
-        <Button className="min-h-11" type="button" variant="outline" disabled={busy || !config?.configured} onClick={() => load()}>测试连接／查看远程历史</Button>
+        {config?.configured && !busy && <Button className="min-h-11" variant="outline" asChild>
+          <Link to="/remote-backups">测试连接／查看远端备份</Link>
+        </Button>}
         <Button className="min-h-11" type="button" variant="ghost" disabled={busy} onClick={() => setConfirm('clear')}>清除本机配置</Button>
       </div>
     </form>
@@ -166,21 +140,5 @@ export function AndroidRemoteBackupPanel() {
     <div aria-live="polite" className="text-sm">
       {busy ? '正在处理…' : notice && <p className={notice.error ? 'text-destructive' : ''}>{notice.text}</p>}
     </div>
-    {rows && <div className="space-y-2">
-      <h3 className="text-sm font-semibold">远程历史</h3>
-      <p className="text-xs text-muted-foreground">不受本机 30 条限制。表单只供查看与复制，不会自动覆盖当前草稿。</p>
-      {!rows.length && <p className="text-sm">该 Token 下还没有远程备份。</p>}
-      {rows.map(row => <div key={row.backupId} className="space-y-1 rounded-md border p-2 text-sm">
-        <p className="break-words">{row.source === 'studio2' ? '合成台 2' : '普通合成台'} · {new Date(row.createdAt).toLocaleString()} · {row.model}</p>
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => detail?.backupId === row.backupId ? setDetail(undefined) : openRecord(row.backupId)}>
-            {detail?.backupId === row.backupId ? '收起详情' : '查看表单与提示词'}
-          </Button>
-          <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => download(row.backupId)}>原图保存到相册</Button>
-        </div>
-        {detail?.backupId === row.backupId && <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded bg-muted p-2 text-xs select-text">{JSON.stringify(detail.metadata, null, 2)}</pre>}
-      </div>)}
-      {cursor && <Button type="button" variant="outline" disabled={busy} onClick={() => load(true)}>加载更多备份</Button>}
-    </div>}
   </div>
 }

@@ -12,6 +12,7 @@ export interface ZoomViewportProps {
   resetKey?: string | number
   className?: string
   onStepImage?: (direction: -1 | 1) => void
+  onDismiss?: () => void
 }
 
 /** Zoom is relative to fit, so 100% always shows the complete image. */
@@ -19,7 +20,7 @@ export function ZoomViewport(props: ZoomViewportProps) {
   return <ZoomSurface key={`${props.imageUrl}|${props.resetKey}|${props.contentWidth}|${props.contentHeight}`} {...props} />
 }
 
-function ZoomSurface({ imageUrl, alt = '图片预览', children, contentWidth = 1000, contentHeight = 1400, className, onStepImage }: ZoomViewportProps) {
+function ZoomSurface({ imageUrl, alt = '图片预览', children, contentWidth = 1000, contentHeight = 1400, className, onStepImage, onDismiss }: ZoomViewportProps) {
   const viewport = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ width: 1, height: 1 })
   const [natural, setNatural] = useState({ width: contentWidth, height: contentHeight })
@@ -48,7 +49,7 @@ function ZoomSurface({ imageUrl, alt = '图片预览', children, contentWidth = 
     if (!el) return
     const observer = new ResizeObserver(([entry]) => {
       setSize({ width: entry.contentRect.width, height: entry.contentRect.height })
-      pointers.current.clear(); previous.current = null
+      swipe.current = null; pointers.current.clear(); previous.current = null
       current.current = { zoom: 1, x: 0, y: 0 }; setView(current.current)
     })
     observer.observe(el)
@@ -98,7 +99,7 @@ function ZoomSurface({ imageUrl, alt = '图片预览', children, contentWidth = 
       onPointerDown={(e) => {
         if (e.button !== 0) return
         e.currentTarget.focus(); e.currentTarget.setPointerCapture(e.pointerId)
-        swipe.current = onStepImage && e.pointerType === 'touch' && current.current.zoom === 1 && pointers.current.size === 0
+        swipe.current = (onStepImage || onDismiss) && e.pointerType === 'touch' && current.current.zoom === 1 && pointers.current.size === 0
           ? { id: e.pointerId, x: e.clientX, y: e.clientY } : null
         pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY }); previous.current = gesture()
       }}
@@ -119,7 +120,8 @@ function ZoomSurface({ imageUrl, alt = '图片预览', children, contentWidth = 
         pointers.current.delete(e.pointerId); previous.current = gesture()
         if (!start || start.id !== e.pointerId || current.current.zoom !== 1) return
         const dx = e.clientX - start.x, dy = e.clientY - start.y
-        if (Math.abs(dx) >= 55 && Math.abs(dx) > Math.abs(dy) * 1.4) onStepImage?.(dx < 0 ? 1 : -1)
+        if (onDismiss && dy >= 70 && dy > Math.abs(dx) * 1.4) onDismiss()
+        else if (Math.abs(dx) >= 55 && Math.abs(dx) > Math.abs(dy) * 1.4) onStepImage?.(dx < 0 ? 1 : -1)
       }}
       onPointerCancel={(e) => { swipe.current = null; pointers.current.delete(e.pointerId); previous.current = gesture() }}
       onLostPointerCapture={(e) => { swipe.current = null; pointers.current.delete(e.pointerId); previous.current = gesture() }}>
@@ -131,6 +133,6 @@ function ZoomSurface({ imageUrl, alt = '图片预览', children, contentWidth = 
         <Button type="button" variant="outline" className="min-h-11" onClick={() => { setImageFailed(false); viewport.current?.focus() }}>重新加载图片</Button>
       </div>}
     </div>
-    <p className="shrink-0 text-center text-xs text-muted-foreground">{onStepImage ? '适应窗口时左右滑动切图 · 双指缩放后可拖动' : '滚轮或双指缩放 · 放大后拖动 · 100% 为适应窗口'}</p>
+    <p className="shrink-0 text-center text-xs text-muted-foreground">{onDismiss ? (onStepImage ? '适应窗口时左右切图、下滑退出 · 放大后拖动' : '适应窗口时下滑退出 · 双指缩放后可拖动') : onStepImage ? '适应窗口时左右滑动切图 · 双指缩放后可拖动' : '滚轮或双指缩放 · 放大后拖动 · 100% 为适应窗口'}</p>
   </div>
 }

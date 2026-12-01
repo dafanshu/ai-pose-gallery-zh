@@ -82,6 +82,7 @@ import { BODY_OPTIONS, LOCAL_BODY_FIELDS } from '@/lib/bodyProfile'
 import { androidReferencePlan, extraRuleHasReservedLabels } from '@/lib/androidReferencePlan'
 import { EXTRA_REFERENCE_RULE_MAX, poseImagePath, poseThumbPath, referenceImageUrl, uploadedReferences } from '@/lib/recipeImages'
 import { captionIndex, isCaptionImage } from '@/lib/androidCaptionSource'
+import { copyStudioPrompt } from '@/lib/copyStudioPrompt'
 import { androidAlbumKey } from '@/lib/androidAlbumMarks'
 import { useStudio } from '@/store/studioStore'
 import type { RandomScope, ReferenceSlot } from '@/lib/randomRecipe'
@@ -245,15 +246,26 @@ function StudioPage() {
   const [showUrlInput, setShowUrlInput] = useState(false)
   const [stitchModalUrl, setStitchModalUrl] = useState<string | null>(null)
   const [zoomImageUrl, setZoomUrl] = useState<string | null>(null)
-  const [zoomAlbumKey, setZoomAlbumKey] = useState<string>()
+  const [zoomHistoryId, setZoomHistoryId] = useState<string>()
+  const historyPreviewOpen = android && Boolean(zoomHistoryId)
+  const previewableHistory = useMemo(() => historyPreviewOpen
+    ? history.filter(item => isAndroidLocalImage(item.imageUrl)) : [], [historyPreviewOpen, history])
+  const zoomHistoryIndex = zoomHistoryId ? previewableHistory.findIndex(item => item.id === zoomHistoryId) : -1
+  const zoomHistoryItem = previewableHistory[zoomHistoryIndex]
   const setZoomImageUrl = (url: string | null) => {
-    setZoomAlbumKey(undefined)
+    setZoomHistoryId(undefined)
     setZoomUrl(url)
   }
   const zoomGeneratedImage = (url: string, item?: GenerationHistoryItem) => {
-    setZoomAlbumKey(androidAlbumKey(item))
-    setZoomUrl(url)
+    if (android && item) {
+      setZoomUrl(null)
+      setZoomHistoryId(item.id)
+    } else setZoomImageUrl(url)
   }
+  const stepZoomHistory = (direction: -1 | 1) => setZoomHistoryId(current => {
+    const index = previewableHistory.findIndex(item => item.id === current)
+    return index >= 0 ? previewableHistory[index + direction]?.id ?? current : current
+  })
   const [showComfyJsonModal, setShowComfyJsonModal] = useState(false)
   const [isDragging, setIsDragging] = useState(false)
   const [comfyCheck, setComfyCheck] = useState<(ComfyCheckResult & { info?: string }) | null>(null)
@@ -2012,7 +2024,15 @@ function StudioPage() {
 
       <ReferenceComparisonDialog result={comparisonResult} open={comparisonResult !== null} onOpenChange={(open) => !open && setComparisonResult(null)} />
       {/* 生成结果全屏放大灯箱 */}
-      {android ? <AndroidImageViewer albumKey={zoomAlbumKey} imageUrl={zoomImageUrl || ''} open={Boolean(zoomImageUrl)} onOpenChange={(open) => !open && setZoomImageUrl(null)} /> : <ImageViewer imageUrl={zoomImageUrl || ''} open={Boolean(zoomImageUrl)} onOpenChange={(open) => !open && setZoomImageUrl(null)} />}
+      {android ? <AndroidImageViewer albumKey={androidAlbumKey(zoomHistoryItem)}
+        imageUrl={zoomHistoryItem?.imageUrl ?? zoomImageUrl ?? ''}
+        open={Boolean(zoomHistoryId || zoomImageUrl)} onOpenChange={open => { if (!open) setZoomImageUrl(null) }}
+        loadStatus={zoomHistoryId && !zoomHistoryItem ? '本机图片读取失败' : undefined}
+        sequence={zoomHistoryItem ? { index: zoomHistoryIndex, count: previewableHistory.length, onStep: stepZoomHistory,
+          onCopy: () => void copyStudioPrompt(zoomHistoryItem.prompt).then(
+            () => toast.success('已复制提示词'), () => toast.error('无法写入剪贴板，请从历史记录手动复制')),
+        } : undefined} />
+        : <ImageViewer imageUrl={zoomImageUrl || ''} open={Boolean(zoomImageUrl)} onOpenChange={(open) => !open && setZoomImageUrl(null)} />}
 
       {/* 参考拼图独立弹窗（不占用主画布） */}
       {android && androidFavoritesSlot && <AndroidReferenceFavoritesDialog

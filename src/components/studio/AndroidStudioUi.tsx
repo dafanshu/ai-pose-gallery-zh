@@ -72,7 +72,7 @@ export function AndroidImageViewer({ imageUrl, open, onOpenChange, albumKey, seq
         {sequence.onContinue && <Button type="button" size="sm" className="min-h-11" onClick={sequence.onContinue}>继续拍摄</Button>}
       </div>}
       {loadStatus ? <p role="status" className="flex flex-1 items-center justify-center text-sm text-muted-foreground">{loadStatus}</p>
-        : <ZoomViewport imageUrl={isAndroidLocalImage(imageUrl) ? imageUrl : ''} onStepImage={sequence?.onStep} className="min-h-0 flex-1" />}
+        : <ZoomViewport imageUrl={isAndroidLocalImage(imageUrl) ? imageUrl : ''} onStepImage={sequence?.onStep} onDismiss={() => onOpenChange(false)} resetKey={albumKey} className="min-h-0 flex-1" />}
     </DialogContent>
   </Dialog>
 }

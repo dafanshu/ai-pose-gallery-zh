@@ -69,7 +69,9 @@ final class StudioImages {
         return new Encoded(bytes, mime);
     }
 
-    static String outfitPreview(Encoded source) throws IOException {
+    static String outfitPreview(Encoded source) throws IOException { return previewJpeg(source); }
+
+    static String previewJpeg(Encoded source) throws IOException {
         var bounds = new BitmapFactory.Options();
         bounds.inJustDecodeBounds = true;
         BitmapFactory.decodeByteArray(source.bytes, 0, source.bytes.length, bounds);
@@ -78,14 +80,14 @@ final class StudioImages {
         options.inSampleSize = 1;
         while (edge / options.inSampleSize > 2000) options.inSampleSize *= 2;
         Bitmap decoded = BitmapFactory.decodeByteArray(source.bytes, 0, source.bytes.length, options);
-        if (decoded == null) throw new IOException("Unable to decode outfit");
+        if (decoded == null) throw new IOException("Unable to decode preview image");
         Bitmap scaled = decoded;
         try (var output = new ByteArrayOutputStream()) {
             double scale = Math.min(1.0, 1200.0 / Math.max(decoded.getWidth(), decoded.getHeight()));
             if (scale < 1) scaled = Bitmap.createScaledBitmap(decoded, Math.max(1, (int)(decoded.getWidth()*scale)),
                 Math.max(1, (int)(decoded.getHeight()*scale)), true);
             if (!scaled.compress(Bitmap.CompressFormat.JPEG, 85, output) || output.size() > 1_000_000)
-                throw new IOException("Unable to compress outfit");
+                throw new IOException("Unable to compress preview image");
             return "data:image/jpeg;base64," + Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP);
         } finally {
             if (scaled != decoded) scaled.recycle();
