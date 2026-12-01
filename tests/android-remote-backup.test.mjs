@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { defaultBodyProfile } from '../src/lib/bodyProfile.ts'
 import { historyBackupId, studioBackupMetadata, studio2BackupMetadata } from '../src/lib/remoteBackupMetadata.ts'
 import { androidStudio } from '../src/lib/androidStudio.ts'
-import { backupHistoryNow, backgroundRetryAt, hasManualBackupMark, setRemoteBackupStatus } from '../src/lib/androidRemoteBackup.ts'
+import { backupHistoryNow, backgroundRetryAt, hasConfirmedBackupMark, remoteBackupEntries, retryBlockedBackups, runRemoteBackups, setRemoteBackupStatus, subscribeConfirmedBackupMarks } from '../src/lib/androidRemoteBackup.ts'
 
 const item = { id: '11111111-1111-4111-8111-111111111111', createdAt: Date.UTC(2026, 10, 30), prompt: '最终提示词' }
 
@@ -86,21 +86,21 @@ test('manual backup marks only confirmed records and still overwrites when marke
   try {
     setRemoteBackupStatus(config)
     await assert.rejects(run, /未覆盖/)
-    assert.equal(hasManualBackupMark(item.id), false)
+    assert.equal(hasConfirmedBackupMark(item.id), false)
     assert.equal(data.size, 0)
     rejectUpload = false
     await run()
-    assert.equal(hasManualBackupMark(item.id), true)
+    assert.equal(hasConfirmedBackupMark(item.id), true)
     assert.ok([...data.values()].some(v => v.includes(item.id)))
     await run()
     assert.deepEqual(calls.map(c => [c.operation, c.binding, c.id]), Array.from({ length: 3 }, () => ['uploadManual', config.binding, item.id]))
     rejectUpload = true
     await assert.rejects(run, /未覆盖/)
-    assert.equal(hasManualBackupMark(item.id), true)
+    assert.equal(hasConfirmedBackupMark(item.id), true)
     setRemoteBackupStatus({ ...config, binding: 'test-binding-b' })
-    assert.equal(hasManualBackupMark(item.id), false)
+    assert.equal(hasConfirmedBackupMark(item.id), false)
     setRemoteBackupStatus(config)
-    assert.equal(hasManualBackupMark(item.id), true)
+    assert.equal(hasConfirmedBackupMark(item.id), true)
   } finally {
     androidStudio.remoteBackupRequest = send
     if (windowBefore === undefined) delete globalThis.window
@@ -109,4 +109,89 @@ test('manual backup marks only confirmed records and still overwrites when marke
     if (documentBefore === undefined) delete globalThis.document
     else globalThis.document = documentBefore
   }
+})
+
+test('automatic uploads mark history only after confirmation and preserve the destination', async t => {
+  const ids = ['22222222-2222-4222-8222-222222222222', '33333333-3333-4333-8333-333333333333']
+  const sources = ['studio', 'studio2']
+  const config = { configured: true, enabled: true, appVersionCode: 1048, binding: 'auto-fixture-a' }
+  const other = { ...config, enabled: false, binding: 'auto-fixture-b' }
+  const previous = Object.fromEntries(['indexedDB', 'IDBKeyRange', 'window', 'document'].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]))
+  const storage = new Map()
+  const persisted = new Map()
+  const send = androidStudio.remoteBackupRequest
+  const putGlobal = (key, value) => Object.defineProperty(globalThis, key, { configurable: true, writable: true, value })
+  const fakeRequest = result => {
+    const req = { result }
+    queueMicrotask(() => req.onsuccess?.())
+    return req
+  }
+  putGlobal('IDBKeyRange', { bound: (lower, upper) => ({ lower, upper }) })
+  putGlobal('indexedDB', { open: () => fakeRequest({
+    close() {},
+    transaction: () => {
+      const tx = { objectStore: () => ({
+        get: key => fakeRequest(persisted.get(key)),
+        getAll: ({ lower, upper }) => fakeRequest([...persisted].filter(([key]) => key >= lower && key <= upper).map(([, value]) => value)),
+        put: (value, key) => persisted.set(key, value),
+        delete: key => persisted.delete(key),
+      }) }
+      queueMicrotask(() => tx.oncomplete?.())
+      return tx
+    },
+  }) })
+  putGlobal('window', { localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) } })
+  const visibility = { visibilityState: 'hidden' }
+  putGlobal('document', visibility)
+  const notifications = []
+  const stop = subscribeConfirmedBackupMarks(() => notifications.push(ids.map(hasConfirmedBackupMark)))
+  t.after(() => {
+    stop()
+    androidStudio.remoteBackupRequest = send
+    setRemoteBackupStatus({ configured: false, enabled: false, appVersionCode: 1048 })
+    for (const [key, value] of Object.entries(previous)) {
+      if (value) Object.defineProperty(globalThis, key, value)
+      else delete globalThis[key]
+    }
+  })
+
+  setRemoteBackupStatus(config)
+  for (const [i, source] of sources.entries()) {
+    const entries = await remoteBackupEntries(async () => ({ historyId: ids[i], source, createdAt: `2026-12-01T00:00:0${i}Z` }), 'data:image/png;base64,fixture')
+    for (const [key, value] of entries) persisted.set(key, value)
+  }
+
+  const seen = []
+  let startFirst
+  let confirmFirst
+  const firstPending = new Promise(resolve => { startFirst = resolve })
+  androidStudio.remoteBackupRequest = async request => {
+    seen.push([request.operation, request.binding, request.id, request.metadata.source])
+    if (request.id === ids[0]) return new Promise(resolve => { confirmFirst = resolve; startFirst() })
+    return { ok: false, code: 'BACKUP_HTTP_403', message: 'fixture forbidden' }
+  }
+  visibility.visibilityState = 'visible'
+  const queue = runRemoteBackups()
+  await firstPending
+  assert.deepEqual(ids.map(hasConfirmedBackupMark), [false, false])
+  confirmFirst({ ok: true })
+  await queue
+
+  assert.deepEqual(seen, ids.map((id, i) => ['upload', config.binding, id, sources[i]]))
+  assert.deepEqual(ids.map(hasConfirmedBackupMark), [true, false])
+  assert.ok(notifications.some(([first, second]) => first && !second))
+  assert.ok([...storage.values()].some(value => value.includes(ids[0]) && !value.includes(ids[1])))
+
+  visibility.visibilityState = 'hidden'
+  setRemoteBackupStatus(other)
+  assert.deepEqual(ids.map(hasConfirmedBackupMark), [false, false])
+  setRemoteBackupStatus(config)
+  androidStudio.remoteBackupRequest = async request => {
+    assert.equal(request.id, ids[1])
+    return { ok: true }
+  }
+  visibility.visibilityState = 'visible'
+  await retryBlockedBackups()
+  assert.deepEqual(ids.map(hasConfirmedBackupMark), [true, true])
+  assert.equal(persisted.size, 0)
 })

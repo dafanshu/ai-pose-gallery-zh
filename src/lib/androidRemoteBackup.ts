@@ -22,14 +22,15 @@ export function subscribeRemoteBackup(callback: () => void) {
   return () => { listeners.delete(callback) }
 }
 
-const manualBackupMarks = createAndroidAlbumMarks(() => window.localStorage, 'android-personal:manual-backup-marks:v1')
+// Keep the existing key so prior manual confirmations survive the upgrade.
+const confirmedBackupMarks = createAndroidAlbumMarks(() => window.localStorage, 'android-personal:manual-backup-marks:v1')
 const markKey = (binding: string, backupId: string) => JSON.stringify([binding, backupId])
-export function hasManualBackupMark(backupId?: string) {
-  return Boolean(status?.configured && status.binding && backupId && manualBackupMarks.has(markKey(status.binding, backupId)))
+export function hasConfirmedBackupMark(backupId?: string) {
+  return Boolean(status?.configured && status.binding && backupId && confirmedBackupMarks.has(markKey(status.binding, backupId)))
 }
-export function subscribeManualBackupMarks(callback: () => void) {
+export function subscribeConfirmedBackupMarks(callback: () => void) {
   const stopConfig = subscribeRemoteBackup(callback)
-  const stopMarks = manualBackupMarks.subscribe(callback)
+  const stopMarks = confirmedBackupMarks.subscribe(callback)
   return () => { stopConfig(); stopMarks() }
 }
 
@@ -83,7 +84,7 @@ export async function backupHistoryNow(
       if (reply.code === 'BACKUP_HTTP_409') throw Error('远端返回 409，未覆盖。请确认服务支持手动覆盖更新。')
       throw Error(reply.message)
     }
-    manualBackupMarks.mark(markKey(config.binding, id))
+    confirmedBackupMarks.mark(markKey(config.binding, id))
     // A successful manual update supersedes any pending automatic copy for
     // this same destination; never remove a different destination's copy.
     if (matching) await removeBackupJob(matching).catch(() => {})
@@ -135,6 +136,7 @@ export function runRemoteBackups(): Promise<void> {
       try { response = await androidStudio.remoteBackupRequest({ operation: 'upload', binding, id: job.id, metadata: job.metadata, image }) }
       catch { response = { ok: false, code: 'BACKUP_LOCAL', message: '本机无法调用备份组件' } }
       if (response.ok) {
+        confirmedBackupMarks.mark(markKey(binding, job.id))
         await removeBackupJob(job)
         changed()
         continue

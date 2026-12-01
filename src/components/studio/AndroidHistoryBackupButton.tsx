@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Button } from '@/components/ui/button'
-import { backupHistoryNow, hasManualBackupMark, readRemoteBackupStatus, subscribeManualBackupMarks } from '@/lib/androidRemoteBackup'
+import { backupHistoryNow, hasConfirmedBackupMark, readRemoteBackupStatus, subscribeConfirmedBackupMarks } from '@/lib/androidRemoteBackup'
 import { toast } from '@/lib/notifications'
 import { historyBackupId, type BackupMetadata, type BackupSource } from '@/lib/remoteBackupMetadata'
 
@@ -18,7 +18,7 @@ export function AndroidHistoryBackupButton({ source, id, readOriginal, build, di
   const [busy, setBusy] = useState(false)
   const [resolved, setResolved] = useState<{ source: BackupSource; id: string; backupId: string }>()
   const backupId = resolved?.source === source && resolved.id === id ? resolved.backupId : undefined
-  const backedUp = useSyncExternalStore(subscribeManualBackupMarks, () => hasManualBackupMark(backupId), notBackedUp)
+  const backedUp = useSyncExternalStore(subscribeConfirmedBackupMarks, () => hasConfirmedBackupMark(backupId), notBackedUp)
   useEffect(() => {
     let active = true
     void readRemoteBackupStatus().catch(() => {})
