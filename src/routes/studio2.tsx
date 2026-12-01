@@ -7,6 +7,7 @@ import { AndroidBodyProfile } from '@/components/studio/AndroidBodyProfile'
 import { AndroidHeadEdit } from '@/components/studio/AndroidHeadEdit'
 import { AndroidGalleryDialog } from '@/components/studio/AndroidGalleryDialog'
 import { AndroidImageViewer, AndroidSaveImage } from '@/components/studio/AndroidStudioUi'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
@@ -318,6 +319,18 @@ function Studio2Page() {
   }, [draft, version])
   const show = (image: StoredImage) => setPreview({ image })
   const showHistory = (historyId: string) => setPreview({ historyId })
+  const deleteHistory = (id: string) => run(async () => {
+    const prior = latest.current!
+    const history = prior.history.filter(item => item.id !== id)
+    if (history.length === prior.history.length) return
+    // Remove only the history entry. Image blobs can still be shared with assets or drafts.
+    try { await persist({ ...prior, history }) }
+    catch { toast.error('删除失败，记录未更改。请检查本机存储后重试。'); return }
+    if (!active.current) return
+    setLastRun(previous => previous === id ? '' : previous)
+    setPreview(previous => previous && 'historyId' in previous && previous.historyId === id ? undefined : previous)
+    toast.success('已删除本机生成记录')
+  })
   const stepHistory = (direction: -1 | 1) => setPreview(previous => {
     if (!previous || !('historyId' in previous)) return previous
     const records = latest.current?.history ?? []
@@ -725,6 +738,7 @@ function Studio2Page() {
     </section>
     <details className={panel}>
       <summary className="cursor-pointer font-semibold">合成台 2 的生成历史（{state.history.length}）</summary>
+      {state.history.length === 0 && <p className="text-sm text-muted-foreground">暂无生成记录。</p>}
       {state.history.slice(0, historyLimit).map(item => <article key={item.id} className="space-y-2 rounded-lg border p-2">
         <p className="text-sm">{item.assetName} · v{item.version.number} · {new Date(item.createdAt).toLocaleString()}</p>
         <div className="w-28">{thumb(item.result, '生成结果', () => showHistory(item.id))}</div>
@@ -738,6 +752,21 @@ function Studio2Page() {
             const base = await readStudio2Image(item.result)
             if (active.current) setHeadBase(base)
           })}>更换头部</Button>
+          <AlertDialog>
+            <AlertDialogTrigger asChild>
+              <Button type="button" variant="outline" disabled={busy} className="min-h-11 text-destructive">删除</Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>删除这条生成记录？</AlertDialogTitle>
+                <AlertDialogDescription>只从合成台 2 的本机历史移除这条记录，不影响人物母版、相册或远端备份。</AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel className="min-h-11">取消</AlertDialogCancel>
+                <AlertDialogAction variant="destructive" className="min-h-11" disabled={busy} onClick={() => void deleteHistory(item.id)}>确认删除</AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
         </div>
         <details className="text-xs"><summary className="cursor-pointer">查看当时的图片和提示词</summary>
           <div className="mt-2 grid grid-cols-3 gap-1">{item.references.map(({ image, roles }, i) => thumb(image, `图${i + 1} · ${roles.map(role => STUDIO2_ROLE_LABELS[role]).join('、')}`))}</div>

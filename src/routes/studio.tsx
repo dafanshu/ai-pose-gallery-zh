@@ -55,6 +55,7 @@ import { WorkflowParameters } from '@/components/studio/WorkflowParameters'
 import { applyWorkflowOverrides, validateReferenceCombinations, workflowIdentity } from '@/lib/comfyWorkflowParameters'
 import { PageHeader } from '@/components/common/PageHeader'
 import { Badge } from '@/components/ui/badge'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
@@ -1921,10 +1922,24 @@ function StudioPage() {
                 aria-expanded={historyOpen} aria-controls={historyBodyId} onClick={() => setHistoryOpen(open => !open)}>
                 {historyOpen ? '收起记录' : '查看记录'}
               </Button>}
-              {(!android || historyOpen) && <Button variant="ghost" size="sm" onClick={clearHistory}>
-                <Trash2Icon className="size-3.5" />
-                清空
-              </Button>}
+              {(!android || historyOpen) && <AlertDialog>
+                <AlertDialogTrigger asChild>
+                  <Button type="button" variant="ghost" size="sm" aria-label="清空生成记录">
+                    <Trash2Icon className="size-3.5" />
+                    清空
+                  </Button>
+                </AlertDialogTrigger>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>清空合成台生成记录？</AlertDialogTitle>
+                    <AlertDialogDescription>将删除普通合成台的全部本机生成记录，此操作不可撤销。当前表单、合成台 2 的记录、相册和远端备份不受影响。</AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel className="min-h-11">取消</AlertDialogCancel>
+                    <AlertDialogAction variant="destructive" className="min-h-11" onClick={clearHistory}>确认清空</AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>}
             </>
           }
         >
