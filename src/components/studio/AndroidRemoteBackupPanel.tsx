@@ -51,6 +51,20 @@ export function AndroidRemoteBackupPanel() {
     catch (error) { setNotice({ text: messageOf(error), error: true }) }
     finally { operation.current = false; setBusy(false) }
   }
+  const pasteToken = () => void withBusy(async () => {
+    const input = token.current
+    if (!input) return
+    const previous = input.value
+    try {
+      const { key } = await androidStudio.pasteKeyFromClipboard({ purpose: 'backup-token' })
+      if (token.current === input && input.value === previous) {
+        input.value = key
+        setNotice({ text: '已粘贴备份 Token，点击「保存配置」后生效。' })
+      }
+    } catch {
+      if (token.current === input) setNotice({ text: '无法读取可用的备份 Token，请复制纯文本 Token 后重试。', error: true })
+    }
+  })
   const clearResults = () => { setRows(undefined); setCursor(null); setDetail(undefined) }
   const save = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -112,9 +126,14 @@ export function AndroidRemoteBackupPanel() {
       <label className="grid gap-1 text-sm">协议、IP／域名和端口
         <Input className="min-h-11" type="text" maxLength={350} value={origin} onChange={event => setOrigin(event.currentTarget.value)} placeholder="http://192.168.1.10:8080" disabled={busy} autoCapitalize="none" spellCheck={false} required />
       </label>
-      <label className="grid gap-1 text-sm">备份 Token
-        <Input className="min-h-11" ref={token} type="password" autoComplete="off" maxLength={1024} disabled={busy} placeholder={config?.configured ? '同一地址留空可保留已保存的 Token' : '不是生图 API Key'} />
-      </label>
+      <div className="grid gap-1 text-sm">
+        <label htmlFor="android-remote-backup-token">备份 Token</label>
+        <div className="flex gap-2">
+          <Input id="android-remote-backup-token" ref={token} type="text" inputMode="text" autoComplete="off" autoCorrect="off" autoCapitalize="none" spellCheck={false} maxLength={1024} disabled={busy}
+            className="min-h-11 font-mono [-webkit-text-security:disc]" placeholder={config?.configured ? '同一地址留空可保留已保存的 Token' : '不是生图 API Key'} />
+          <Button type="button" variant="outline" className="min-h-11 shrink-0" disabled={busy} onClick={pasteToken}>粘贴</Button>
+        </div>
+      </div>
       <label className="flex min-h-9 items-center gap-2 text-sm"><input type="checkbox" checked={allowHttp} onChange={event => setAllowHttp(event.currentTarget.checked)} disabled={busy} /> 允许 HTTP 明文连接</label>
       {allowHttp && <p className="text-xs text-destructive">HTTP 不加密 Token、提示词或原图。公网传输可被旁路读取；建议通过可信网络或 VPN 使用。</p>}
       <label className="flex min-h-9 items-center gap-2 text-sm"><input type="checkbox" checked={enabled} onChange={event => setEnabled(event.currentTarget.checked)} disabled={busy} /> 自动备份新生成的图片</label>

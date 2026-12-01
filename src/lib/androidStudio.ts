@@ -67,7 +67,7 @@ interface RoleStudioBridge extends AndroidGalleryBridge, AndroidBackupBridge, Ga
   addListener(event: 'captionImageRequested', listener: (event: { token: string; id: string; version: string; purpose: 'preview' | 'analysis' | 'export' }) => void): Promise<{ remove(): Promise<void> }>
   keyStatus(input: { provider: AndroidProvider }): Promise<{ configured: boolean; workspaceId?: string }>
   saveKey(input: { provider: AndroidProvider; key: string; workspaceId?: string }): Promise<void>
-  pasteKeyFromClipboard(): Promise<{ key: string }>
+  pasteKeyFromClipboard(input?: { purpose: 'backup-token' }): Promise<{ key: string }>
   clearKey(input: { provider: AndroidProvider }): Promise<void>
   pickImage(): Promise<AndroidPhoto>
   extractOutfitStyle(input: { image: string }): Promise<{ fields: OutfitStyleFields; cached: boolean }>
@@ -96,7 +96,7 @@ export const androidStudio: RoleStudioBridge = {
   addListener: async (event, listener) => bridge().addListener(event, listener),
   keyStatus: async (input) => bridge().keyStatus(input),
   saveKey: async (input) => bridge().saveKey(input),
-  pasteKeyFromClipboard: async () => bridge().pasteKeyFromClipboard(),
+  pasteKeyFromClipboard: async input => input ? bridge().pasteKeyFromClipboard(input) : bridge().pasteKeyFromClipboard(),
   clearKey: async (input) => bridge().clearKey(input),
   pickImage: async () => bridge().pickImage(),
   galleryZipStatus: async () => bridge().galleryZipStatus(),

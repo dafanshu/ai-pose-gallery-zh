@@ -116,6 +116,7 @@ public final class RoleStudioPlugin extends Plugin {
 
     /** Only invoked by the foreground settings paste button; never reads the vault. */
     @PluginMethod public void pasteKeyFromClipboard(PluginCall call) {
+        final boolean backupToken = "backup-token".equals(call.getString("purpose"));
         var activity = getActivity();
         if (activity == null) { call.reject("当前无法读取剪贴板。", "CLIPBOARD_UNAVAILABLE"); return; }
         activity.runOnUiThread(() -> {
@@ -130,8 +131,8 @@ public final class RoleStudioPlugin extends Plugin {
                     ? clip.getItemAt(0) : null;
                 CharSequence text = item != null && item.getUri() == null && item.getIntent() == null ? item.getText() : null;
                 String key = text == null || text.length() > 4096 ? null : text.toString().trim();
-                if (!StudioKeyVault.validKey(key)) {
-                    call.reject("剪贴板中没有可粘贴的 API Key。", "INVALID_CLIPBOARD_KEY");
+                if (backupToken ? !StudioKeyVault.validBackupToken(key) : !StudioKeyVault.validKey(key)) {
+                    call.reject(backupToken ? "剪贴板中没有可粘贴的备份 Token。" : "剪贴板中没有可粘贴的 API Key。", "INVALID_CLIPBOARD_KEY");
                     return;
                 }
                 call.resolve(new JSObject().put("key", key));

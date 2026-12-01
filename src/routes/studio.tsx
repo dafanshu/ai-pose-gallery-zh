@@ -46,7 +46,7 @@ import {
   UserRoundIcon,
   XIcon,
 } from 'lucide-react'
-import { type ChangeEvent, type DragEvent, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { type ChangeEvent, type DragEvent, type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { toast } from '@/lib/notifications'
 import { costumesQuery, portraitsQuery, posesQuery } from '@/api/gallery'
 import { Field, Section } from '@/components/common/FormSection'
@@ -150,6 +150,8 @@ function StudioPage() {
     clearHistory,
   } = useStudio()
   const formRef = useRef<HTMLDivElement>(null)
+  const resultRef = useRef<HTMLDivElement>(null)
+  const historyRef = useRef<HTMLDivElement>(null)
   const [restoreVersion, setRestoreVersion] = useState(0)
   const routeEpoch = useRef(0)
   useEffect(() => () => { routeEpoch.current++ }, [])
@@ -237,6 +239,7 @@ function StudioPage() {
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [androidModelParamsOpen, setAndroidModelParamsOpen] = useState(false)
   const modelParamsId = useId()
+  const historyBodyId = useId()
   const [extraCropId, setExtraCropId] = useState<string | null>(null)
   const [extraUrlInput, setExtraUrlInput] = useState('')
   const [showUrlInput, setShowUrlInput] = useState(false)
@@ -411,6 +414,7 @@ function StudioPage() {
   const extraCrop = android && extraCropId ? extraImages.find(item => item.id === extraCropId) : undefined
   const referenceCount = [recipe.portrait, recipe.costume, recipe.pose].filter(Boolean).length + extraImages.length
   const referencePlan = android ? androidReferencePlan(recipe) : undefined
+  const sentReferenceCount = referenceCount - extraImages.length + (referencePlan?.sent.length ?? 0)
   const localBodySources = referencePlan?.sources
   const sentExtras = new Map(referencePlan?.sent.map(entry => [entry.offset, entry]))
   const [androidGallerySlot, setAndroidGallerySlot] = useState<ReferenceSlot | null>(null)
@@ -618,6 +622,75 @@ function StudioPage() {
     void startGeneration()
   }
 
+  const generateButton = <Button
+        type="button"
+        onClick={handleGenerate}
+        disabled={!hydrated || !!activeTask || isGenerating || uploadingSlot !== null}
+        className="h-11 w-full text-sm font-semibold"
+      >
+        {isGenerating ? (
+          <>
+            <LoaderCircleIcon className="size-4 animate-spin" />
+            生成中…
+          </>
+        ) : (
+          <>
+            <SparklesIcon className="size-4" />
+            生成角色图
+          </>
+        )}
+      </Button>
+  const stylePicker = <Field label="画风预设">
+        <Select
+          value={apiConfig.stylePreset}
+          onValueChange={(v) => updateApiConfig({ stylePreset: v })}
+        >
+          <SelectTrigger className={android ? "min-h-11 w-full" : "w-full"}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {Object.entries(STYLE_PRESETS).map(([key, info]) => (
+              <SelectItem key={key} value={key}>
+                {info.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </Field>
+  const promptSection = <Section
+      title={android ? "提示词" : "3. 提示词 (Prompt)"}
+      className="@lg/section:grid-cols-1"
+      actions={
+        <div className="flex items-center gap-1.5">
+          <Button variant="ghost" size="sm" className={android ? "min-h-11" : undefined} onClick={() => setCustomPrompt(null)}>
+            <RotateCcwIcon className="size-3.5" />
+            重置
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className={android ? "min-h-11" : undefined}
+            onClick={() => {
+              const text = android ? buildAndroidStudioPrompt(recipe, apiConfig.stylePreset, androidPrompt.read()) : prompt
+              void navigator.clipboard.writeText(text).then(() => toast.success('已复制'), () => toast.error('复制失败，可从提示词预览手动复制'))
+            }}
+          >
+            <CopyIcon className="size-3.5" />
+            复制
+          </Button>
+        </div>
+      }
+    >
+      {android ? <AndroidPromptInput draft={androidPrompt} fallback={defaultPrompt} recipe={recipe} stylePreset={apiConfig.stylePreset} disabled={!hydrated} /> : <Textarea
+        value={prompt}
+        onChange={(e) => setCustomPrompt(e.target.value)}
+        rows={5}
+        className="bg-background font-mono text-xs leading-relaxed"
+      />}
+
+      {!android && generateButton}
+    </Section>
+
   return (
     <>
       <PageHeader
@@ -646,9 +719,10 @@ function StudioPage() {
         >
           {/* 1. 参考图组合 */}
           <Section
-            title="1. 参考图组合"
+            title={android ? "本次参考图" : "1. 参考图组合"}
+            desc={android ? `已选 ${referenceCount} / ${androidReferenceLimit} 张 · 人像、服装、姿势可任选` : undefined}
             className="@lg/section:grid-cols-1"
-            actions={android ? <Button type="button" variant="outline" size="sm" className="min-h-11" onClick={fillAndroidSamples} disabled={uploadingSlot !== null || referenceCount >= androidReferenceLimit || Boolean(recipe.portrait && recipe.costume && recipe.pose)}>填入示例</Button> :
+            actions={android ? undefined :
               <div className="flex flex-wrap items-center gap-1.5">
                 <input
                   ref={fileInputRef}
@@ -902,6 +976,7 @@ function StudioPage() {
             </div>}
 
             {/* 附加参考图列表 + 可视化拖拽/粘贴上传框 */}
+            <ReferenceOptions android={android} count={extraImages.length}>
             <div className="space-y-2 pt-1">
               {extraImages.length > 0 && (
                 <div className="grid min-w-0 grid-cols-1 gap-2 @min-[42rem]/section:grid-cols-3">
@@ -1015,7 +1090,6 @@ function StudioPage() {
                   onClick={() => { setExtraFavoriteId(null); setAndroidFavoritesSlot('extra') }}>
                   <StarIcon className="size-4" />附加图片收藏
                 </Button>
-                <p className="text-xs text-muted-foreground">已选 {referenceCount} / {androidReferenceLimit} 张{referencePlan && referencePlan.sent.length < extraImages.length ? `，本次发送 ${referenceCount - extraImages.length + referencePlan.sent.length} 张` : ''}。人像、服装、姿势均可选，至少需要一张参考图。</p>
               </div> : <div
                 onClick={() => fileInputRef.current?.click()}
                 className={`flex cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border border-dashed px-3 py-2.5 text-center transition sm:flex-row sm:justify-between ${
@@ -1060,13 +1134,19 @@ function StudioPage() {
                 </div>
               )}
             </div>
+            </ReferenceOptions>
           </Section>
 
+          {android && <div className="grid min-w-0 gap-3 rounded-xl border bg-card p-3">
+            {stylePicker}
+          </div>}
+          {android && promptSection}
           {android && <AndroidBodyProfile value={recipe.bodyProfile} sources={localBodySources} presets={bodyPresets}
             onChange={setBodyProfile} onPresetsChange={setBodyPresets} disabled={!hydrated} />}
           {/* 2. 协议、模型与可折叠高级参数 */}
           <Section
-            title="2. 模型与参数"
+            title={android ? "模型与高级参数" : "2. 模型与参数"}
+            desc={android ? `${androidProvider?.name ?? providerMeta.shortName} · ${androidBadge}` : undefined}
             bodyId={modelParamsId}
             collapsed={android && !androidModelParamsOpen}
             actions={android ? (
@@ -1274,23 +1354,7 @@ function StudioPage() {
               </>
             )}
 
-            <Field label="画风预设">
-              <Select
-                value={apiConfig.stylePreset}
-                onValueChange={(v) => updateApiConfig({ stylePreset: v })}
-              >
-                <SelectTrigger className="w-full">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {Object.entries(STYLE_PRESETS).map(([key, info]) => (
-                    <SelectItem key={key} value={key}>
-                      {info.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
+            {!android && stylePicker}
 
             {activeProvider === 'comfyui' && (
               <>
@@ -1735,59 +1799,11 @@ function StudioPage() {
             )}
           </Section>
 
-          {/* 3. 提示词与生成按钮 */}
-          <Section
-            title="3. 提示词 (Prompt)"
-            className="@lg/section:grid-cols-1"
-            actions={
-              <div className="flex items-center gap-1.5">
-                <Button variant="ghost" size="sm" onClick={() => setCustomPrompt(null)}>
-                  <RotateCcwIcon className="size-3.5" />
-                  重置
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    const text = android ? buildAndroidStudioPrompt(recipe, apiConfig.stylePreset, androidPrompt.read()) : prompt
-                    void navigator.clipboard.writeText(text).then(() => toast.success('已复制'), () => toast.error('复制失败，可从提示词预览手动复制'))
-                  }}
-                >
-                  <CopyIcon className="size-3.5" />
-                  复制
-                </Button>
-              </div>
-            }
-          >
-            {android ? <AndroidPromptInput draft={androidPrompt} fallback={defaultPrompt} recipe={recipe} stylePreset={apiConfig.stylePreset} disabled={!hydrated} /> : <Textarea
-              value={prompt}
-              onChange={(e) => setCustomPrompt(e.target.value)}
-              rows={5}
-              className="bg-background font-mono text-xs leading-relaxed"
-            />}
-
-            <Button
-              onClick={handleGenerate}
-              disabled={!hydrated || !!activeTask || isGenerating || uploadingSlot !== null}
-              className="h-11 w-full text-sm font-semibold"
-            >
-              {isGenerating ? (
-                <>
-                  <LoaderCircleIcon className="size-4 animate-spin" />
-                  生成中…
-                </>
-              ) : (
-                <>
-                  <SparklesIcon className="size-4" />
-                  生成角色图
-                </>
-              )}
-            </Button>
-          </Section>
+          {!android && promptSection}
         </div>
 
         {/* 右栏：专注展示 AI 生成结果与生成状态 */}
-        <div className="min-w-0 space-y-4 lg:col-span-5">
+        <div ref={resultRef} className="min-w-0 scroll-mt-24 space-y-4 lg:col-span-5">
           <Section
             title="生成结果"
             className="@lg/section:grid-cols-1"
@@ -1805,7 +1821,7 @@ function StudioPage() {
             {android && previewResult && !isGenerating && isCaptionImage(previewResult.imageUrl) &&
               <Button type="button" variant="outline" className="min-h-11" onClick={() => openCaptions(previewResult.id)}>为结果配文</Button>}
             {previewResult && !isGenerating && canComparePreview && <Button className="min-h-11" variant="outline" onClick={() => setComparisonResult(previewResult)}>对比参考</Button>}
-            <div className="relative flex min-h-[340px] items-center justify-center overflow-hidden rounded-2xl bg-background p-4 sm:min-h-[460px]">
+            <div className={`relative flex items-center justify-center overflow-hidden rounded-2xl bg-background p-4 ${android && !displayPreviewUrl && !isGenerating && !generationError ? "min-h-28" : "min-h-[340px] sm:min-h-[460px]"}`}>
               {isGenerating ? (
                 <div className="flex flex-col items-center gap-3 text-center">
                   <div className="flex size-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
@@ -1870,18 +1886,27 @@ function StudioPage() {
         </div>
       </div>
 
-      {android && <div><Button type="button" variant="outline" className="min-h-11" disabled={!hydrated}
-        onClick={() => openCaptions()}>批量配文</Button></div>}
+      {android && <details className="rounded-xl border bg-card px-3">
+        <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">辅助工具</summary>
+        <div className="flex flex-wrap gap-2 pb-3">
+          <Button type="button" variant="outline" className="min-h-11" disabled={!hydrated} onClick={() => openCaptions()}>批量配文</Button>
+          <Button type="button" variant="outline" className="min-h-11" onClick={fillAndroidSamples}
+            disabled={uploadingSlot !== null || referenceCount >= androidReferenceLimit || Boolean(recipe.portrait && recipe.costume && recipe.pose)}>填入示例</Button>
+        </div>
+      </details>}
 
       {/* 生成历史记录 */}
       {history.length > 0 && (
+        <div ref={historyRef} className="min-w-0 scroll-mt-24">
         <Section
           title={`生成记录 (${history.length})`}
+          bodyId={historyBodyId}
+          collapsed={android && !historyOpen}
           className="grid-cols-2 @lg/section:grid-cols-3 @3xl/section:grid-cols-4"
           actions={
             <>
               {android && <Button type="button" variant="outline" size="sm" className="min-h-11"
-                aria-expanded={historyOpen} onClick={() => setHistoryOpen(open => !open)}>
+                aria-expanded={historyOpen} aria-controls={historyBodyId} onClick={() => setHistoryOpen(open => !open)}>
                 {historyOpen ? '收起记录' : '查看记录'}
               </Button>}
               {(!android || historyOpen) && <Button variant="ghost" size="sm" onClick={clearHistory}>
@@ -1909,7 +1934,7 @@ function StudioPage() {
                   {h.model}
                 </span>
                 </button>
-                <button
+                {!android && <button
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation()
@@ -1919,7 +1944,7 @@ function StudioPage() {
                   className="absolute top-1.5 right-1.5 rounded-full bg-black/65 p-1 text-white opacity-85 transition hover:bg-destructive hover:opacity-100"
                 >
                   <XIcon className="size-3" />
-                </button>
+                </button>}
               </div>
 
               <div className="mt-2 space-y-1.5 px-0.5">
@@ -1929,9 +1954,7 @@ function StudioPage() {
                 {!restoreNotice && missingReferences && <p className="text-[11px] text-muted-foreground">可还原表单，缺失参考图需从图库或附加参考图重选</p>}
                 {android && showImage && <AndroidHistoryBackupButton source="studio" id={h.id} className="min-h-11 w-full"
                   readOriginal={async () => h.imageUrl} build={version => studioBackupMetadata(h, version)} />}
-                {android && showImage && <Button type="button" variant="outline" className="min-h-11 w-full" onClick={() => openCaptions(h.id)}>为这张图配文</Button>}
-                {android && showImage && <Button asChild variant="outline" className="min-h-11 w-full"><Link to="/studio2" search={{ source: h.id }}>保存为人物母版</Link></Button>}
-                {showImage && !missingReferences && <Button variant="outline" className="min-h-11 w-full" onClick={() => setComparisonResult(h)}>对比参考</Button>}
+                {!android && showImage && !missingReferences && <Button variant="outline" className="min-h-11 w-full" onClick={() => setComparisonResult(h)}>对比参考</Button>}
                 <div className={android ? 'grid grid-cols-1 gap-1.5' : 'grid grid-cols-2 gap-1.5'}>
                   <button
                     type="button"
@@ -1949,6 +1972,15 @@ function StudioPage() {
                     下载
                   </a>}
                 </div>
+                {android && <details className="rounded-lg border px-2">
+                  <summary className="min-h-11 cursor-pointer py-3 text-xs font-medium">更多操作</summary>
+                  <div className="grid gap-1.5 pb-2">
+                    {showImage && <Button type="button" variant="outline" className="min-h-11" onClick={() => openCaptions(h.id)}>为这张图配文</Button>}
+                    {showImage && <Button asChild variant="outline" className="min-h-11"><Link to="/studio2" search={{ source: h.id }}>保存为人物母版</Link></Button>}
+                    {showImage && !missingReferences && <Button type="button" variant="outline" className="min-h-11" onClick={() => setComparisonResult(h)}>对比参考</Button>}
+                    <Button type="button" variant="ghost" className="min-h-11 text-destructive" onClick={() => removeHistoryItem(h.id)}>删除此记录</Button>
+                  </div>
+                </details>}
               </div>
             </div>
           ))}
@@ -1960,7 +1992,23 @@ function StudioPage() {
               onClick={() => setHistoryPage(historyPageIndex + 1)}>下一页</Button>
           </div>}
         </Section>
+        </div>
       )}
+
+      {android && <section aria-label="生成操作" className="sticky bottom-0 z-20 min-w-0 space-y-1 border-t bg-background px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 shadow-[0_-4px_14px_-8px_rgba(0,0,0,0.4)]">
+        <div className="flex flex-wrap items-center justify-between gap-x-2">
+          <p className="min-w-0 text-xs text-muted-foreground" aria-live="polite">
+            {sentReferenceCount ? `计划发送 ${sentReferenceCount} 张参考图` : "至少需要一张可发送的参考图"}
+          </p>
+          <div className="flex flex-wrap gap-1">
+            {(displayPreviewUrl || isGenerating || generationError) && <Button type="button" variant="ghost" size="sm" className="min-h-11"
+              onClick={() => resultRef.current?.scrollIntoView({ block: "start" })}>查看结果</Button>}
+            {history.length > 0 && <Button type="button" variant="ghost" size="sm" className="min-h-11" aria-controls={historyBodyId}
+              onClick={() => { setHistoryOpen(true); historyRef.current?.scrollIntoView({ block: "start" }) }}>生成记录</Button>}
+          </div>
+        </div>
+        {generateButton}
+      </section>}
 
       <ReferenceComparisonDialog result={comparisonResult} open={comparisonResult !== null} onOpenChange={(open) => !open && setComparisonResult(null)} />
       {/* 生成结果全屏放大灯箱 */}
@@ -2002,7 +2050,7 @@ function StudioPage() {
           setAndroidFavoritesSlot(null)
         }}
       />}
-      {android && <AndroidGalleryDialog slot={androidGallerySlot} poseFocus={androidGallerySlot === 'pose' ? androidPoseFocus : null} onClose={() => setAndroidGallerySlot(null)} onSelect={selectAndroidGallery} />}
+      {android && <AndroidGalleryDialog compactManagement slot={androidGallerySlot} poseFocus={androidGallerySlot === 'pose' ? androidPoseFocus : null} onClose={() => setAndroidGallerySlot(null)} onSelect={selectAndroidGallery} />}
       <Dialog open={Boolean(stitchModalUrl)} onOpenChange={(o) => !o && setStitchModalUrl(null)}>
         <DialogContent className="max-h-[90dvh] w-[95vw] max-w-3xl overflow-y-auto p-4 sm:max-w-3xl">
           <DialogHeader className="flex flex-row flex-wrap items-center justify-between gap-3 pr-8">
@@ -2074,6 +2122,14 @@ function StudioPage() {
 }
 
 
+
+function ReferenceOptions({ android, count, children }: { android: boolean; count: number; children: ReactNode }) {
+  if (!android) return children
+  return <details open={count > 0} className="min-w-0 rounded-lg border px-3 pb-2">
+    <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">附加参考图{count > 0 && `（${count}）`}</summary>
+    {children}
+  </details>
+}
 
 function AndroidPromptInput({ draft, fallback, recipe, stylePreset, disabled }: {
   draft: ReturnType<typeof createAndroidPromptDraft>
