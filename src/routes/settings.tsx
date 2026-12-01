@@ -31,13 +31,15 @@ import { COMFY_CONNECTION_LABELS } from '@/store/useComfyConnection'
 
 export const Route = createFileRoute('/settings')({
   staticData: { title: 'API 配置' },
+  validateSearch: (search: Record<string, unknown>): { from?: 'studio2' } => search.from === 'studio2' ? { from: 'studio2' } : {},
   component: SettingsPage,
 })
 
 const PROVIDER_ORDER: ImageProviderId[] = ['gemini', 'gpt', 'qwen', 'doubao', 'comfyui']
 
 function SettingsPage() {
-  return isAndroidStudio() ? <AndroidStudioSettings /> : <DesktopSettingsPage />
+  const { from } = Route.useSearch()
+  return isAndroidStudio() ? <AndroidStudioSettings fromStudio2={from === 'studio2'} /> : <DesktopSettingsPage />
 }
 
 function DesktopSettingsPage() {

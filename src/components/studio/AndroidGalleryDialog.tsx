@@ -14,8 +14,9 @@ type Catalog = GalleryZipCatalog | AndroidGalleryPack
 type CatalogRow = GalleryZipItem | AndroidGalleryItem
 const isZip = (pack: Catalog | null): pack is GalleryZipCatalog => pack !== null && 'revision' in pack
 
-export function AndroidGalleryDialog({ slot, onClose, onSelect, poseFocus }: {
+export function AndroidGalleryDialog({ slot, onClose, onSelect, poseFocus, compactManagement = false }: {
   slot: ReferenceSlot | null
+  compactManagement?: boolean
   poseFocus?: { group: string; id: string } | null
   onClose: () => void
   onSelect: (item: AndroidGalleryItem) => void
@@ -124,20 +125,24 @@ export function AndroidGalleryDialog({ slot, onClose, onSelect, poseFocus }: {
   }
 
   const slotLabel = ANDROID_GALLERY_SLOTS.find(item => item.id === slot)?.label
+  const packActions = <div className="flex flex-wrap items-center gap-2">
+    <Button type="button" variant="outline" size="sm" className="min-h-11" onClick={() => (pack || status === 'failed') ? setDialogAction('replace') : void choosePack()} disabled={busy || status === 'reading'}>
+      {busy ? <LoaderCircleIcon className="size-4 animate-spin" /> : <FileUpIcon className="size-4" />}
+      {pack ? '替换素材包' : '导入素材包'}
+    </Button>
+    {(pack || status === 'failed') && <Button type="button" variant="ghost" size="sm" className="min-h-11" disabled={busy} onClick={() => setDialogAction('clear')}>移除素材包</Button>}
+    {status === 'failed' && <Button type="button" variant="ghost" size="sm" className="min-h-11" disabled={busy} onClick={() => void readCatalog()}>重试读取</Button>}
+  </div>
   return <Dialog open={opened} onOpenChange={open => { if (!open) close() }}>
     <DialogContent className="flex max-h-[88dvh] w-[calc(100%-1.5rem)] max-w-3xl flex-col gap-3 p-3 sm:p-5">
       <DialogHeader className="pr-8">
         <DialogTitle>{poseFocus ? '切换姿势视角' : slot === 'pose' ? '本机姿势库' : `选择${slotLabel || '角色'}素材`}</DialogTitle>
         <DialogDescription>从手机已导入的图库选择。浏览缩略图，点选后才读取参考图，整个过程离线。</DialogDescription>
       </DialogHeader>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button type="button" variant="outline" size="sm" className="min-h-11" onClick={() => (pack || status === 'failed') ? setDialogAction('replace') : void choosePack()} disabled={busy || status === 'reading'}>
-          {busy ? <LoaderCircleIcon className="size-4 animate-spin" /> : <FileUpIcon className="size-4" />}
-          {pack ? '替换素材包' : '导入素材包'}
-        </Button>
-        {(pack || status === 'failed') && <Button type="button" variant="ghost" size="sm" className="min-h-11" disabled={busy} onClick={() => setDialogAction('clear')}>移除素材包</Button>}
-        {status === 'failed' && <Button type="button" variant="ghost" size="sm" className="min-h-11" disabled={busy} onClick={() => void readCatalog()}>重试读取</Button>}
-      </div>
+      {compactManagement && pack ? <details className="shrink-0">
+        <summary className="cursor-pointer py-2 text-sm">管理素材包</summary>
+        {packActions}
+      </details> : packActions}
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {message && <p role="status" className="text-sm text-muted-foreground">{message}</p>}
       {status === 'reading' && <p role="status" className="text-sm text-muted-foreground">正在读取本机素材索引…</p>}

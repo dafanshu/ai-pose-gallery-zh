@@ -52,7 +52,7 @@ export function AndroidSaveImage({ dataUrl, name = 'character.png', compact = fa
 
 export function AndroidImageViewer({ imageUrl, open, onOpenChange, albumKey, sequence, loadStatus }: {
   imageUrl: string; open: boolean; onOpenChange: (open: boolean) => void; albumKey?: string
-  sequence?: { index: number; count: number; onStep: (direction: -1 | 1) => void; onCopy: () => void }
+  sequence?: { index: number; count: number; onStep: (direction: -1 | 1) => void; onCopy: () => void; onContinue?: () => void }
   loadStatus?: string
 }) {
   return <Dialog open={open} onOpenChange={onOpenChange}>
@@ -69,6 +69,7 @@ export function AndroidImageViewer({ imageUrl, open, onOpenChange, albumKey, seq
         <Button type="button" size="sm" variant="outline" className="min-h-11"
           disabled={sequence.index >= sequence.count - 1} onClick={() => sequence.onStep(1)}>下一张</Button>
         <Button type="button" size="sm" variant="outline" className="min-h-11" onClick={sequence.onCopy}>复制提示词</Button>
+        {sequence.onContinue && <Button type="button" size="sm" className="min-h-11" onClick={sequence.onContinue}>继续拍摄</Button>}
       </div>}
       {loadStatus ? <p role="status" className="flex flex-1 items-center justify-center text-sm text-muted-foreground">{loadStatus}</p>
         : <ZoomViewport imageUrl={isAndroidLocalImage(imageUrl) ? imageUrl : ''} onStepImage={sequence?.onStep} className="min-h-0 flex-1" />}

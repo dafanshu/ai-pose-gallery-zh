@@ -28,6 +28,9 @@ export const Route = createFileRoute('/studio2')({
 const panel = 'space-y-3 rounded-xl border bg-card p-3'
 const field = 'min-h-11 min-w-0 w-full rounded-lg border bg-background px-2 text-sm'
 const extraKinds: ExtraKind[] = ['background', 'light', 'style']
+const coreChanges = ['pose', 'outfit', 'background'] as const
+const secondaryChanges = ['light', 'style'] as const
+const shotLabel = (key: Change) => key === 'pose' ? '姿势' : CHANGES[key]
 type SketchSlot = 'sketch' | 'sketchPortrait' | 'sketchOutfit'
 type PendingPhoto = Awaited<ReturnType<typeof stageStudio2Image>>
 type SketchCandidate = { sources: SketchMasterSources; original: PendingPhoto; master: PendingPhoto }
@@ -65,6 +68,16 @@ function Studio2Page() {
   const op = useRef(false)
   const active = useRef(false)
   const [busy, setBusy] = useState(false)
+  const [keyStatus, setKeyStatus] = useState<'ready' | 'missing' | 'error'>()
+  const poseControl = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    let mounted = true
+    void androidStudio.keyStatus({ provider: 'gpt' }).then(
+      result => { if (mounted) setKeyStatus(result.configured ? 'ready' : 'missing') },
+      () => { if (mounted) setKeyStatus('error') },
+    )
+    return () => { mounted = false }
+  }, [])
   const [error, setError] = useState('')
   const [generationError, setGenerationError] = useState('')
   const [outfitExtractError, setOutfitExtractError] = useState('')
@@ -106,6 +119,8 @@ function Studio2Page() {
   const load = () => readStudio2().then(saved => {
     if (!active.current || latest.current) return
     const value = saved ?? emptyStudio2(apiConfig.providers.gpt.model)
+    // Don't silently enable an unrelated edit in a fresh shot. Saved drafts keep their choices.
+    if (!saved) value.draft.changes = []
     if (value.schema !== 1 || !Array.isArray(value.assets) || !Array.isArray(value.history)) throw Error('人物资产数据版本不受支持')
     latest.current = value
     setState(value)
@@ -327,10 +342,13 @@ function Studio2Page() {
     const images = await Promise.all(references.map(ref => readStudio2Image(ref.image)))
     const { model, size, quality } = prior.draft
     const { dataUrl } = await androidStudio.generate({ provider: 'gpt', model, size, quality, images, prompt })
-    const saved = await stageStudio2Image(dataUrl, true)
+    let saved
+    try { saved = await stageStudio2Image(dataUrl, true) }
+    catch { throw Error('已收到生成结果，但无法在本机处理图片。再次生成会发起新请求。') }
     const record = { id: crypto.randomUUID(), createdAt: Date.now(), assetName: asset.name, version,
       draft: prior.draft, references, prompt, result: saved.image }
-    await persist({ ...prior, history: [record, ...prior.history] }, [saved])
+    try { await persist({ ...prior, history: [record, ...prior.history] }, [saved]) }
+    catch { throw Error('图片已生成，但未能保存到本机历史。请检查存储空间。再次生成会发起新请求。') }
     if (active.current) { setLastRun(record.id); showHistory(record.id) }
   }, true)
 
@@ -340,7 +358,6 @@ function Studio2Page() {
   </div>
   const conversion = sketchForm?.conversion
   const shownLineArt = conversion?.result?.original
-  const changeKeys = Object.keys(CHANGES) as Change[]
   const outfitStyleOnly = draft.outfitMode === 'style-only'
   const outfitPoseConflict = studio2OutfitPoseConflict(draft)
   const visibleSuggestion = outfitStyleOnly && draft.changes.includes('outfit') && draft.outfit && outfitSuggestion?.imageId === draft.outfit.id ? outfitSuggestion : undefined
@@ -365,23 +382,153 @@ function Studio2Page() {
   })
 
   const editText = (key: Change, value: string) => updateDraft({ descriptions: { ...draft.descriptions, [key]: value } })
-  const galleryButton = (slot: 'portrait' | 'costume' | 'pose', target: PickTarget, label: string) =>
-    <Button type="button" disabled={busy} variant="outline" onClick={() => setGallery({ slot, target })}>{label}</Button>
+  const galleryButton = (slot: 'portrait' | 'costume' | 'pose', target: PickTarget, label: string, primary = false) =>
+    <Button type="button" disabled={busy} variant={primary ? 'secondary' : 'outline'} onClick={() => setGallery({ slot, target })}>{label}</Button>
   const thumb = (image: StoredImage, label: string, onOpen = show) => <Studio2Thumb key={image.id + label} image={image} label={label} onOpen={onOpen} />
+  const editSummary = [...coreChanges, ...secondaryChanges].filter(key => draft.changes.includes(key)).map(shotLabel)
+  const followsPoseFraming = planned.plan?.references.some(ref => ref.roles.includes('pose')) && draft.followPoseFraming === true
+  const settingsLink = <Link to="/settings" search={{ from: 'studio2' }} className="underline">打开 OpenAI 设置</Link>
+  const renderChange = (key: Change) => <div key={key} className="space-y-2 rounded-lg border px-3 pb-2">
+    <label className="flex min-h-11 items-center gap-2 text-sm font-medium"><input ref={key === 'pose' ? poseControl : undefined} aria-label={shotLabel(key)} type="checkbox" className="size-4 shrink-0 scroll-mt-28" checked={draft.changes.includes(key)}
+      onChange={e => {
+        const checked = e.currentTarget.checked
+        updateDraft({ changes: checked ? [...draft.changes, key] : draft.changes.filter(k => k !== key),
+          ...(!checked && key === 'pose' ? { followPoseFraming: false } : {}) })
+      }} />
+      {shotLabel(key)}
+      <span className="ml-auto text-xs font-normal text-muted-foreground">{draft.changes.includes(key) ? '本次修改' : '沿用母版'}</span>
+    </label>
+    {draft.changes.includes(key) && <>
+      {key === 'outfit' && <label className="grid gap-1 text-sm">换装方式<select className={field}
+        value={outfitStyleOnly ? 'style-only' : 'image'}
+        onChange={e => {
+          setOutfitSuggestion(undefined)
+          setOutfitExtractError('')
+          updateDraft({ outfitMode: e.currentTarget.value === 'style-only' ? 'style-only' : 'image' })
+        }}>
+        <option value="image">按图换装</option>
+        <option value="style-only">只取款式（仅文字）</option>
+      </select></label>}
+      {key === 'outfit' && outfitStyleOnly ? <>
+        <Textarea aria-label="款式描述" value={draft.outfitStyle ?? ''}
+          placeholder="例如：高腰水洗蓝牛仔喇叭裤，明线缝制，膝下裤管放开"
+          maxLength={1000} onChange={e => updateDraft({ outfitStyle: e.currentTarget.value })} />
+        <p className="text-xs text-muted-foreground">可先选服饰图，再自动提取，或自行填写。换装只发送确认后的款式文字，不发送服饰图。</p>
+        <Button type="button" variant="outline" disabled={!draft.outfit || !!visibleSuggestion} onClick={() => void extractOutfit()}>
+          {extractingOutfit ? '正在提取…' : '自动提取款式'}
+        </Button>
+        <p className="text-xs text-muted-foreground">点击后优先读取本机缓存。没有缓存时，仅把所选服饰图发给批量配文所用的 OpenAI 视觉模型，可能产生一次识图费用。不上传人物母版，不生图。</p>
+        {outfitExtractError && <p role="alert" className="text-sm text-destructive">{outfitExtractError}</p>}
+        {visibleSuggestion && <div className="space-y-2 rounded-lg border p-2">
+          <p className="text-sm font-medium">检查识别结果{visibleSuggestion.cached ? '（本机缓存）' : ''}</p>
+          {(Object.keys(OUTFIT_STYLE_LABELS) as Array<keyof OutfitStyleFields>).map(part => <label key={part} className="block space-y-1 text-xs">
+            <span>{OUTFIT_STYLE_LABELS[part]}</span>
+            <Textarea aria-label={OUTFIT_STYLE_LABELS[part]} maxLength={180} value={visibleSuggestion.fields[part] ?? ''}
+              onChange={e => setOutfitSuggestion({ ...visibleSuggestion, fields: { ...visibleSuggestion.fields, [part]: e.currentTarget.value } })} />
+          </label>)}
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" disabled={!describeOutfitStyle(visibleSuggestion.fields)} onClick={() => {
+              updateDraft({ outfitStyle: describeOutfitStyle(visibleSuggestion.fields) })
+              setOutfitSuggestion(undefined)
+            }}>采用款式</Button>
+            <Button type="button" variant="ghost" onClick={() => setOutfitSuggestion(undefined)}>取消采用</Button>
+          </div>
+          {draft.outfitStyle && <p className="text-xs text-muted-foreground">采用后会替换当前款式描述。</p>}
+        </div>}
+      </> : key !== 'pose' && <Textarea aria-label={shotLabel(key) + '目标'} value={draft.descriptions[key] ?? ''} placeholder="仅填写本项要怎样修改"
+        maxLength={1000} onChange={e => editText(key, e.currentTarget.value)} />}
+      {key === 'outfit' && draft.changes.includes('pose') && (outfitPoseConflict
+        ? <p className="text-sm text-destructive">{outfitPoseConflict}</p>
+        : <p className="text-xs text-muted-foreground">同时换动作时，这里只写服饰。动作在「姿势」一栏指定，不要在这里要求保留母版原动作。</p>)}
+      {(key === 'outfit' || key === 'pose') && <div className="flex flex-wrap items-start gap-2">
+        {galleryButton(key === 'outfit' ? 'costume' : 'pose', key, key === 'outfit'
+          ? (outfitStyleOnly ? '选择服饰对照图' : '从服饰库选') : '从姿势库选', true)}
+        {key === 'outfit' && !outfitStyleOnly && <p className="basis-full text-xs text-muted-foreground">想减少服饰模特对体型的影响，优先选同款平铺图或不带人物的服饰图。</p>}
+        <Button type="button" variant="outline" onClick={() => void pick(key)}>
+          {key === 'outfit' && outfitStyleOnly ? '从相册选对照图' : '从相册选参考图'}
+        </Button>
+        {draft[key] && <><div className="w-24">{thumb(draft[key], key === 'outfit' && outfitStyleOnly ? '换装时不发送' : key === 'pose' ? '姿势参考图' : '本次参考')}</div>
+          <Button type="button" variant="ghost" onClick={() => {
+            if (key === 'outfit') { setOutfitSuggestion(undefined); setOutfitExtractError('') }
+            updateDraft({ [key]: undefined, ...(key === 'pose' ? { followPoseFraming: false } : {}) })
+          }}>移除参考</Button></>}
+      </div>}
+      {key === 'pose' && <div className="space-y-2">
+        <Textarea aria-label="姿势目标" value={draft.descriptions.pose ?? ''} placeholder="可用文字描述，或补充姿势参考"
+          maxLength={1000} onChange={e => editText('pose', e.currentTarget.value)} />
+        {draft.pose && <label className="flex min-h-9 items-center gap-2 text-sm">
+          <input type="checkbox" checked={draft.followPoseFraming === true}
+            onChange={e => updateDraft({ followPoseFraming: e.currentTarget.checked })} />
+          生成取景：跟随姿势图
+        </label>}
+        <p className="text-xs text-muted-foreground">{draft.pose && draft.followPoseFraming
+          ? '保留姿势图的机位、景别及裁切，半身不补全。'
+          : '仅换动作，保留母版机位、景别和裁切。'}</p>
+        <p className="text-xs text-muted-foreground">参考图未展示、但新视角会看到的衣面会按当前款式保守补全，不额外露肤，不扩大取景。</p>
+      </div>}
+    </>}
+  </div>
   return <>
     <header className="space-y-1">
       <h1 className="text-xl font-semibold">合成台 2</h1>
-      <p className="text-sm text-muted-foreground">用确认过的全身母版编辑同一人物。与原合成台的草稿、历史独立。可减少漂移，不保证锁定 3D 形体。</p>
+      <p className="text-sm text-muted-foreground">用同一人物母版，换姿势、服饰和背景。</p>
     </header>
     {error && <p role="alert" className="rounded-lg border border-destructive/50 p-2 text-sm text-destructive">{error}</p>}
     <section className={panel}>
-      <h2 className="font-semibold">固定人物资产</h2>
-      <div className="flex flex-wrap gap-2">
-        <Button type="button" disabled={busy} onClick={startEditor}>创建人物资产</Button>
-        {version && <Button type="button" disabled={busy} variant="outline" onClick={startVersion}>创建新版本</Button>}
-        <Button type="button" disabled={busy || !!editor || !!sketchForm} variant="outline" onClick={() => {
-          setGenerationError(''); setSketchForm({})
-        }}>从线稿创建母版</Button>
+      <h2 className="font-semibold">当前角色</h2>
+      <div className="flex items-center gap-3">
+        {version && <div className="w-16 shrink-0">{thumb(version.master, '造型母版')}</div>}
+        <div className="grid min-w-0 flex-1 gap-1">
+          <select aria-label="人物" className={field} value={draft.assetId} disabled={busy} onChange={e => {
+            const id = e.currentTarget.value
+            updateDraft({ assetId: id, version: state.assets.find(a => a.id === id)?.versions.at(-1)?.number ?? 0 })
+          }}>
+            <option value="">选择已确认人物</option>
+            {state.assets.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+          </select>
+          {version && <p className="px-1 text-xs text-muted-foreground">使用母版 v{version.number}</p>}
+        </div>
+      </div>
+      <div className="grid grid-cols-2 items-start gap-2">
+        {asset && version && <details className="space-y-2 rounded-lg border px-2 open:col-span-2">
+          <summary className="min-h-11 cursor-pointer py-3 text-xs">身份、形体与版本</summary>
+          <label className="grid gap-1 text-sm">人物版本<select className={field} value={draft.version} disabled={busy}
+            onChange={e => updateDraft({ version: Number(e.currentTarget.value) })}>
+            {asset.versions.map(v => <option key={v.number} value={v.number}>v{v.number}</option>)}
+          </select></label>
+          <div className="grid max-w-sm grid-cols-2 gap-2">{thumb(version.identity, '身份参考')}{version.shape && thumb(version.shape, '形体基准')}</div>
+          <p className="text-xs text-muted-foreground">{version.shape ? '该版本以单独的形体基准图为准。' : '未设单独形体基准，沿用造型母版。'}</p>
+          {version.sketchSources && <details>
+            <summary className="cursor-pointer text-sm">查看线稿与生成来源</summary>
+            <div className="grid grid-cols-2 gap-2">
+              {thumb(version.sketchSources.sketch, '生成所用线稿')}{thumb(version.sketchSources.original, '候选原图')}
+              {thumb(version.sketchSources.portrait, '原始人像参考')}{thumb(version.sketchSources.outfit, '原始服饰参考')}
+            </div>
+            <pre className="whitespace-pre-wrap break-words text-xs">{version.sketchSources.prompt}</pre>
+          </details>}
+          {asset.description && <p className="text-sm">{asset.description}</p>}
+          <div className="text-xs text-muted-foreground">{version.body?.enabled ? `本地形体快照：${version.body.headRatio.toFixed(1)} 头身 · ${version.body.bodyType}（不发送）` : '未启用形体文字快照'}</div>
+        </details>}
+        <details className={'space-y-2 rounded-lg border px-2 open:col-span-2' + (version ? '' : ' col-span-2')}>
+          <summary className="min-h-11 cursor-pointer py-3 text-xs">{state.assets.length ? '管理人物资产' : '创建人物母版'}</summary>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" disabled={busy} onClick={startEditor}>创建人物资产</Button>
+            {version && <Button type="button" disabled={busy} variant="outline" onClick={startVersion}>创建新版本</Button>}
+            <Button type="button" disabled={busy || !!editor || !!sketchForm} variant="outline" onClick={() => {
+              setGenerationError(''); setSketchForm({})
+            }}>从线稿创建母版</Button>
+          </div>
+          <details>
+            <summary className="cursor-pointer text-sm">从原合成台的近期历史创建</summary>
+            <div className="mt-2 grid gap-1">
+              {history.filter(item => /^data:image\/(png|jpeg);base64,/.test(item.imageUrl)).slice(0, 8).map(item =>
+                <Button key={item.id} type="button" variant="outline" disabled={busy}
+                  className="justify-start truncate" onClick={() => void promote(async () => item.imageUrl, item.snapshot?.recipe.bodyProfile, item.id)}>
+                  {new Date(item.createdAt).toLocaleDateString()} · {item.recipeSummary}
+                </Button>)}
+            </div>
+          </details>
+        </details>
       </div>
       {sketchForm && !editor && <fieldset disabled={busy} className="space-y-3 rounded-lg border p-2">
         <legend className="px-1 text-sm font-semibold">从线稿创建母版</legend>
@@ -490,164 +637,57 @@ function Studio2Page() {
         <div className="flex gap-2"><Button type="button" onClick={() => void saveAsset()}>确认并保存</Button>
           <Button type="button" variant="outline" onClick={() => setEditor(undefined)}>取消</Button></div>
       </fieldset>}
-      <details>
-        <summary className="cursor-pointer text-sm">从原合成台的近期历史创建</summary>
-        <div className="mt-2 grid gap-1">
-          {history.filter(item => /^data:image\/(png|jpeg);base64,/.test(item.imageUrl)).slice(0, 8).map(item =>
-            <Button key={item.id} type="button" variant="outline" disabled={busy}
-              className="justify-start truncate" onClick={() => void promote(async () => item.imageUrl, item.snapshot?.recipe.bodyProfile, item.id)}>
-              {new Date(item.createdAt).toLocaleDateString()} · {item.recipeSummary}
-            </Button>)}
-        </div>
-      </details>
-      <label className="grid gap-1 text-sm">人物
-        <select className={field} value={draft.assetId} disabled={busy} onChange={e => {
-          const id = e.currentTarget.value
-          updateDraft({ assetId: id, version: state.assets.find(a => a.id === id)?.versions.at(-1)?.number ?? 0 })
-        }}>
-          <option value="">选择已确认人物</option>
-          {state.assets.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
-        </select>
-      </label>
-      {asset && version && <>
-        <label className="grid gap-1 text-sm">人物版本<select className={field} value={draft.version} disabled={busy}
-          onChange={e => updateDraft({ version: Number(e.currentTarget.value) })}>
-          {asset.versions.map(v => <option key={v.number} value={v.number}>v{v.number}</option>)}
-        </select></label>
-        <div className="grid max-w-sm grid-cols-2 gap-2">{thumb(version.master, '造型母版')}{thumb(version.identity, '身份参考')}{version.shape && thumb(version.shape, '形体基准')}</div>
-        <p className="text-xs text-muted-foreground">{version.shape ? '该版本以单独的形体基准图为准。' : '未设单独形体基准，沿用造型母版。'}</p>
-        {version.sketchSources && <details>
-          <summary className="cursor-pointer text-sm">查看线稿与生成来源</summary>
-          <div className="grid grid-cols-2 gap-2">
-            {thumb(version.sketchSources.sketch, '生成所用线稿')}{thumb(version.sketchSources.original, '候选原图')}
-            {thumb(version.sketchSources.portrait, '原始人像参考')}{thumb(version.sketchSources.outfit, '原始服饰参考')}
-          </div>
-          <pre className="whitespace-pre-wrap break-words text-xs">{version.sketchSources.prompt}</pre>
-        </details>}
-        {asset.description && <p className="text-sm">{asset.description}</p>}
-        <div className="text-xs text-muted-foreground">{version.body?.enabled ? `本地形体快照：${version.body.headRatio.toFixed(1)} 头身 · ${version.body.bodyType}（不发送）` : '未启用形体文字快照'}</div>
-      </>}
     </section>
     <section className={panel}>
       <h2 className="font-semibold">本次修改</h2>
-      <p className="text-xs text-muted-foreground">勾选要改的项目。{version && version.identity.id !== version.master.id ? '当前版本选了单独身份图，生成时也会按它应用脸和发型。' : '未勾选的项目沿用母版。'}附加参考只负责背景、光影或画风；需要改变人物形体时，请另建人物版本。</p>
+      <p className="text-xs text-muted-foreground">只启用这张图要改的项目，其余沿用母版。</p>
       <fieldset disabled={busy} className="space-y-3">
-        {changeKeys.map(key => <div key={key} className="space-y-2">
-          <label className="flex min-h-9 items-center gap-2 text-sm"><input type="checkbox" checked={draft.changes.includes(key)}
-            onChange={e => {
-              const checked = e.currentTarget.checked
-              updateDraft({ changes: checked ? [...draft.changes, key] : draft.changes.filter(k => k !== key),
-                ...(!checked && key === 'pose' ? { followPoseFraming: false } : {}) })
-            }} />
-            {CHANGES[key]}</label>
-          {draft.changes.includes(key) && <>
-            {key === 'outfit' && <label className="grid gap-1 text-sm">换装方式<select className={field}
-              value={outfitStyleOnly ? 'style-only' : 'image'}
-              onChange={e => {
-                setOutfitSuggestion(undefined)
-                setOutfitExtractError('')
-                updateDraft({ outfitMode: e.currentTarget.value === 'style-only' ? 'style-only' : 'image' })
-              }}>
-              <option value="image">按图换装</option>
-              <option value="style-only">只取款式（仅文字）</option>
-            </select></label>}
-            {key === 'outfit' && outfitStyleOnly ? <>
-              <Textarea aria-label="款式描述" value={draft.outfitStyle ?? ''}
-                placeholder="例如：高腰水洗蓝牛仔喇叭裤，明线缝制，膝下裤管放开"
-                maxLength={1000} onChange={e => updateDraft({ outfitStyle: e.currentTarget.value })} />
-              <p className="text-xs text-muted-foreground">可先选服饰图，再自动提取，或自行填写。换装只发送确认后的款式文字，不发送服饰图。</p>
-              <Button type="button" variant="outline" disabled={!draft.outfit || !!visibleSuggestion} onClick={() => void extractOutfit()}>
-                {extractingOutfit ? '正在提取…' : '自动提取款式'}
-              </Button>
-              <p className="text-xs text-muted-foreground">点击后优先读取本机缓存。没有缓存时，仅把所选服饰图发给批量配文所用的 OpenAI 视觉模型，可能产生一次识图费用。不上传人物母版，不生图。</p>
-              {outfitExtractError && <p role="alert" className="text-sm text-destructive">{outfitExtractError}</p>}
-              {visibleSuggestion && <div className="space-y-2 rounded-lg border p-2">
-                <p className="text-sm font-medium">检查识别结果{visibleSuggestion.cached ? '（本机缓存）' : ''}</p>
-                {(Object.keys(OUTFIT_STYLE_LABELS) as Array<keyof OutfitStyleFields>).map(part => <label key={part} className="block space-y-1 text-xs">
-                  <span>{OUTFIT_STYLE_LABELS[part]}</span>
-                  <Textarea aria-label={OUTFIT_STYLE_LABELS[part]} maxLength={180} value={visibleSuggestion.fields[part] ?? ''}
-                    onChange={e => setOutfitSuggestion({ ...visibleSuggestion, fields: { ...visibleSuggestion.fields, [part]: e.currentTarget.value } })} />
-                </label>)}
-                <div className="flex flex-wrap gap-2">
-                  <Button type="button" disabled={!describeOutfitStyle(visibleSuggestion.fields)} onClick={() => {
-                    updateDraft({ outfitStyle: describeOutfitStyle(visibleSuggestion.fields) })
-                    setOutfitSuggestion(undefined)
-                  }}>采用款式</Button>
-                  <Button type="button" variant="ghost" onClick={() => setOutfitSuggestion(undefined)}>取消采用</Button>
-                </div>
-                {draft.outfitStyle && <p className="text-xs text-muted-foreground">采用后会替换当前款式描述。</p>}
-              </div>}
-            </> : <Textarea aria-label={CHANGES[key] + '目标'} value={draft.descriptions[key] ?? ''} placeholder="仅填写本项要怎样修改"
-              maxLength={1000} onChange={e => editText(key, e.currentTarget.value)} />}
-            {key === 'outfit' && draft.changes.includes('pose') && (outfitPoseConflict
-              ? <p className="text-sm text-destructive">{outfitPoseConflict}</p>
-              : <p className="text-xs text-muted-foreground">同时换动作时，这里只写服饰。动作在「动作」一栏指定，不要在这里要求保留母版原动作。</p>)}
-            {(key === 'outfit' || key === 'pose') && <div className="flex flex-wrap items-start gap-2">
-              {galleryButton(key === 'outfit' ? 'costume' : 'pose', key, key === 'outfit'
-                ? (outfitStyleOnly ? '选择服饰对照图' : '选择服饰') : '选择姿势')}
-              {key === 'outfit' && !outfitStyleOnly && <p className="basis-full text-xs text-muted-foreground">想减少服饰模特对体型的影响，优先选同款平铺图或不带人物的服饰图。</p>}
-              <Button type="button" variant="outline" onClick={() => void pick(key)}>
-                {key === 'outfit' && outfitStyleOnly ? '从相册选对照图' : '从相册选参考图'}
-              </Button>
-              {draft[key] && <><div className="w-24">{thumb(draft[key], key === 'outfit' && outfitStyleOnly ? '换装时不发送' : '本次参考')}</div>
-                <Button type="button" variant="ghost" onClick={() => {
-                  if (key === 'outfit') { setOutfitSuggestion(undefined); setOutfitExtractError('') }
-                  updateDraft({ [key]: undefined, ...(key === 'pose' ? { followPoseFraming: false } : {}) })
-                }}>移除参考</Button></>}
-            </div>}
-            {key === 'pose' && <div className="space-y-1">
-              {draft.pose && <label className="flex min-h-9 items-center gap-2 text-sm">
-                <input type="checkbox" checked={draft.followPoseFraming === true}
-                  onChange={e => updateDraft({ followPoseFraming: e.currentTarget.checked })} />
-                跟随姿势图的镜头与构图
-              </label>}
-              <p className="text-xs text-muted-foreground">{draft.pose && draft.followPoseFraming
-                ? '保留姿势图的机位、景别及裁切，半身不补全。'
-                : '仅换动作，保留母版机位、景别和裁切。'}</p>
-              <p className="text-xs text-muted-foreground">参考图未展示、但新视角会看到的衣面会按当前款式保守补全，不额外露肤，不扩大取景。</p>
-            </div>}
-          </>}
-        </div>)}
-        {extraKinds.some(kind => draft.changes.includes(kind)) && <div className="flex flex-wrap gap-2">
-          <label className="grid gap-1 text-sm">附加图职责<select className={field} value={draft.changes.includes(extra) ? extra : extraKinds.find(k => draft.changes.includes(k))}
-            onChange={e => setExtra(e.currentTarget.value as ExtraKind)}>
-            {extraKinds.filter(key => draft.changes.includes(key)).map(key => <option key={key} value={key}>{CHANGES[key]}</option>)}
-          </select></label>
-          <Button type="button" variant="outline" className="self-end" onClick={() => {
-            const target = draft.changes.includes(extra) ? extra : extraKinds.find(k => draft.changes.includes(k))
-            if (target) void pick(target)
-          }}>从相册选附加图</Button>
-        </div>}
-        {draft.extras.map(ref => <div key={ref.kind} className="flex items-center gap-2">
-          <div className="w-24">{thumb(ref.image, CHANGES[ref.kind])}</div>
-          <span className="text-xs">{draft.changes.includes(ref.kind) ? '本次采用' : '本次不发送'}</span>
-          <Button type="button" variant="ghost" onClick={() => updateDraft({ extras: draft.extras.filter(item => item.kind !== ref.kind) })}>移除附加图</Button>
-        </div>)}
+        {coreChanges.map(renderChange)}
       </fieldset>
+      <details className="space-y-3 rounded-lg border px-3 py-1">
+        <summary className="min-h-11 cursor-pointer py-3 text-sm">
+          更多拍摄选项{secondaryChanges.some(key => draft.changes.includes(key)) && <span className="ml-2 text-primary">
+            已启用：{secondaryChanges.filter(key => draft.changes.includes(key)).map(shotLabel).join('、')}
+          </span>}
+        </summary>
+        <fieldset disabled={busy} className="space-y-3">
+          {secondaryChanges.map(renderChange)}
+          {extraKinds.some(kind => draft.changes.includes(kind)) && <div className="flex flex-wrap gap-2">
+            <label className="grid gap-1 text-sm">附加图职责<select className={field} value={draft.changes.includes(extra) ? extra : extraKinds.find(k => draft.changes.includes(k))}
+              onChange={e => setExtra(e.currentTarget.value as ExtraKind)}>
+              {extraKinds.filter(key => draft.changes.includes(key)).map(key => <option key={key} value={key}>{CHANGES[key]}</option>)}
+            </select></label>
+            <Button type="button" variant="outline" className="self-end" onClick={() => {
+              const target = draft.changes.includes(extra) ? extra : extraKinds.find(k => draft.changes.includes(k))
+              if (target) void pick(target)
+            }}>从相册选附加图</Button>
+          </div>}
+          {draft.extras.map(ref => <div key={ref.kind} className="flex items-center gap-2">
+            <div className="w-24">{thumb(ref.image, CHANGES[ref.kind])}</div>
+            <span className="text-xs">{draft.changes.includes(ref.kind) ? '本次采用' : '本次不发送'}</span>
+            <Button type="button" variant="ghost" onClick={() => updateDraft({ extras: draft.extras.filter(item => item.kind !== ref.kind) })}>移除附加图</Button>
+          </div>)}
+        </fieldset>
+        <fieldset disabled={busy} className="grid grid-cols-2 gap-2 text-sm">
+          <label className="col-span-2 grid gap-1">OpenAI 模型<select className={field} value={draft.model} onChange={e => updateDraft({ model: e.currentTarget.value })}>
+            {ANDROID_IMAGE_MODELS.map(model => <option key={model.value} value={model.value}>{model.label}</option>)}</select></label>
+          <label>尺寸<select className={field} value={draft.size} onChange={e => updateDraft({ size: e.currentTarget.value })}>
+            {MODEL_SIZES.map(size => <option key={size}>{size}</option>)}</select></label>
+          <label>质量<select className={field} value={draft.quality} onChange={e => updateDraft({ quality: e.currentTarget.value })}>
+            {MODEL_QUALITIES.map(quality => <option key={quality}>{quality}</option>)}</select></label>
+        </fieldset>
+      </details>
     </section>
     <section className={panel}>
-      <h2 className="font-semibold">预览与生成</h2>
-      <fieldset disabled={busy} className="grid grid-cols-2 gap-2 text-sm">
-        <label className="col-span-2 grid gap-1">OpenAI 模型<select className={field} value={draft.model} onChange={e => updateDraft({ model: e.currentTarget.value })}>
-          {ANDROID_IMAGE_MODELS.map(model => <option key={model.value} value={model.value}>{model.label}</option>)}</select></label>
-        <label>尺寸<select className={field} value={draft.size} onChange={e => updateDraft({ size: e.currentTarget.value })}>
-          {MODEL_SIZES.map(size => <option key={size}>{size}</option>)}</select></label>
-        <label>质量<select className={field} value={draft.quality} onChange={e => updateDraft({ quality: e.currentTarget.value })}>
-          {MODEL_QUALITIES.map(quality => <option key={quality}>{quality}</option>)}</select></label>
-      </fieldset>
-      <Link to="/settings" className="inline-block text-sm text-primary underline">复用现有 OpenAI Key · 打开设置</Link>
+      <h2 id="studio2-request" className="scroll-mt-28 font-semibold">请求预览</h2>
       {planned.plan ? <details>
         <summary className="cursor-pointer text-sm font-medium">查看实际发送的图片和提示词</summary>
         <div className="mt-2 grid grid-cols-3 gap-2">{planned.plan.references.map(({ image, roles }, index) =>
           thumb(image, `图${index + 1} · ${roles.map(role => STUDIO2_ROLE_LABELS[role]).join('、')}`))}</div>
         <pre className="mt-2 whitespace-pre-wrap break-words text-xs">{planned.plan.prompt}</pre>
-      </details> : <p role="status" className="text-sm text-muted-foreground">{planned.problem}</p>}
+      </details> : <p className="text-sm text-muted-foreground">配置完成后可查看实际请求。</p>}
       <p className="text-xs text-muted-foreground">点击后仅将上方列出的参考图与提示词发送给 OpenAI，可能产生费用。</p>
-      <div className="flex flex-wrap gap-2">
-        <Button type="button" disabled={busy || !!editor || !!sketchForm || !!visibleSuggestion || !planned.plan} onClick={() => void generate()}>{busy ? '处理中…' : '生成图片'}</Button>
-        {planned.plan && <Button type="button" variant="outline" onClick={() => copyPrompt(planned.plan!.prompt)}>复制本次提示词</Button>}
-      </div>
-      {!sketchForm && generationError && <p role="alert" className="select-text whitespace-pre-wrap break-words rounded-lg border border-destructive/50 p-2 text-sm text-destructive">{generationError}</p>}
+      {planned.plan && <Button type="button" variant="outline" onClick={() => copyPrompt(planned.plan!.prompt)}>复制本次提示词</Button>}
       {lastRun && state.history[0]?.id === lastRun && <div className="w-28">{thumb(state.history[0].result, '最新结果', () => showHistory(lastRun))}</div>}
     </section>
     <details className={panel}>
@@ -656,7 +696,7 @@ function Studio2Page() {
         <p className="text-sm">{item.assetName} · v{item.version.number} · {new Date(item.createdAt).toLocaleString()}</p>
         <div className="w-28">{thumb(item.result, '生成结果', () => showHistory(item.id))}</div>
         <div className="flex flex-wrap gap-2">
-          <Button type="button" disabled={busy} variant="outline" onClick={() => { setOutfitSuggestion(undefined); setOutfitExtractError(''); saveDraft(restoreStudio2Draft(item)); window.scrollTo({ top: 0 }) }}>还原表单</Button>
+          <Button type="button" disabled={busy} variant="outline" onClick={() => { setOutfitSuggestion(undefined); setOutfitExtractError(''); saveDraft(restoreStudio2Draft(item)); window.scrollTo({ top: 0 }) }}>还原当时表单</Button>
           <Button type="button" variant="outline" onClick={() => copyPrompt(item.prompt)}>复制提示词</Button>
           <Button type="button" disabled={busy} variant="outline" onClick={() => void promote(() => readStudio2Image(item.result), item.version.body, item.id)}>保存为人物母版</Button>
           <Button type="button" disabled={busy} variant="outline" onClick={() => void run(async () => {
@@ -672,7 +712,21 @@ function Studio2Page() {
       </article>)}
       {state.history.length > historyLimit && <Button type="button" variant="outline" onClick={() => setHistoryLimit(count => count + 6)}>加载更多</Button>}
     </details>
-    {gallery && <AndroidGalleryDialog slot={gallery.slot} onClose={() => setGallery(undefined)} onSelect={item => {
+    <section aria-label="生成操作" className="sticky bottom-0 z-20 mt-3 space-y-1 border-t bg-background px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 shadow-[0_-4px_14px_-8px_rgba(0,0,0,0.4)]">
+      <p className="text-sm font-medium" aria-live="polite">本次：{editSummary.length ? '改' + editSummary.join('、') : '尚未选择修改项'}</p>
+      {version && <p className="text-xs text-muted-foreground">
+        {!draft.changes.includes('outfit') && '服饰沿用母版 · '}
+        {version.identity.id !== version.master.id ? '脸和发型按身份参考' : '身份沿用母版'} · {version.shape && version.shape.id !== version.master.id ? '形体按形体基准' : '形体沿用母版'}
+        {planned.plan && draft.changes.includes('pose') && (followsPoseFraming ? ' · 跟随姿势图取景' : ' · 沿用母版取景')}
+      </p>}
+      {!sketchForm && generationError && <p role="alert" className="max-h-28 overflow-auto select-text whitespace-pre-wrap break-words rounded-lg border border-destructive/50 p-2 text-sm text-destructive">{generationError}</p>}
+      {planned.problem && <p role="status" className="text-xs text-muted-foreground">{planned.problem}</p>}
+      {keyStatus === 'missing' && <p className="text-xs">还未保存 OpenAI Key。{settingsLink}</p>}
+      {keyStatus === 'error' && <p className="text-xs">无法读取 OpenAI Key 状态。{settingsLink}</p>}
+      <Button type="button" className="min-h-11 w-full" disabled={busy || !!editor || !!sketchForm || !!visibleSuggestion || !planned.plan || keyStatus === 'missing'}
+        onClick={() => void generate()}>{busy ? '处理中…' : '生成图片'}</Button>
+    </section>
+    {gallery && <AndroidGalleryDialog compactManagement slot={gallery.slot} onClose={() => setGallery(undefined)} onSelect={item => {
       const target = gallery.target
       setGallery(undefined)
       void run(() => setReferencePhoto(target, item.dataUrl))
@@ -682,6 +736,10 @@ function Studio2Page() {
       albumKey={androidAlbumKey(previewRecord)}
       loadStatus={!previewImage || previewSrc === '' ? '本机图片读取失败' : previewSrc === undefined ? '正在读取图片…' : undefined}
       sequence={previewRecord ? { index: previewIndex, count: state.history.length, onStep: stepHistory,
-        onCopy: () => copyPrompt(previewRecord.prompt) } : undefined} />}
+        onCopy: () => copyPrompt(previewRecord.prompt),
+         onContinue: () => {
+           setPreview(undefined)
+           window.requestAnimationFrame(() => poseControl.current?.focus())
+         } } : undefined} />}
   </>
 }
