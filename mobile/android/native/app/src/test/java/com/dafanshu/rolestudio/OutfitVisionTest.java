@@ -6,6 +6,22 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class OutfitVisionTest {
+    @Test public void extractionPromptDescribesClothingRatherThanTheWearer() throws Exception {
+        assertTrue(OutfitVision.SYSTEM.contains("修身剪裁、高腰直筒"));
+        assertTrue(OutfitVision.SYSTEM.contains("不要写腰窄、腿细、显瘦、显腿长"));
+        assertTrue(OutfitVision.SYSTEM.contains("穿着者自身的左或右"));
+        assertTrue(OutfitVision.SYSTEM.contains("看不到的背面"));
+        var input = OutfitVision.input();
+        assertTrue(input.getString("schema").startsWith("{upper,lower,shoes,accessories}"));
+        assertTrue(input.getString("schema").contains("用空字符串"));
+        assertTrue(input.getString("detailGuide").contains("领口、袖型、下摆、叠穿"));
+    }
+
+    @Test public void existingImageCacheUsesTheSameKeyWithoutForcedReanalysis() throws Exception {
+        assertEquals("outfit-e33ee429de637e4d543ab71fab671e25ff45a1fd98a9c93103934cbe5f75b914",
+            OutfitVision.imageCacheKey(new byte[]{4,5,6}));
+    }
+
     @Test public void returnsOnlyGarmentFieldsAndLeavesUnseenDetailsBlank() throws Exception {
         var result = OutfitVision.normalize(new JSONObject().put("upper", " 深蓝针织上衣\n")
             .put("lower", "高腰牛仔喇叭裤").put("shoes", 123).put("body", "不可采用").put("pose", "不可采用"));
