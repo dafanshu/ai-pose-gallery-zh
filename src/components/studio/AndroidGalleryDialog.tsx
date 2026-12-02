@@ -1,3 +1,4 @@
+import { AndroidCustomGallery } from './AndroidCustomGallery'
 import { androidPoseCards, androidPoseView } from '@/lib/androidPoseViews'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { FileUpIcon, ImageIcon, LoaderCircleIcon, SearchIcon } from 'lucide-react'
@@ -23,6 +24,8 @@ export function AndroidGalleryDialog({ slot, onClose, onSelect, poseFocus, compa
 }) {
   const [pack, setPack] = useState<Catalog | null>(null)
   const [status, setStatus] = useState<'idle' | 'reading' | 'ready' | 'failed'>('idle')
+  const [view, setView] = useState<'pack' | 'custom'>('pack')
+  const [customBusy, setCustomBusy] = useState(false)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
@@ -117,13 +120,15 @@ export function AndroidGalleryDialog({ slot, onClose, onSelect, poseFocus, compa
   }
 
   const close = () => {
-    if (operation.current && busy) return
+    if (customBusy || (operation.current && busy)) return
+    setView('pack')
     setDialogAction(null)
     setMessage('')
     setError('')
     onClose()
   }
 
+  const custom = !poseFocus && view === 'custom'
   const slotLabel = ANDROID_GALLERY_SLOTS.find(item => item.id === slot)?.label
   const packActions = <div className="flex flex-wrap items-center gap-2">
     <Button type="button" variant="outline" size="sm" className="min-h-11" onClick={() => (pack || status === 'failed') ? setDialogAction('replace') : void choosePack()} disabled={busy || status === 'reading'}>
@@ -137,8 +142,13 @@ export function AndroidGalleryDialog({ slot, onClose, onSelect, poseFocus, compa
     <DialogContent className="flex max-h-[88dvh] w-[calc(100%-1.5rem)] max-w-3xl flex-col gap-3 p-3 sm:p-5">
       <DialogHeader className="pr-8">
         <DialogTitle>{poseFocus ? '切换姿势视角' : slot === 'pose' ? '本机姿势库' : `选择${slotLabel || '角色'}素材`}</DialogTitle>
-        <DialogDescription>从手机已导入的图库选择。浏览缩略图，点选后才读取参考图，整个过程离线。</DialogDescription>
+        <DialogDescription>可从素材包或我的素材选择。浏览与选用已保存素材不联网。</DialogDescription>
       </DialogHeader>
+      {!poseFocus && <div className="flex shrink-0 gap-2" aria-label="素材来源">
+        <Button type="button" variant={custom ? 'outline' : 'secondary'} size="sm" aria-pressed={!custom} disabled={busy || customBusy} onClick={() => setView('pack')}>素材包</Button>
+        <Button type="button" variant={custom ? 'secondary' : 'outline'} size="sm" aria-pressed={custom} disabled={busy || customBusy} onClick={() => setView('custom')}>我的素材</Button>
+      </div>}
+      {custom && slot ? <AndroidCustomGallery key={slot} slot={slot} onBusy={setCustomBusy} onSelect={item => { setView('pack'); onSelect(item) }} /> : <>
       {compactManagement && pack ? <details className="shrink-0">
         <summary className="cursor-pointer py-2 text-sm">管理素材包</summary>
         {packActions}
@@ -155,6 +165,7 @@ export function AndroidGalleryDialog({ slot, onClose, onSelect, poseFocus, compa
       </div>}
       {slot && <AndroidGalleryResults key={slot + ':' + (isZip(pack) ? pack.revision : 'legacy') + ':' + (poseFocus?.group ?? '')} poseFocus={poseFocus} pack={pack} slot={slot} ready={status === 'ready'}
         locked={busy || Boolean(dialogAction)} onSelect={row => void chooseItem(row)} thumbs={thumbs} />}
+      </>}
     </DialogContent>
   </Dialog>
 }
