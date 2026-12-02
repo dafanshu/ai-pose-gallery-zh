@@ -177,14 +177,14 @@ test('style-only changes the outfit without sending or referencing the local out
   const outfit = { ...ref('ghost-mannequin', 9 * 1024 ** 2), fileName: 'private.jpg' }
   const d = draft({ outfit, outfitMode: 'style-only', outfitStyle: '  高腰水洗蓝牛仔喇叭裤，明线缝制  ',
     descriptions: { outfit: '上次按图换装的说明' } })
-  const { references, modules, prompt } = planFixedEdit(d, version)
+  const { references, modules, prompt, request } = planFixedEdit(d, version)
   assert.deepEqual(references, [{ image: master, roles: ['master', 'identity'] }])
   assert.ok(modules.CLOTHING_PROMPT.includes('款式描述：高腰水洗蓝牛仔喇叭裤，明线缝制'))
   assert.match(prompt, /不改变骨盆、膝位或腿长/)
   assert.match(prompt, /保持图1的动作/)
   assert.match(prompt, /镜头与构图沿用图1/)
   assert.doesNotMatch(prompt, /图2|上次按图换装的说明|ghost-mannequin|private.jpg/)
-  assert.deepEqual(planFixedEdit({ ...d, outfit: undefined }, version), { references, modules, prompt })
+  assert.deepEqual(planFixedEdit({ ...d, outfit: undefined }, version), { references, modules, prompt, request })
 })
 
 test('style-only requires explicit text and refuses to send the same outfit image under another active role', () => {
@@ -386,4 +386,33 @@ test('rear lookback persists through history restore, respects pose framing and 
   assert.equal(planFixedEdit(restored, version).prompt, planned.prompt)
   const outfitOnly = { ...input, changes: ['outfit'], outfit: ref('outfit') }
   assert.equal(planFixedEdit(outfitOnly, version).prompt, planFixedEdit({ ...outfitOnly, poseFacing: undefined }, version).prompt)
+})
+
+test('fixed edit uses the selected native provider and leaves legacy GPT settings intact', () => {
+  const base = draft({ outfit: ref('outfit') })
+  const legacy = planFixedEdit(base, version)
+  assert.deepEqual(legacy.request, {
+    provider: 'gpt', model: 'gpt-image-2', prompt: legacy.prompt, size: '1024x1536', quality: 'medium',
+  })
+  for (const [provider, model] of [
+    ['gemini', 'gemini-3.1-flash-image'],
+    ['qwen', 'qwen-image-3.0-pro'],
+    ['doubao', 'doubao-seedream-4-5-251128'],
+  ]) {
+    const selected = { ...base, provider, model }
+    const plan = planFixedEdit(selected, version)
+    assert.deepEqual(plan.request, { provider, model, prompt: legacy.prompt, size: '', quality: '' })
+    assert.deepEqual(plan.references, legacy.references)
+    assert.equal(restoreStudio2Draft({ draft: selected, references: plan.references }).provider, provider)
+  }
+  assert.throws(() => planFixedEdit({ ...base, provider: 'qwen' }, version), /当前厂商支持的模型/)
+})
+
+test('the selected provider can reject oversized requests without silently dropping references', () => {
+  const d = draft({ provider: 'gemini', model: 'gemini-3.1-flash-image', changes: ['outfit', 'pose'],
+    outfit: ref('outfit'), pose: ref('pose') })
+  assert.throws(() => planFixedEdit(d, { ...version, identity: ref('identity') }), /最多发送 3 张参考图，当前 4 张/)
+  assert.throws(() => planFixedEdit({ ...d, outfit: ref('outfit', 5 << 20), pose: ref('pose', 5 << 20) },
+    { ...version, master: ref('master', 5 << 20), identity: ref('master', 5 << 20) }), /合计最多 14 MiB/)
+  assert.throws(() => planFixedEdit({ ...d, descriptions: { pose: '走'.repeat(4000) } }, version), /最多支持 4000 个提示词字符/)
 })

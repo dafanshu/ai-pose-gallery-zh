@@ -11,7 +11,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
-import { ANDROID_IMAGE_MODELS, androidStudio, describeOutfitStyle, isAndroidStudio, OUTFIT_STYLE_LABELS, type OutfitStyleFields } from '@/lib/androidStudio'
+import { ANDROID_IMAGE_MODELS, ANDROID_PROVIDERS, androidStudio, describeOutfitStyle, getAndroidProvider, isAndroidStudio, OUTFIT_STYLE_LABELS, type AndroidProvider, type OutfitStyleFields } from '@/lib/androidStudio'
 import { CHANGES, MODEL_QUALITIES, MODEL_SIZES, STUDIO2_POSE_FACINGS, STUDIO2_ROLE_LABELS, emptyStudio2, makeCharacterVersion, planFixedEdit, planPhotoLineArt, planSketchMaster,
   readStudio2, readStudio2Image, studio2OutfitPoseConflict, restoreStudio2Draft, stagePhotoLineArt, stageSketchMasterResult, stageStudio2Image, writeStudio2, writeStudio2Draft,
   type Change, type ExtraKind, type SketchMasterSources, type StoredImage, type Studio2Draft, type Studio2State } from '@/lib/androidFixedCharacter'
@@ -72,16 +72,20 @@ function Studio2Page() {
   const op = useRef(false)
   const active = useRef(false)
   const [busy, setBusy] = useState(false)
-  const [keyStatus, setKeyStatus] = useState<'ready' | 'missing' | 'error'>()
+  const provider = getAndroidProvider(state?.draft.provider ?? 'gpt') ?? ANDROID_PROVIDERS[0]
+  const [providerKey, setProviderKey] = useState<{ provider: AndroidProvider; status: 'ready' | 'missing' | 'error' }>()
+  const keyStatus = providerKey?.provider === provider.id ? providerKey.status : undefined
+  const hasState = !!state
   const poseControl = useRef<HTMLInputElement>(null)
   useEffect(() => {
+    if (!hasState) return
     let mounted = true
-    void androidStudio.keyStatus({ provider: 'gpt' }).then(
-      result => { if (mounted) setKeyStatus(result.configured ? 'ready' : 'missing') },
-      () => { if (mounted) setKeyStatus('error') },
+    void androidStudio.keyStatus({ provider: provider.id }).then(
+      result => { if (mounted) setProviderKey({ provider: provider.id, status: result.configured ? 'ready' : 'missing' }) },
+      () => { if (mounted) setProviderKey({ provider: provider.id, status: 'error' }) },
     )
     return () => { mounted = false }
-  }, [])
+  }, [hasState, provider.id])
   const [error, setError] = useState('')
   const [generationError, setGenerationError] = useState('')
   const [outfitExtractError, setOutfitExtractError] = useState('')
@@ -154,7 +158,7 @@ function Studio2Page() {
         if (generating) {
           // Capacitor may reject with a plain object rather than a JavaScript Error.
           const native = failure && typeof failure === 'object' && 'code' in failure && typeof failure.code === 'string' &&
-            /^(?:OPENAI_[A-Z0-9_]+|INVALID_(?:FORM|REFERENCES)|KEY_(?:REQUIRED|STORAGE)|GENERATION_(?:BUSY|FAILURE))$/.test(failure.code) &&
+            /^(?:(?:OPENAI|GEMINI|QWEN|DOUBAO)_[A-Z0-9_]+|INVALID_(?:FORM|REFERENCES|PROVIDER)|KEY_(?:REQUIRED|STORAGE)|GENERATION_(?:BUSY|FAILURE))$/.test(failure.code) &&
             'message' in failure && typeof failure.message === 'string' ? failure.message : undefined
           setGenerationError(native || (failure instanceof Error ? failure.message : '生成失败，未收到可显示的错误详情。'))
         } else setError(failure instanceof Error ? failure.message : '操作失败，请检查本机存储后重试')
@@ -173,6 +177,18 @@ function Studio2Page() {
   }
   const updateDraft = (patch: Partial<Studio2Draft>) => {
     if (latest.current) saveDraft({ ...latest.current.draft, ...patch })
+  }
+  const selectProvider = (id: string) => {
+    const next = getAndroidProvider(id)
+    if (!next || next.id === provider.id) return
+    const configured = apiConfig.providers[next.id].model
+    updateDraft({ provider: next.id, model: next.models.find(m => m.value === configured)?.value ?? next.models[0].value })
+    setProviderKey(undefined)
+    setGenerationError('')
+  }
+  const toolGptModel = (draft: Studio2Draft) => {
+    const model = (draft.provider ?? 'gpt') === 'gpt' ? draft.model : apiConfig.providers.gpt.model
+    return ANDROID_IMAGE_MODELS.find(m => m.value === model)?.value ?? ANDROID_IMAGE_MODELS[0].value
   }
   const startEditor = () => {
     setSketchForm(undefined)
@@ -242,8 +258,8 @@ function Studio2Page() {
   })
   const generateLineArt = () => run(async () => {
     const photo = sketchForm?.conversion?.photo
-    const { model, quality } = latest.current!.draft
-    const plan = planPhotoLineArt({ photo: photo?.image, model, quality })
+    const current = latest.current!.draft
+    const plan = planPhotoLineArt({ photo: photo?.image, model: toolGptModel(current), quality: current.quality })
     if (!photo) return
     setLineArtPending(true)
     setSketchForm(form => form?.conversion && ({ ...form, conversion: { photo } }))
@@ -349,9 +365,9 @@ function Studio2Page() {
       body: version.body ?? defaultBodyProfile(false), confirmed: false, reviewBody: false, sourceHistoryId: version.sourceHistoryId })
   }
   const generateSketch = () => run(async () => {
-    const { model, quality } = latest.current!.draft
+    const current = latest.current!.draft
     const plan = planSketchMaster({ sketch: sketchForm?.sketch, portrait: sketchForm?.sketchPortrait,
-      outfit: sketchForm?.sketchOutfit, model, quality })
+      outfit: sketchForm?.sketchOutfit, model: toolGptModel(current), quality: current.quality })
     const images = await Promise.all(plan.images.map(image => readStudio2Image(image)))
     const { dataUrl } = await androidStudio.generate({ provider: 'gpt', model: plan.model, size: plan.size, quality: plan.quality,
       images, prompt: plan.prompt })
@@ -370,10 +386,9 @@ function Studio2Page() {
   const generate = () => run(async () => {
     const prior = latest.current!
     if (!version || !asset) throw Error('请先选定人物资产')
-    const { prompt, references } = planFixedEdit(prior.draft, version)
+    const { prompt, references, request } = planFixedEdit(prior.draft, version)
     const images = await Promise.all(references.map(ref => readStudio2Image(ref.image)))
-    const { model, size, quality } = prior.draft
-    const { dataUrl } = await androidStudio.generate({ provider: 'gpt', model, size, quality, images, prompt })
+    const { dataUrl } = await androidStudio.generate({ ...request, images })
     let saved
     try { saved = await stageStudio2Image(dataUrl, true) }
     catch { throw Error('已收到生成结果，但无法在本机处理图片。再次生成会发起新请求。') }
@@ -434,7 +449,7 @@ function Studio2Page() {
   const editSummary: string[] = [...coreChanges, ...secondaryChanges].filter(key => draft.changes.includes(key)).map(shotLabel)
   if (draft.modestCoverage === true) editSummary.push('必要衣物遮盖')
   const followsPoseFraming = planned.plan?.references.some(ref => ref.roles.includes('pose')) && draft.followPoseFraming === true
-  const settingsLink = <Link to="/settings" search={{ from: 'studio2' }} className="underline">打开 OpenAI 设置</Link>
+  const settingsLink = <Link to="/settings" search={{ from: 'studio2', provider: provider.id }} className="underline">打开厂商设置</Link>
   const renderChange = (key: Change) => <div key={key} className="space-y-2 rounded-lg border px-3 pb-2">
     <label className="flex min-h-11 items-center gap-2 text-sm font-medium"><input ref={key === 'pose' ? poseControl : undefined} aria-label={shotLabel(key)} type="checkbox" className="size-4 shrink-0 scroll-mt-28" checked={draft.changes.includes(key)}
       onChange={e => {
@@ -636,7 +651,7 @@ function Studio2Page() {
           {sketchForm.sketchPortrait && thumb(sketchForm.sketchPortrait, '人像参考')}
           {sketchForm.sketchOutfit && thumb(sketchForm.sketchOutfit, '服饰参考')}
         </div>
-        <p className="text-xs text-muted-foreground">点击生成会将这三张图发送给 OpenAI，使用当前的模型和画质，可能产生费用。线稿只做参考，不保证精确锁定比例。</p>
+        <p className="text-xs text-muted-foreground">点击生成会将这三张图发送给 OpenAI，使用 OpenAI 模型与当前画质，可能产生费用。线稿只做参考，不保证精确锁定比例。</p>
         <div className="flex flex-wrap gap-2">
           <Button type="button" disabled={!!sketchForm.conversion || !sketchForm.sketch || !sketchForm.sketchPortrait || !sketchForm.sketchOutfit}
             onClick={() => void generateSketch()}>{busy ? '处理中…' : sketchForm.candidate ? '重新生成候选' : '生成候选母版'}</Button>
@@ -732,25 +747,34 @@ function Studio2Page() {
             <Button type="button" variant="ghost" onClick={() => updateDraft({ extras: draft.extras.filter(item => item.kind !== ref.kind) })}>移除附加图</Button>
           </div>)}
         </fieldset>
-        <fieldset disabled={busy} className="grid grid-cols-2 gap-2 text-sm">
-          <label className="col-span-2 grid gap-1">OpenAI 模型<select className={field} value={draft.model} onChange={e => updateDraft({ model: e.currentTarget.value })}>
-            {ANDROID_IMAGE_MODELS.map(model => <option key={model.value} value={model.value}>{model.label}</option>)}</select></label>
+        {provider.id === 'gpt' && <fieldset disabled={busy} className="grid grid-cols-2 gap-2 text-sm">
+          <legend className="text-xs text-muted-foreground">OpenAI 输出参数</legend>
           <label>尺寸<select className={field} value={draft.size} onChange={e => updateDraft({ size: e.currentTarget.value })}>
             {MODEL_SIZES.map(size => <option key={size}>{size}</option>)}</select></label>
           <label>质量<select className={field} value={draft.quality} onChange={e => updateDraft({ quality: e.currentTarget.value })}>
             {MODEL_QUALITIES.map(quality => <option key={quality}>{quality}</option>)}</select></label>
-        </fieldset>
+        </fieldset>}
       </details>
     </section>
     <section className={panel}>
       <h2 id="studio2-request" className="scroll-mt-28 font-semibold">请求预览</h2>
+      <fieldset disabled={busy} className="grid grid-cols-2 gap-2 text-sm">
+        <label className="grid gap-1">生图厂商<select className={field} value={provider.id}
+          onChange={e => selectProvider(e.currentTarget.value)}>
+          {ANDROID_PROVIDERS.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
+        </select></label>
+        <label className="grid gap-1">生图模型<select className={field} value={draft.model}
+          onChange={e => { updateDraft({ model: e.currentTarget.value }); setGenerationError('') }}>
+          {provider.models.map(model => <option key={model.value} value={model.value}>{model.label}</option>)}
+        </select></label>
+      </fieldset>
       {planned.plan ? <details>
         <summary className="cursor-pointer text-sm font-medium">查看实际发送的图片和提示词</summary>
         <div className="mt-2 grid grid-cols-3 gap-2">{planned.plan.references.map(({ image, roles }, index) =>
           thumb(image, `图${index + 1} · ${roles.map(role => STUDIO2_ROLE_LABELS[role]).join('、')}`))}</div>
         <pre className="mt-2 whitespace-pre-wrap break-words text-xs">{planned.plan.prompt}</pre>
       </details> : <p className="text-sm text-muted-foreground">配置完成后可查看实际请求。</p>}
-      <p className="text-xs text-muted-foreground">点击后仅将上方列出的参考图与提示词发送给 OpenAI，可能产生费用。</p>
+      <p className="text-xs text-muted-foreground">点击生成仅将上方列出的参考图和提示词发送给 {provider.name}，可能产生费用。</p>
       {planned.plan && <Button type="button" variant="outline" onClick={() => copyPrompt(planned.plan!.prompt)}>复制本次提示词</Button>}
       {lastRun && state.history[0]?.id === lastRun && <div className="w-28">{thumb(state.history[0].result, '最新结果', () => showHistory(lastRun))}</div>}
     </section>
@@ -759,6 +783,7 @@ function Studio2Page() {
       {state.history.length === 0 && <p className="text-sm text-muted-foreground">暂无生成记录。</p>}
       {state.history.slice(0, historyLimit).map(item => <article key={item.id} className="space-y-2 rounded-lg border p-2">
         <p className="text-sm">{item.assetName} · v{item.version.number} · {new Date(item.createdAt).toLocaleString()}</p>
+        <p className="text-xs text-muted-foreground">{getAndroidProvider(item.draft.provider ?? 'gpt')?.name} · {item.draft.model}</p>
         <div className="w-28">{thumb(item.result, '生成结果', () => showHistory(item.id))}</div>
         <div className="flex flex-wrap gap-2">
           <Button type="button" disabled={busy} variant="outline" onClick={() => { setOutfitSuggestion(undefined); setOutfitExtractError(''); saveDraft(restoreStudio2Draft(item)); window.scrollTo({ top: 0 }) }}>还原当时表单</Button>
@@ -803,9 +828,10 @@ function Studio2Page() {
       </p>}
       {!sketchForm && generationError && <p role="alert" className="max-h-28 overflow-auto select-text whitespace-pre-wrap break-words rounded-lg border border-destructive/50 p-2 text-sm text-destructive">{generationError}</p>}
       {planned.problem && <p role="status" className="text-xs text-muted-foreground">{planned.problem}</p>}
-      {keyStatus === 'missing' && <p className="text-xs">还未保存 OpenAI Key。{settingsLink}</p>}
-      {keyStatus === 'error' && <p className="text-xs">无法读取 OpenAI Key 状态。{settingsLink}</p>}
-      <Button type="button" className="min-h-11 w-full" disabled={busy || !!editor || !!sketchForm || !!visibleSuggestion || !planned.plan || keyStatus === 'missing'}
+      {keyStatus === 'missing' && <p className="text-xs">还未保存 {provider.name} API Key。{settingsLink}</p>}
+      {keyStatus === 'error' && <p className="text-xs">无法读取 {provider.name} API Key 状态。{settingsLink}</p>}
+      {!keyStatus && <p role="status" className="text-xs">正在检查 {provider.name} 的配置…</p>}
+      <Button type="button" className="min-h-11 w-full" disabled={busy || !!editor || !!sketchForm || !!visibleSuggestion || !planned.plan || keyStatus !== 'ready'}
         onClick={() => void generate()}>{busy ? '处理中…' : '生成图片'}</Button>
     </section>
     {gallery && <AndroidGalleryDialog compactManagement slot={gallery.slot} onClose={() => setGallery(undefined)} onSelect={item => {
@@ -813,7 +839,7 @@ function Studio2Page() {
       setGallery(undefined)
       void run(() => setReferencePhoto(target, item.dataUrl))
     }} />}
-    {headBase && <AndroidHeadEdit base={headBase} model={draft.model} onClose={() => setHeadBase(undefined)} />}
+    {headBase && <AndroidHeadEdit base={headBase} model={toolGptModel(draft)} onClose={() => setHeadBase(undefined)} />}
     {preview && <AndroidImageViewer imageUrl={previewSrc ?? ''} open onOpenChange={open => { if (!open) setPreview(undefined) }}
       albumKey={androidAlbumKey(previewRecord)}
       loadStatus={!previewImage || previewSrc === '' ? '本机图片读取失败' : previewSrc === undefined ? '正在读取图片…' : undefined}

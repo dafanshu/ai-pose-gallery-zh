@@ -195,3 +195,17 @@ test('automatic uploads mark history only after confirmation and preserve the de
   assert.deepEqual(ids.map(hasConfirmedBackupMark), [true, true])
   assert.equal(persisted.size, 0)
 })
+
+test('fixed-character backups report the actual non-OpenAI generation provider', async () => {
+  const master = { id: 'master-id', bytes: 42 }
+  const data = await studio2BackupMetadata({
+    ...item, version: { number: 1, master, identity: master },
+    draft: { assetId: 'char-1', changes: ['background'], extras: [], descriptions: { background: '客厅' },
+      provider: 'doubao', model: 'doubao-seedream-5-5-261028', size: 'auto', quality: 'high' },
+    references: [{ image: master, roles: ['master', 'identity'] }],
+  }, 1054)
+  assert.deepEqual(data.generation, {
+    provider: 'doubao', model: 'doubao-seedream-5-5-261028', finalPrompt: item.prompt,
+    params: { size: '2K', watermark: true, responseFormat: 'b64_json', outputFormat: 'png' },
+  })
+})

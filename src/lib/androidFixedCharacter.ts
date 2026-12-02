@@ -1,4 +1,4 @@
-import { ANDROID_IMAGE_MODELS, ANDROID_REFERENCE_LIMIT } from './androidStudio'
+import { ANDROID_IMAGE_MODELS, getAndroidProvider, type AndroidProvider } from './androidStudio'
 import { normalizeBodyProfile, type BodyProfile } from './bodyProfile'
 import { idbRead, idbWrite, idbWriteMany } from './idbStorage'
 
@@ -36,6 +36,7 @@ export type Studio2Draft = {
   poseFacing?: Studio2PoseFacing
   modestCoverage?: boolean
   extras: ExtraReference[]; descriptions: Partial<Record<Change, string>>
+  provider?: AndroidProvider // Legacy drafts and histories default to GPT.
   model: string; size: string; quality: string
 }
 type Role = 'master' | 'identity' | 'shape' | 'outfit' | 'pose' | ExtraKind
@@ -142,8 +143,11 @@ export function planFixedEdit(draft: Studio2Draft, version?: CharacterVersion) {
   const has = (key: Change) => draft.changes.includes(key)
   const modestCoverage = draft.modestCoverage === true
   if (!modestCoverage && !has('outfit') && !has('pose') && !has('background') && !has('light') && !has('style')) throw Error('请选择本次需要修改的属性')
-  if (!ANDROID_IMAGE_MODELS.some(m => m.value === draft.model) || !(MODEL_SIZES as readonly string[]).includes(draft.size) ||
-      !(MODEL_QUALITIES as readonly string[]).includes(draft.quality)) throw Error('请选择安卓版支持的 OpenAI 模型和输出参数')
+  const provider = getAndroidProvider(draft.provider ?? 'gpt')
+  if (!provider || !provider.models.some(m => m.value === draft.model)) throw Error('请选择当前厂商支持的模型')
+  const isGpt = provider.id === 'gpt'
+  if (isGpt && (!(MODEL_SIZES as readonly string[]).includes(draft.size) ||
+      !(MODEL_QUALITIES as readonly string[]).includes(draft.quality))) throw Error('请选择安卓版支持的 OpenAI 输出参数')
   const poseOutfitConflict = studio2OutfitPoseConflict(draft)
   if (poseOutfitConflict) throw Error(poseOutfitConflict)
   const outfitAndPose = has('outfit') && has('pose')
@@ -181,9 +185,10 @@ export function planFixedEdit(draft: Studio2Draft, version?: CharacterVersion) {
   if (styleOnly && draft.outfit && references.some(ref => ref.image.id === draft.outfit?.id)) {
     throw Error('本地服饰对照图也被选为其他发送角色。请调整重复引用，再检查实际发送列表')
   }
-  if (references.length > ANDROID_REFERENCE_LIMIT) throw Error('最多发送 6 张参考图，请减少附加图')
+  if (references.length > provider.limit) throw Error(`${provider.name} 最多发送 ${provider.limit} 张参考图，当前 ${references.length} 张。请减少参考图或切换厂商。`)
+  const byteLimit = provider.id === 'gemini' ? 14 * 1024 * 1024 : maxInput
   if (references.some(({ image }) => image.bytes > maxSource) ||
-      references.reduce((sum, { image }) => sum + image.bytes, 0) > maxInput) throw Error('参考图总大小超出限制，请换用较小图片')
+      references.reduce((sum, { image }) => sum + image.bytes, 0) > byteLimit) throw Error(`参考图大小超出限制：单张最多 5 MiB、合计最多 ${byteLimit / (1024 * 1024)} MiB，请换用较小图片`)
 
   const target = (key: Change) => notes(key) ? `本项修改目标：${notes(key)}。此目标只在本项范围内生效。` : ''
   const preserve = (key: Change) => `保持图${master}的${CHANGES[key]}，本次不另设。`
@@ -229,7 +234,12 @@ export function planFixedEdit(draft: Studio2Draft, version?: CharacterVersion) {
       ? `保持自然解剖、接触点、透视及服装褶皱。核对${facing ? '可见的' : ''}面部与发型来自图${identity}，身体形体以图${shape}为准。只输出一张图片，不加无关文字、水印或标志。`
       : '保持自然解剖、接触点、透视及服装褶皱，保留固定身份及形体。只输出一张图片，不加无关文字、水印或标志。'],
   }
-  return { references, modules, prompt: Object.values(modules).map(lines => lines.filter(Boolean).join('\n')).join('\n\n') }
+  const prompt = Object.values(modules).map(lines => lines.filter(Boolean).join('\n')).join('\n\n')
+  const promptLimit = isGpt ? 32000 : 4000
+  if (prompt.length > promptLimit) throw Error(`${provider.name} 最多支持 ${promptLimit} 个提示词字符，请缩短修改说明或切换厂商。`)
+  const request = { provider: provider.id, model: draft.model, prompt,
+    size: isGpt ? draft.size : '', quality: isGpt ? draft.quality : '' }
+  return { references, modules, prompt, request }
 }
 
 type PendingImage = { image: StoredImage; value: string; thumb: string }

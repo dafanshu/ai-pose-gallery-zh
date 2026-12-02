@@ -85,6 +85,7 @@ export async function studioBackupMetadata(item: GenerationHistoryItem, version:
 
 export async function studio2BackupMetadata(item: Studio2History, version: number | null): Promise<BackupMetadata> {
   const draft = item.draft
+  const provider = draft.provider ?? 'gpt'
   const edits = ['outfit', 'pose', 'background', 'light', 'style'] as const
   const form = {
     kind: 'studio2', changes: draft.changes.filter(key => edits.includes(key)),
@@ -100,6 +101,6 @@ export async function studio2BackupMetadata(item: Studio2History, version: numbe
       ({ order: i + 1, roles: [...entry.roles], refId: await identifier(entry.image.id) }))),
   }
   return { ...base('studio2', item, version), form, generation: {
-    provider: 'gpt', model: draft.model, finalPrompt: item.prompt, params: params('gpt', draft.model, draft.size, draft.quality),
+    provider, model: draft.model, finalPrompt: item.prompt, params: params(provider, draft.model, draft.size, draft.quality),
   } }
 }

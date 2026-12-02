@@ -152,10 +152,10 @@ function ProviderSettings({ provider, model, active, status, updateStatus, onBus
     </Section>
 }
 
-export function AndroidStudioSettings({ fromStudio2 = false, showRemoteBackup = false }: { fromStudio2?: boolean; showRemoteBackup?: boolean }) {
+export function AndroidStudioSettings({ fromStudio2 = false, showRemoteBackup = false, initialProvider }: { fromStudio2?: boolean; showRemoteBackup?: boolean; initialProvider?: AndroidProvider }) {
   const { apiConfig } = useStudio()
   const [providerId, setProviderId] = useState<AndroidProvider>(() =>
-    fromStudio2 ? 'gpt' : ANDROID_PROVIDERS.find(provider => provider.id === apiConfig.activeProvider)?.id ?? ANDROID_PROVIDERS[0].id,
+    initialProvider ?? (fromStudio2 ? 'gpt' : ANDROID_PROVIDERS.find(provider => provider.id === apiConfig.activeProvider)?.id ?? ANDROID_PROVIDERS[0].id),
   )
   const [busy, setBusy] = useState(false)
   const [statuses, setStatuses] = useState<Partial<Record<AndroidProvider, KeyStatus>>>({})
@@ -183,7 +183,7 @@ export function AndroidStudioSettings({ fromStudio2 = false, showRemoteBackup = 
   return <>
     {showRemoteBackup && remoteBackup}
     <PageHeader title="设置" actions={<Button variant="outline" size="sm" asChild>{fromStudio2 ? <Link to="/studio2" search={{ source: undefined }}>返回合成台 2</Link> : <Link to="/studio">返回合成台</Link>}</Button>} />
-    <details className="rounded-lg border">
+    <details className="rounded-lg border" open={initialProvider ? true : undefined}>
       <summary className="min-h-11 cursor-pointer px-3 py-3 text-sm font-medium">厂商配置</summary>
       <div className="space-y-3 px-3 pb-3">
         <p className="text-sm text-muted-foreground">密钥按厂商分别保存在本机安全存储，不写入备份。已配置仅表示密钥已保存，不代表接口、余额或模型权限已验证。</p>

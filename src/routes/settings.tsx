@@ -1,5 +1,5 @@
 import { AndroidStudioSettings } from '@/components/studio/AndroidStudioSettings'
-import { isAndroidStudio } from '@/lib/androidStudio'
+import { getAndroidProvider, isAndroidStudio, type AndroidProvider } from '@/lib/androidStudio'
 import { DoubaoModelPicker } from '@/components/studio/DoubaoModelPicker'
 import { StudioBackupPanel } from '@/components/studio/StudioBackupPanel'
 import { EncryptedKeyPanel } from '@/components/studio/EncryptedKeyPanel'
@@ -31,8 +31,9 @@ import { COMFY_CONNECTION_LABELS } from '@/store/useComfyConnection'
 
 export const Route = createFileRoute('/settings')({
   staticData: { title: 'API 配置' },
-  validateSearch: (search: Record<string, unknown>): { from?: 'studio2'; section?: 'remote-backup' } => ({
+  validateSearch: (search: Record<string, unknown>): { from?: 'studio2'; section?: 'remote-backup'; provider?: AndroidProvider } => ({
     ...(search.from === 'studio2' ? { from: 'studio2' } : {}),
+    ...(search.from === 'studio2' && typeof search.provider === 'string' ? { provider: getAndroidProvider(search.provider)?.id } : {}),
     ...(search.section === 'remote-backup' ? { section: 'remote-backup' } : {}),
   }),
   component: SettingsPage,
@@ -41,8 +42,8 @@ export const Route = createFileRoute('/settings')({
 const PROVIDER_ORDER: ImageProviderId[] = ['gemini', 'gpt', 'qwen', 'doubao', 'comfyui']
 
 function SettingsPage() {
-  const { from, section } = Route.useSearch()
-  return isAndroidStudio() ? <AndroidStudioSettings fromStudio2={from === 'studio2'} showRemoteBackup={section === 'remote-backup'} /> : <DesktopSettingsPage />
+  const { from, section, provider } = Route.useSearch()
+  return isAndroidStudio() ? <AndroidStudioSettings key={provider} initialProvider={provider} fromStudio2={from === 'studio2'} showRemoteBackup={section === 'remote-backup'} /> : <DesktopSettingsPage />
 }
 
 function DesktopSettingsPage() {
