@@ -17,10 +17,23 @@ export const CHANGES = { outfit: '服饰与配饰', pose: '动作', background: 
 export type Change = keyof typeof CHANGES
 export type ExtraKind = 'background' | 'light' | 'style'
 export type ExtraReference = { kind: ExtraKind; image: StoredImage }
+export const STUDIO2_POSE_FACINGS = {
+  auto: '跟随姿势参考',
+  rear: '正背面（不回头）',
+  'rear-lookback': '背面回眸',
+} as const
+export type Studio2PoseFacing = keyof typeof STUDIO2_POSE_FACINGS
+
+const POSE_FACING_RULES: Record<Exclude<Studio2PoseFacing, 'auto'>, string> = {
+  rear: '人物朝向：正背面。头部、肩胸和骨盆都背向镜头。头部不回转，不出现正脸或侧脸；只呈现当前取景内可见的后脑、后颈与背部。',
+  'rear-lookback': '人物朝向：背面回眸。肩胸和骨盆仍背向镜头，只转动头部自然回眸。只呈现自然转头角度下可见的脸部，不转动躯干来露出正脸。',
+}
+
 export type Studio2Draft = {
   assetId: string; version: number; changes: Change[]; outfit?: StoredImage; pose?: StoredImage
   outfitMode?: 'image' | 'style-only'; outfitStyle?: string
   followPoseFraming?: boolean
+  poseFacing?: Studio2PoseFacing
   modestCoverage?: boolean
   extras: ExtraReference[]; descriptions: Partial<Record<Change, string>>
   model: string; size: string; quality: string
@@ -161,6 +174,8 @@ export function planFixedEdit(draft: Studio2Draft, version?: CharacterVersion) {
   const outfit = has('outfit') && !styleOnly && draft.outfit ? add(draft.outfit, 'outfit') : 0
   const pose = has('pose') && draft.pose ? add(draft.pose, 'pose') : 0
   const followFraming = Boolean(pose) && draft.followPoseFraming === true
+  const facing = has('pose') && (draft.poseFacing === 'rear' || draft.poseFacing === 'rear-lookback')
+    ? POSE_FACING_RULES[draft.poseFacing] : undefined
   const changes = [...(separateIdentity ? ['按身份参考应用面部与发型'] : []), ...draft.changes.map(key => CHANGES[key]), ...(modestCoverage ? ['必要的衣物遮盖'] : []), ...(followFraming ? ['镜头与构图'] : [])]
   const extras = draft.extras.filter(ref => has(ref.kind)).map(({ kind, image }) => ({ kind, index: add(image, kind) }))
   if (styleOnly && draft.outfit && references.some(ref => ref.image.id === draft.outfit?.id)) {
@@ -199,18 +214,19 @@ export function planFixedEdit(draft: Studio2Draft, version?: CharacterVersion) {
       has('pose') && `新视角衣物补全：仅在当前取景内，若目标动作露出了服装来源中看不到的衣面，延续${!has('outfit') ? `图${master}的原服装` : outfit ? `图${outfit}的服装` : '已指定的服装'}的面料、颜色、层次和剪裁。对无法确认的前胸、侧边及臀胯衣面，以连贯的不透明衣料保守补齐；不凭空增加开口、镂空、透视或露肤，${modestCoverage ? '除必要遮盖外，保留已经明确可见的款式。' : '不改变已经明确可见的款式。'}画面外或仍被遮挡的位置不补画，不为展示衣物改变动作、体型或取景。`,
       modestCoverage && '严格衣物遮盖：此要求优先于服饰参考、原服饰及局部修改描述。当前取景可见范围内，胸部、臀部和裆部必须由完整、连续、不透明的衣物覆盖。参考未展示的衣面，或原款露肤、透视、开口或镂空导致遮盖不足时，按原服饰色系、材质和层次推断并补上最少量的不透明衣料，例如同色内搭、连续后片或加长下摆。动作与透视变化后仍须保持覆盖；已充分遮盖的衣物保持不变。不要靠道具、手臂、马赛克或改裁切替代衣物；不改变人物身份、形体、姿势或构图，不补画画面之外的部位。'],
     POSE_PROMPT: ['【姿势迁移与镜头构图】', !has('pose') ? preserve('pose') : pose ?
-      `从图${pose}提取动作、关节角度、身体朝向、重心和接触点。不继承图${pose}的人体比例、外轮廓或服饰。` :
+      `从图${pose}提取动作、关节角度、${facing ? '' : '身体朝向、'}重心和接触点。不继承图${pose}的人体比例、外轮廓或服饰。` :
       '将指定动作迁移到母版的人体结构，不改变骨骼比例。',
       outfitAndPose && (pose
-        ? `图${pose}是动作的视觉来源。落实其主要关节姿态、身体朝向、重心和支撑关系，不回退到母版原动作。`
-        : '落实下方动作目标的主要关节姿态、朝向、重心和支撑关系，不回退到母版原动作。'),
+        ? `图${pose}是动作的视觉来源。落实其主要关节姿态、${facing ? '' : '身体朝向、'}重心和支撑关系，不回退到母版原动作。`
+        : `落实下方动作目标的主要关节姿态、${facing ? '' : '朝向、'}重心和支撑关系，不回退到母版原动作。`),
+      facing && `${facing} 人物相对镜头的朝向以此为准；优先于母版、身份图、服饰图、姿势图和动作文字中的不同朝向。不通过转动相机或改变取景来满足朝向；在相容时保留其余动作、左右关系、重心和支撑点。`,
       followFraming ? `镜头与构图跟随图${pose}：保留机位、透视、景别和可见范围；半身不补全全身，不为展示服装而拉远或扩大裁切。` :
         `镜头与构图沿用图${master}的机位、透视、景别和取景范围，不采用姿势参考的裁切或镜头，不因动作变化主动拉近或拉远。`,
-      has('pose') && (notes('pose') ? `动作目标（只描述动作，不改已确定的镜头或构图）：${notes('pose')}。` : '')],
+      has('pose') && (notes('pose') ? `动作目标（${facing ? '不覆盖上面选定的人物朝向；' : ''}只描述动作，不改已确定的镜头或构图）：${notes('pose')}。` : '')],
     STYLE_PROMPT: ['【背景、光影与画风】', ...(['background', 'light', 'style'] as const).flatMap(key =>
       has(key) ? [alts(key), target(key)] : [preserve(key)]), '表现方式不得改动已确定的比例、可见范围或镜头透视。'],
     OUTPUT_PROMPT: ['【最终输出约束】', separateIdentity
-      ? `保持自然解剖、接触点、透视及服装褶皱。核对面部与发型来自图${identity}，身体形体以图${shape}为准。只输出一张图片，不加无关文字、水印或标志。`
+      ? `保持自然解剖、接触点、透视及服装褶皱。核对${facing ? '可见的' : ''}面部与发型来自图${identity}，身体形体以图${shape}为准。只输出一张图片，不加无关文字、水印或标志。`
       : '保持自然解剖、接触点、透视及服装褶皱，保留固定身份及形体。只输出一张图片，不加无关文字、水印或标志。'],
   }
   return { references, modules, prompt: Object.values(modules).map(lines => lines.filter(Boolean).join('\n')).join('\n\n') }

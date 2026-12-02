@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { ANDROID_IMAGE_MODELS, androidStudio, describeOutfitStyle, isAndroidStudio, OUTFIT_STYLE_LABELS, type OutfitStyleFields } from '@/lib/androidStudio'
-import { CHANGES, MODEL_QUALITIES, MODEL_SIZES, STUDIO2_ROLE_LABELS, emptyStudio2, makeCharacterVersion, planFixedEdit, planPhotoLineArt, planSketchMaster,
+import { CHANGES, MODEL_QUALITIES, MODEL_SIZES, STUDIO2_POSE_FACINGS, STUDIO2_ROLE_LABELS, emptyStudio2, makeCharacterVersion, planFixedEdit, planPhotoLineArt, planSketchMaster,
   readStudio2, readStudio2Image, studio2OutfitPoseConflict, restoreStudio2Draft, stagePhotoLineArt, stageSketchMasterResult, stageStudio2Image, writeStudio2, writeStudio2Draft,
   type Change, type ExtraKind, type SketchMasterSources, type StoredImage, type Studio2Draft, type Studio2State } from '@/lib/androidFixedCharacter'
 import { androidAlbumKey } from '@/lib/androidAlbumMarks'
@@ -501,6 +501,15 @@ function Studio2Page() {
           }}>移除参考</Button></>}
       </div>}
       {key === 'pose' && <div className="space-y-2">
+        <label className="grid gap-1 text-sm">人物朝向
+          <select className={field} value={draft.poseFacing ?? 'auto'} onChange={e => {
+            const facing = e.currentTarget.value
+            updateDraft({ poseFacing: facing === 'rear' || facing === 'rear-lookback' ? facing : undefined })
+          }}>
+            {Object.entries(STUDIO2_POSE_FACINGS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        </label>
+        <p className="text-xs text-muted-foreground">只控制人物相对镜头的朝向，不改变机位、裁切或母版体型。</p>
         <Textarea aria-label="姿势目标" value={draft.descriptions.pose ?? ''} placeholder="可用文字描述，或补充姿势参考"
           maxLength={1000} onChange={e => editText('pose', e.currentTarget.value)} />
         {draft.pose && <label className="flex min-h-9 items-center gap-2 text-sm">

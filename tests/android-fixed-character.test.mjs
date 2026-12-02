@@ -359,3 +359,31 @@ test('strict coverage takes priority over outfit details without changing pose f
   assert.match(on.prompt, /除必要遮盖外，保留已经明确可见的款式/)
   assert.match(on.prompt, /不补画画面之外的部位/)
 })
+
+test('explicit rear pose separates head and torso facing from camera framing and keeps image refs', () => {
+  const input = draft({ changes: ['pose', 'outfit'], pose: ref('pose'), outfit: ref('outfit'),
+    poseFacing: 'rear', descriptions: { pose: '正脸看镜头，画面右侧手撑桌' } })
+  const fixedVersion = { ...version, identity: ref('identity') }
+  const normal = planFixedEdit({ ...input, poseFacing: 'auto' }, fixedVersion)
+  const back = planFixedEdit(input, fixedVersion)
+  assert.deepEqual(back.references, normal.references)
+  assert.deepEqual(back.modules.BODY_PROMPT, normal.modules.BODY_PROMPT)
+  assert.match(back.prompt, /人物朝向：正背面.*头部不回转，不出现正脸或侧脸/)
+  assert.match(back.prompt, /镜头与构图沿用图1/)
+  assert.match(back.prompt, /不覆盖上面选定的人物朝向/)
+  assert.match(back.prompt, /画面右侧手撑桌/)
+  assert.doesNotMatch(back.modules.POSE_PROMPT.join(' '), /提取动作、关节角度、身体朝向/)
+  assert.equal(planFixedEdit({ ...input, poseFacing: undefined }, fixedVersion).prompt, normal.prompt)
+})
+
+test('rear lookback persists through history restore, respects pose framing and is inert without pose', () => {
+  const input = draft({ changes: ['pose'], pose: ref('pose'), poseFacing: 'rear-lookback', followPoseFraming: true })
+  const planned = planFixedEdit(input, version)
+  assert.match(planned.prompt, /肩胸和骨盆仍背向镜头，只转动头部/)
+  assert.match(planned.prompt, /镜头与构图跟随图2/)
+  const restored = restoreStudio2Draft({ draft: input, references: planned.references })
+  assert.equal(restored.poseFacing, 'rear-lookback')
+  assert.equal(planFixedEdit(restored, version).prompt, planned.prompt)
+  const outfitOnly = { ...input, changes: ['outfit'], outfit: ref('outfit') }
+  assert.equal(planFixedEdit(outfitOnly, version).prompt, planFixedEdit({ ...outfitOnly, poseFacing: undefined }, version).prompt)
+})
