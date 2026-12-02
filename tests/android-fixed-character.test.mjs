@@ -326,3 +326,36 @@ test('background-only with the master as identity preserves its face and sends o
   assert.match(prompt, /保持图1的人物身份/)
   assert.doesNotMatch(prompt, /应用面部与发型|图2/)
 })
+
+test('the coverage option is off by default and legacy drafts keep exactly the same plan', () => {
+  assert.equal(emptyStudio2('gpt-image-2').draft.modestCoverage, false)
+  const off = draft({ changes: ['pose'], pose: ref('pose') })
+  const legacy = { ...off }
+  delete legacy.modestCoverage
+  assert.deepEqual(planFixedEdit(off, version), planFixedEdit(legacy, version))
+  assert.doesNotMatch(planFixedEdit(off, version).prompt, /严格衣物遮盖/)
+  assert.match(planFixedEdit(off, version).prompt, /新视角衣物补全/)
+})
+
+test('strict coverage can run on its own with only the original master image', () => {
+  const d = draft({ changes: [], modestCoverage: true })
+  const { references, prompt } = planFixedEdit(d, version)
+  assert.deepEqual(references, [{ image: master, roles: ['master', 'identity'] }])
+  assert.match(prompt, /只修改：必要的衣物遮盖/)
+  assert.match(prompt, /除下述必要遮盖外，保持图1的服饰与配饰/)
+  assert.match(prompt, /胸部、臀部和裆部必须由完整、连续、不透明的衣物覆盖/)
+  assert.match(prompt, /不改变人物身份、形体、姿势或构图/)
+  assert.equal(restoreStudio2Draft({ draft: d, references }).modestCoverage, true)
+})
+
+test('strict coverage takes priority over outfit details without changing pose framing or image roles', () => {
+  const d = draft({ changes: ['outfit', 'pose'], outfit: ref('outfit'), pose: ref('pose'), followPoseFraming: true })
+  const off = planFixedEdit(d, version)
+  const on = planFixedEdit({ ...d, modestCoverage: true }, version)
+  assert.deepEqual(on.references, off.references)
+  assert.deepEqual(on.modules.POSE_PROMPT, off.modules.POSE_PROMPT)
+  assert.deepEqual(on.modules.BODY_PROMPT, off.modules.BODY_PROMPT)
+  assert.match(on.prompt, /此要求优先于服饰参考、原服饰及局部修改描述/)
+  assert.match(on.prompt, /除必要遮盖外，保留已经明确可见的款式/)
+  assert.match(on.prompt, /不补画画面之外的部位/)
+})

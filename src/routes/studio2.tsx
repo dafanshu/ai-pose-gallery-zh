@@ -431,7 +431,8 @@ function Studio2Page() {
   const galleryButton = (slot: 'portrait' | 'costume' | 'pose', target: PickTarget, label: string, primary = false) =>
     <Button type="button" disabled={busy} variant={primary ? 'secondary' : 'outline'} onClick={() => setGallery({ slot, target })}>{label}</Button>
   const thumb = (image: StoredImage, label: string, onOpen = show) => <Studio2Thumb key={image.id + label} image={image} label={label} onOpen={onOpen} />
-  const editSummary = [...coreChanges, ...secondaryChanges].filter(key => draft.changes.includes(key)).map(shotLabel)
+  const editSummary: string[] = [...coreChanges, ...secondaryChanges].filter(key => draft.changes.includes(key)).map(shotLabel)
+  if (draft.modestCoverage === true) editSummary.push('必要衣物遮盖')
   const followsPoseFraming = planned.plan?.references.some(ref => ref.roles.includes('pose')) && draft.followPoseFraming === true
   const settingsLink = <Link to="/settings" search={{ from: 'studio2' }} className="underline">打开 OpenAI 设置</Link>
   const renderChange = (key: Change) => <div key={key} className="space-y-2 rounded-lg border px-3 pb-2">
@@ -689,6 +690,14 @@ function Studio2Page() {
       <p className="text-xs text-muted-foreground">只启用这张图要改的项目，其余沿用母版。</p>
       <fieldset disabled={busy} className="space-y-3">
         {coreChanges.map(renderChange)}
+        <div className="space-y-1 rounded-lg border p-3">
+          <label className="flex min-h-11 items-center gap-2 text-sm font-medium">
+            <input type="checkbox" className="size-4 shrink-0" checked={draft.modestCoverage === true}
+              onChange={e => updateDraft({ modestCoverage: e.currentTarget.checked })} />
+            脱敏（衣物遮盖）
+          </label>
+          <p className="text-xs text-muted-foreground">勾选后，要求用不透明衣物补齐画面内的必要遮盖。不勾选则沿用原规则。</p>
+        </div>
       </fieldset>
       <details className="space-y-3 rounded-lg border px-3 py-1">
         <summary className="min-h-11 cursor-pointer py-3 text-sm">
@@ -779,7 +788,7 @@ function Studio2Page() {
     <section aria-label="生成操作" className="sticky bottom-0 z-20 mt-3 space-y-1 border-t bg-background px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 shadow-[0_-4px_14px_-8px_rgba(0,0,0,0.4)]">
       <p className="text-sm font-medium" aria-live="polite">本次：{editSummary.length ? '改' + editSummary.join('、') : '尚未选择修改项'}</p>
       {version && <p className="text-xs text-muted-foreground">
-        {!draft.changes.includes('outfit') && '服饰沿用母版 · '}
+        {!draft.changes.includes('outfit') && (draft.modestCoverage === true ? '服饰沿用母版，仅补必要遮盖 · ' : '服饰沿用母版 · ')}
         {version.identity.id !== version.master.id ? '脸和发型按身份参考' : '身份沿用母版'} · {version.shape && version.shape.id !== version.master.id ? '形体按形体基准' : '形体沿用母版'}
         {planned.plan && draft.changes.includes('pose') && (followsPoseFraming ? ' · 跟随姿势图取景' : ' · 沿用母版取景')}
       </p>}
