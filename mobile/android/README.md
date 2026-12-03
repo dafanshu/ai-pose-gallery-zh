@@ -33,3 +33,7 @@ Actions 产物和上述 `assembleDebug` 都是测试包。长期使用时请按[
 - 首机验收顺序：离线打开和选择图片 → 关闭重开后检查草稿 → 保存及清除测试 Key（不触发生成） → 用您自己的已授权 Key 和非敏感素材手动发起一张 → 验证保存相册、历史和失败无自动重发。不要用生产密钥做工具日志或截图。
 
 参考：[Capacitor 环境要求](https://capacitorjs.com/docs/getting-started/environment-setup)、[Gradle 官方校验值](https://gradle.org/release-checksums/)、[Android Keystore](https://developer.android.com/privacy-and-security/keystore)、[Android 共享媒体存储](https://developer.android.com/training/data-storage/shared/media)。
+
+### Supplemental material ZIPs
+
+In either studio's local reference picker, open **素材包 → 管理素材包 → 导入补充包** (when management is not collapsed, use the button directly). Existing v1 ZIPs work as-is. The active primary pack remains in place, and the picker searches and filters primary and supplemental assets together. Adding the exact same ZIP again does not create duplicate entries. Replacing or removing the primary pack does not remove supplements, and removing supplements requires a separate confirmation. Previously selected reference images and generation history are not changed. The app supports up to eight supplements, with at most 1,000 entries and 256 MiB per supplement. A separately rebuilt ZIP is treated as a new package.

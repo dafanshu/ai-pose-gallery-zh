@@ -18,6 +18,7 @@ import { Route as RemoteBackupsRouteImport } from './routes/remote-backups'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as StudioRouteImport } from './routes/studio'
 import { Route as Studio2RouteImport } from './routes/studio2'
+import { Route as Studio3RouteImport } from './routes/studio3'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -64,6 +65,11 @@ const Studio2Route = Studio2RouteImport.update({
   path: '/studio2',
   getParentRoute: () => rootRouteImport,
 } as any)
+const Studio3Route = Studio3RouteImport.update({
+  id: '/studio3',
+  path: '/studio3',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -75,6 +81,7 @@ export interface FileRoutesByFullPath {
   '/settings': typeof SettingsRoute
   '/studio': typeof StudioRoute
   '/studio2': typeof Studio2Route
+  '/studio3': typeof Studio3Route
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -86,6 +93,7 @@ export interface FileRoutesByTo {
   '/settings': typeof SettingsRoute
   '/studio': typeof StudioRoute
   '/studio2': typeof Studio2Route
+  '/studio3': typeof Studio3Route
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -98,6 +106,7 @@ export interface FileRoutesById {
   '/settings': typeof SettingsRoute
   '/studio': typeof StudioRoute
   '/studio2': typeof Studio2Route
+  '/studio3': typeof Studio3Route
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -111,6 +120,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/studio'
     | '/studio2'
+    | '/studio3'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -122,6 +132,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/studio'
     | '/studio2'
+    | '/studio3'
   id:
     | '__root__'
     | '/'
@@ -133,6 +144,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/studio'
     | '/studio2'
+    | '/studio3'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -145,6 +157,7 @@ export interface RootRouteChildren {
   SettingsRoute: typeof SettingsRoute
   StudioRoute: typeof StudioRoute
   Studio2Route: typeof Studio2Route
+  Studio3Route: typeof Studio3Route
 }
 
 declare module '@tanstack/react-router' {
@@ -212,6 +225,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof Studio2RouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/studio3': {
+      id: '/studio3'
+      path: '/studio3'
+      fullPath: '/studio3'
+      preLoaderRoute: typeof Studio3RouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -225,6 +245,7 @@ const rootRouteChildren: RootRouteChildren = {
   SettingsRoute: SettingsRoute,
   StudioRoute: StudioRoute,
   Studio2Route: Studio2Route,
+  Studio3Route: Studio3Route,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

@@ -149,6 +149,63 @@ public class GalleryZipStoreTest {
         assertEquals(1, dir.list().length);
     }
 
+    @Test public void supplementsKeepBaseAndResolvePackLocalIdsAfterReload() throws Exception {
+        var dir = privateFiles.getRoot();
+        var store = new GalleryZipLibrary(dir);
+        byte[] baseImage = jpeg(100, 64), supplementImage = jpeg(110, GalleryZipStore.CHUNK + 17);
+        byte[] base = pack("主素材", "thumbs/1.jpg", 100, true, baseImage);
+        byte[] extra = pack("补充素材", "thumbs/1.jpg", 100, true, supplementImage);
+        var first = store.install(new ByteArrayInputStream(base), false, () -> false);
+        assertTrue(store.install(new ByteArrayInputStream(base), true, () -> false).duplicate());
+        var added = store.install(new ByteArrayInputStream(extra), true, () -> false);
+        assertEquals(1, added.imported());
+        assertFalse(added.duplicate());
+        var combined = added.catalog();
+        assertEquals(2, combined.items().size());
+        assertTrue(combined.baseInstalled());
+        assertEquals(1, combined.supplementCount());
+        int extraId = combined.items().get(1).id();
+        assertNotEquals(1, extraId);
+        assertThrows(IOException.class, () -> store.read(first.catalog().revision(), 1, "image", 0));
+        assertArrayEquals(baseImage, store.read(combined.revision(), 1, "image", 0).data());
+        var part = store.read(combined.revision(), extraId, "image", 0);
+        assertEquals(Integer.valueOf(GalleryZipStore.CHUNK), part.nextOffset());
+        assertArrayEquals(Arrays.copyOf(supplementImage, GalleryZipStore.CHUNK), part.data());
+        var duplicate = store.install(new ByteArrayInputStream(extra), true, () -> false);
+        assertTrue(duplicate.duplicate());
+        assertEquals(combined.revision(), duplicate.catalog().revision());
+        assertEquals(0, duplicate.imported());
+        var reopened = new GalleryZipLibrary(dir);
+        var afterRestart = reopened.status();
+        assertEquals(extraId, reopened.page(afterRestart.revision(), 0).get(1).id());
+        var replacement = pack("新主素材", "thumbs/1.jpg", 100, true, baseImage);
+        var replaced = reopened.install(new ByteArrayInputStream(replacement), false, () -> false).catalog();
+        assertEquals("新主素材", replaced.items().get(0).name());
+        assertEquals("补充素材", replaced.items().get(1).name());
+        reopened.clear(false);
+        assertFalse(reopened.status().baseInstalled());
+        assertEquals(1, reopened.status().items().size());
+        reopened.clear(true);
+        assertNull(reopened.status());
+    }
+
+    @Test public void rejectedSupplementDoesNotModifyBaseOrPreviouslyInstalledSupplement() throws Exception {
+        var dir = privateFiles.getRoot();
+        var store = new GalleryZipLibrary(dir);
+        var base = pack("主素材", "thumbs/1.jpg", 100, true, jpeg(100, 64));
+        var extra = pack("补充素材", "thumbs/1.jpg", 100, true, jpeg(110, 64));
+        store.install(new ByteArrayInputStream(base), false, () -> false);
+        var prior = store.install(new ByteArrayInputStream(extra), true, () -> false).catalog();
+        var failure = assertThrows(GalleryZipStore.ImportFailure.class, () ->
+            store.install(new ByteArrayInputStream(Arrays.copyOf(extra, extra.length - 1)), true, () -> false));
+        assertEquals(GalleryZipStore.ImportStep.ARCHIVE, failure.step);
+        assertEquals(prior.revision(), store.status().revision());
+        store.clear(true);
+        assertTrue(store.status().baseInstalled());
+        assertEquals("主素材", store.status().items().get(0).name());
+        store.clear(false);
+    }
+
     private static GalleryZipStore.ImportStep failureFor(GalleryZipStore store, byte[] data) {
         return assertThrows(GalleryZipStore.ImportFailure.class,
             () -> store.install(new ByteArrayInputStream(data), () -> false)).step;

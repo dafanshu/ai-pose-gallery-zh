@@ -21,6 +21,7 @@ function RootLayout() {
           <nav aria-label="主要页面" className="flex w-full flex-wrap items-center gap-1 sm:w-auto">
             <Link to="/studio" className="flex min-h-11 items-center rounded-lg px-1 text-sm whitespace-nowrap sm:px-3" activeProps={{ className: 'bg-primary/10 font-semibold text-primary' }}>合成台</Link>
             <Link to="/studio2" search={{ source: undefined }} className="flex min-h-11 items-center rounded-lg px-1 text-sm whitespace-nowrap sm:px-2" activeProps={{ className: 'bg-primary/10 font-semibold text-primary' }}>合成台 2</Link>
+            <Link to="/studio3" className="flex min-h-11 items-center rounded-lg px-1 text-sm whitespace-nowrap sm:px-2" activeProps={{ className: 'bg-primary/10 font-semibold text-primary' }}>合成台 3</Link>
             <Link to="/poses" className="flex min-h-11 items-center rounded-lg px-1 text-sm whitespace-nowrap sm:px-2" activeProps={{ className: 'bg-primary/10 font-semibold text-primary' }}>姿势库</Link>
             <Link to="/remote-backups" className="flex min-h-11 items-center rounded-lg px-1 text-sm whitespace-nowrap sm:px-2" activeProps={{ className: 'bg-primary/10 font-semibold text-primary' }}>远端备份</Link>
             <Link to="/settings" className="flex min-h-11 items-center rounded-lg px-1 text-sm whitespace-nowrap sm:px-3" activeProps={{ className: 'bg-primary/10 font-semibold text-primary' }}>设置</Link>

@@ -90,3 +90,15 @@ test('ZIP photos must respect their distinct dimension and byte budgets', async 
     ...thumbResponse, data: Buffer.concat([JPEG, Buffer.alloc(128 * 1024, 0)]).toString('base64'),
   }) }, 'rev', 7, 'thumb'), /素材包/)
 })
+
+test('primary and supplemental rows remain searchable together and retain distinct image IDs', async () => {
+  const status = { installed: true, revision: 'added', count: 3, baseInstalled: true, supplementCount: 1 }
+  const rows = [row(1, 'pose'), row(2, 'costume'), { ...row(10_001, 'portrait'), tags: ['虚拟人像'] }]
+  const catalog = await galleryZipCatalog({ listGalleryZip: async () => ({ items: rows, nextOffset: null }) }, status)
+  assert.equal(catalog.supplementCount, 1)
+  assert.equal(searchAndroidGallery(catalog, 'portrait', '', '虚拟人像')[0].id, 10_001)
+  assert.equal(searchAndroidGallery(catalog, 'pose', '', '')[0].id, 1)
+  assert.equal(searchAndroidGallery(catalog, 'costume', '', '')[0].id, 2)
+  await assert.rejects(galleryZipCatalog({}, { ...status, baseInstalled: false, count: 1001 }), /素材包/)
+  await assert.rejects(galleryZipCatalog({}, { ...status, supplementCount: 9 }), /素材包/)
+})

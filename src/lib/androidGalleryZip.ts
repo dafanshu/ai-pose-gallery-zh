@@ -3,28 +3,32 @@ import type { ReferenceSlot } from './randomRecipe'
 
 export const GALLERY_PAGE = 24
 const INDEX_PAGE = 100
-const MAX_ROWS = 10_000
+const MAX_BASE_ROWS = 10_000
+const MAX_SUPPLEMENTS = 8
+const MAX_SUPPLEMENT_ROWS = 1_000
 const CACHE_LIMIT = 48
 const THUMB_WORKERS = 3
 const THUMB_BYTES = 128 * 1024
 
 export type GalleryZipItem = { id: number; slot: ReferenceSlot; name: string; tags: string[] }
-type ZipStatus = { installed: false } | { installed: true; revision: string; count: number }
+type ZipStatus = { installed: false } | { installed: true; revision: string; count: number; baseInstalled?: boolean; supplementCount?: number }
 type Installed = Extract<ZipStatus, { installed: true }>
 export type GalleryZipCatalog = Installed & { items: GalleryZipItem[] }
 export interface GalleryZipBridge {
   galleryZipStatus(): Promise<ZipStatus>
-  pickGalleryZip(): Promise<Installed | { cancelled: true }>
+  pickGalleryZip(input?: { supplement: boolean }): Promise<(Installed & { imported?: number; duplicate?: boolean }) | { cancelled: true }>
   listGalleryZip(input: { revision: string; offset: number }): Promise<{ items: GalleryZipItem[]; nextOffset: number | null }>
   readGalleryZipImage(input: { revision: string; id: number; kind: 'thumb' | 'image'; offset: number }): Promise<{ data: string; nextOffset: number | null; mime: 'image/jpeg' }>
-  clearGalleryZip(): Promise<void>
+  clearGalleryZip(input?: { supplement: boolean }): Promise<void>
 }
 
 function invalid(): never { throw new Error('无法读取 ZIP 素材包，请重新导入有效的手机图库。') }
 
 export async function galleryZipCatalog(bridge: GalleryZipBridge, status: Installed): Promise<GalleryZipCatalog> {
-  const { revision, count } = status
-  if (!revision || !Number.isInteger(count) || count < 1 || count > MAX_ROWS) return invalid()
+  const { revision, count, supplementCount = 0 } = status
+  if (!Number.isInteger(supplementCount) || supplementCount < 0 || supplementCount > MAX_SUPPLEMENTS) return invalid()
+  const maxRows = (status.baseInstalled === false ? 0 : MAX_BASE_ROWS) + supplementCount * MAX_SUPPLEMENT_ROWS
+  if (!revision || !Number.isInteger(count) || count < 1 || count > maxRows) return invalid()
   const items: GalleryZipItem[] = []
   const ids = new Set<number>()
   for (let offset = 0; offset < count;) {
@@ -40,7 +44,7 @@ export async function galleryZipCatalog(bridge: GalleryZipBridge, status: Instal
     }
     offset += result.items.length
   }
-  return { installed: true, revision, count, items }
+  return { ...status, items }
 }
 
 export async function galleryZipImage(bridge: GalleryZipBridge, revision: string, id: number, kind: 'thumb' | 'image') {

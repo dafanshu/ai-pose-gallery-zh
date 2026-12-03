@@ -27,7 +27,7 @@ public final class RoleStudioPlugin extends Plugin {
     private final AtomicBoolean picking = new AtomicBoolean();
     private final AtomicBoolean destroyed = new AtomicBoolean();
     private GalleryPackInput galleryInput;
-    private GalleryZipStore galleryZip;
+    private GalleryZipLibrary galleryZip;
     private BackupDocuments backupDocuments;
     private final CaptionImageSource.Request captionSource = (token, id, version, purpose) ->
         getActivity().runOnUiThread(() -> {
@@ -62,7 +62,7 @@ public final class RoleStudioPlugin extends Plugin {
 
     @Override public void load() {
         galleryInput = new GalleryPackInput(getContext().getCacheDir());
-        galleryZip = new GalleryZipStore(getContext().getFilesDir());
+        galleryZip = new GalleryZipLibrary(getContext().getFilesDir());
         backupDocuments = new BackupDocuments(getContext().getCacheDir());
     }
 
@@ -216,10 +216,10 @@ public final class RoleStudioPlugin extends Plugin {
                 catch (java.io.IOException | RuntimeException failure) {
                     throw new GalleryZipStore.ImportFailure(GalleryZipStore.ImportStep.READ, failure);
                 }
-                GalleryZipStore.Index installed;
-                try { installed = galleryZip.install(input, destroyed::get); }
+                GalleryZipLibrary.ImportResult installed;
+                try { installed = galleryZip.install(input, Boolean.TRUE.equals(call.getBoolean("supplement")), destroyed::get); }
                 finally { if (input != null) try { input.close(); } catch (java.io.IOException ignored) {} }
-                if (!destroyed.get()) call.resolve(galleryStatus(installed));
+                if (!destroyed.get()) call.resolve(galleryStatus(installed.catalog()).put("imported", installed.imported()).put("duplicate", installed.duplicate()));
             } catch (GalleryZipStore.ImportFailure failure) {
                 if (!destroyed.get()) rejectGalleryImport(call, failure.step);
             } catch (Exception failure) {
@@ -235,13 +235,15 @@ public final class RoleStudioPlugin extends Plugin {
             case CONTENT -> "ZIP 已读到，但素材索引或图片未通过校验（ZIP-CONTENT）。";
             case WRITE -> "无法将素材包写入应用存储（ZIP-WRITE）。";
             case INTERRUPTED -> "导入已中断（ZIP-INTERRUPTED）。";
+            case SUPPLEMENT_LIMIT -> "补充包最多保留 8 个，每包限 1000 项和 256 MiB（ZIP-SUPPLEMENT_LIMIT）。";
         };
         call.reject(detail + " 旧素材包未被替换。", "GALLERY_ZIP_IMPORT_" + step.name());
     }
 
-    private static JSObject galleryStatus(GalleryZipStore.Index index) {
+    private static JSObject galleryStatus(GalleryZipLibrary.Catalog index) {
         if (index == null) return new JSObject().put("installed", false);
-        return new JSObject().put("installed", true).put("revision", index.revision()).put("count", index.items().size());
+        return new JSObject().put("installed", true).put("revision", index.revision()).put("count", index.items().size())
+            .put("baseInstalled", index.baseInstalled()).put("supplementCount", index.supplementCount());
     }
 
     @PluginMethod public void galleryZipStatus(PluginCall call) {
@@ -287,7 +289,7 @@ public final class RoleStudioPlugin extends Plugin {
     @PluginMethod public void clearGalleryZip(PluginCall call) {
         if (!picking.compareAndSet(false, true)) { call.reject("请先结束正在进行的文件导入。", "PICKER_BUSY"); return; }
         IO.execute(() -> {
-            try { galleryZip.clear(); call.resolve(); }
+            try { galleryZip.clear(Boolean.TRUE.equals(call.getBoolean("supplement"))); call.resolve(); }
             catch (Exception failure) { call.reject("无法移除 ZIP 素材包。", "GALLERY_ZIP_REMOVE"); }
             finally { picking.set(false); }
         });

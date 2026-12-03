@@ -63,12 +63,12 @@ final class GalleryZipStore {
     }
 
     interface Stopped { boolean get(); }
-    private static void checkStopped(Stopped stopped) throws IOException {
+    static void checkStopped(Stopped stopped) throws IOException {
         if (stopped.get()) throw new ImportFailure(ImportStep.INTERRUPTED, null);
     }
 
     enum ImportStep {
-        READ, ARCHIVE, CONTENT, WRITE, INTERRUPTED
+        READ, ARCHIVE, CONTENT, WRITE, INTERRUPTED, SUPPLEMENT_LIMIT
     }
 
     static final class ImportFailure extends IOException {
@@ -86,7 +86,7 @@ final class GalleryZipStore {
         File staged = null;
         try {
             staged = File.createTempFile("role-studio-gallery-stage-", ".tmp", destination.getParentFile());
-            stage(input, staged, stopped);
+            stage(input, staged, stopped, MAX_ARCHIVE);
 
             step = ImportStep.ARCHIVE;
             preflight(staged);
@@ -122,7 +122,7 @@ final class GalleryZipStore {
         }
     }
 
-    private static void stage(InputStream input, File staged, Stopped stopped) throws IOException {
+    static void stage(InputStream input, File staged, Stopped stopped, long limit) throws IOException {
         try (var output = new FileOutputStream(staged)) {
             byte[] buffer = new byte[64 * 1024];
             long size = 0;
@@ -141,7 +141,7 @@ final class GalleryZipStore {
                     throw new ImportFailure(ImportStep.READ, failure);
                 }
                 if (n == -1) break;
-                if (n > MAX_ARCHIVE - size) throw new ImportFailure(ImportStep.ARCHIVE, null);
+                if (n > limit - size) throw new ImportFailure(limit == MAX_ARCHIVE ? ImportStep.ARCHIVE : ImportStep.SUPPLEMENT_LIMIT, null);
                 size += n;
                 output.write(buffer, 0, n);
             }
@@ -175,26 +175,28 @@ final class GalleryZipStore {
             Index index = at(revision);
             if (id == null || !index.byId.containsKey(id) || !("thumb".equals(kind) || "image".equals(kind)) ||
                 offset == null || offset < 0 || offset % CHUNK != 0) throw new IOException("Invalid gallery image");
-            {
-                ZipEntry entry = reader.getEntry(path(id, "thumb".equals(kind)));
-                if (entry == null || offset >= entry.getSize()) throw new IOException("Invalid gallery image offset");
-                try (var image = reader.getInputStream(entry)) {
-                    for (int skipped = 0; skipped < offset;) {
-                        long n = image.skip(offset - skipped);
-                        if (n > 0) skipped += (int) n;
-                        else if (image.read() != -1) skipped++;
-                        else throw new IOException("Short gallery image");
-                    }
-                    int end = (int) Math.min(entry.getSize(), offset + CHUNK);
-                    byte[] b = new byte[end - offset];
-                    for (int read = 0; read < b.length;) {
-                        int n = image.read(b, read, b.length - read);
-                        if (n <= 0) throw new IOException("Short gallery image");
-                        read += n;
-                    }
-                    return new Part(b, end < entry.getSize() ? end : null);
-                }
+            return readPart(reader, id, kind, offset);
+        }
+    }
+
+    static Part readPart(ZipFile zip, int id, String kind, int offset) throws IOException {
+        ZipEntry entry = zip.getEntry(path(id, "thumb".equals(kind)));
+        if (entry == null || offset >= entry.getSize()) throw new IOException("Invalid gallery image offset");
+        try (var image = zip.getInputStream(entry)) {
+            for (int skipped = 0; skipped < offset;) {
+                long n = image.skip(offset - skipped);
+                if (n > 0) skipped += (int) n;
+                else if (image.read() != -1) skipped++;
+                else throw new IOException("Short gallery image");
             }
+            int end = (int) Math.min(entry.getSize(), offset + CHUNK);
+            byte[] b = new byte[end - offset];
+            for (int read = 0; read < b.length;) {
+                int n = image.read(b, read, b.length - read);
+                if (n <= 0) throw new IOException("Short gallery image");
+                read += n;
+            }
+            return new Part(b, end < entry.getSize() ? end : null);
         }
     }
 

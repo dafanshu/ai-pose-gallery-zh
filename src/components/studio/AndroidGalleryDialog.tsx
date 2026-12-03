@@ -11,9 +11,10 @@ import { androidStudio } from '@/lib/androidStudio'
 import { idbDelete, idbRead } from '@/lib/idbStorage'
 import type { ReferenceSlot } from '@/lib/randomRecipe'
 
-type Catalog = GalleryZipCatalog | AndroidGalleryPack
 type CatalogRow = GalleryZipItem | AndroidGalleryItem
-const isZip = (pack: Catalog | null): pack is GalleryZipCatalog => pack !== null && 'revision' in pack
+type CombinedCatalog = Omit<GalleryZipCatalog, 'items'> & { items: CatalogRow[]; legacyInstalled?: boolean }
+type Catalog = CombinedCatalog | AndroidGalleryPack
+const isZip = (pack: Catalog | null): pack is CombinedCatalog => pack !== null && 'revision' in pack
 
 export function AndroidGalleryDialog({ slot, onClose, onSelect, poseFocus, compactManagement = false }: {
   slot: ReferenceSlot | null
@@ -29,19 +30,21 @@ export function AndroidGalleryDialog({ slot, onClose, onSelect, poseFocus, compa
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
-  const [dialogAction, setDialogAction] = useState<'replace' | 'clear' | null>(null)
+  const [dialogAction, setDialogAction] = useState<'replace' | 'clear' | 'clear-supplements' | null>(null)
   const [thumbs] = useState(() => makeGalleryThumbs(androidStudio))
   const operation = useRef(false)
-  const loaded = useRef(false)
   const mounted = useRef(false)
   const opened = Boolean(slot)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
 
-  const localCatalog = async () => {
-    const native = await androidStudio.galleryZipStatus()
-    if (native.installed) return galleryZipCatalog(androidStudio, native)
+  const localCatalog = async (native?: Awaited<ReturnType<typeof androidStudio.galleryZipStatus>>): Promise<Catalog | null> => {
+    const current = native ?? await androidStudio.galleryZipStatus()
+    if (current.installed && current.baseInstalled !== false) return galleryZipCatalog(androidStudio, current)
     const saved = await idbRead<unknown>(ANDROID_GALLERY_KEY)
-    return saved === undefined ? null : validateAndroidGallery(saved)
+    const legacy = saved === undefined ? null : validateAndroidGallery(saved)
+    if (!current.installed) return legacy
+    const zip = await galleryZipCatalog(androidStudio, current)
+    return { ...zip, items: [...(legacy?.items ?? []), ...zip.items], legacyInstalled: Boolean(legacy) }
   }
   const readCatalog = async () => {
     if (operation.current) return
@@ -58,13 +61,12 @@ export function AndroidGalleryDialog({ slot, onClose, onSelect, poseFocus, compa
   }
 
   useEffect(() => {
-    if (!opened || loaded.current) return
-    loaded.current = true
+    if (!opened) return
     // oxlint-disable-next-line react/set-state-in-effect -- asynchronous local catalog load on first open
     void readCatalog()
   }, [opened])
 
-  const choosePack = async () => {
+  const choosePack = async (supplement = false) => {
     if (operation.current) return
     operation.current = true
     setBusy(true)
@@ -73,19 +75,21 @@ export function AndroidGalleryDialog({ slot, onClose, onSelect, poseFocus, compa
     setDialogAction(null)
     let installed = false
     try {
-      const result = await androidStudio.pickGalleryZip()
+      const result = await androidStudio.pickGalleryZip({ supplement })
       if ('cancelled' in result) return
       installed = true
-      setPack(await galleryZipCatalog(androidStudio, result))
+      setPack(await localCatalog(result))
       setStatus('ready')
-      setMessage(`已导入 ${result.count} 项素材，可离线选用。`)
+      setMessage(result.duplicate ? '这份素材包已导入，无需重复添加。' : supplement
+        ? `已添加 ${result.imported} 项补充素材，原素材包保留。`
+        : `已导入 ${result.imported ?? result.count} 项素材，可离线选用。`)
     } catch (failure) {
       if (installed) { setPack(null); setStatus('failed') }
       setError(failure instanceof Error ? failure.message : '导入失败，请检查文件和设备空间。')
     } finally { operation.current = false; setBusy(false) }
   }
 
-  const removePack = async () => {
+  const removePack = async (supplement = false) => {
     if (operation.current) return
     operation.current = true
     setBusy(true)
@@ -93,14 +97,17 @@ export function AndroidGalleryDialog({ slot, onClose, onSelect, poseFocus, compa
     setMessage('')
     setDialogAction(null)
     try {
-      const removeZip = isZip(pack) || (status === 'failed' &&
-        (await androidStudio.galleryZipStatus().catch(() => ({ installed: true }))).installed)
-      if (removeZip) await androidStudio.clearGalleryZip()
-      else await idbDelete(ANDROID_GALLERY_KEY)
+      if (supplement) {
+        await androidStudio.clearGalleryZip({ supplement: true })
+      } else {
+        const native = await androidStudio.galleryZipStatus().catch(() => null)
+        if (!native || (native.installed && native.baseInstalled !== false)) await androidStudio.clearGalleryZip()
+        else await idbDelete(ANDROID_GALLERY_KEY)
+      }
       const fallback = await localCatalog()
       setPack(fallback)
       setStatus('ready')
-      setMessage(removeZip && fallback ? '已移除 ZIP 素材包，已恢复原有的小型素材包。' : '已移除本机素材包。已选参考图和生成记录不受影响。')
+      setMessage(supplement ? '已移除补充包，主素材包不受影响。' : '已移除主素材包，补充包和已选参考图不受影响。')
     } catch { setError('未能读取或移除素材包，请重试。') }
     finally { operation.current = false; setBusy(false) }
   }
@@ -130,12 +137,16 @@ export function AndroidGalleryDialog({ slot, onClose, onSelect, poseFocus, compa
 
   const custom = !poseFocus && view === 'custom'
   const slotLabel = ANDROID_GALLERY_SLOTS.find(item => item.id === slot)?.label
+  const baseInstalled = isZip(pack) ? pack.baseInstalled !== false || pack.legacyInstalled : Boolean(pack)
+  const supplementCount = isZip(pack) ? pack.supplementCount ?? 0 : 0
   const packActions = <div className="flex flex-wrap items-center gap-2">
-    <Button type="button" variant="outline" size="sm" className="min-h-11" onClick={() => (pack || status === 'failed') ? setDialogAction('replace') : void choosePack()} disabled={busy || status === 'reading'}>
+    <Button type="button" variant="outline" size="sm" className="min-h-11" onClick={() => (baseInstalled || status === 'failed') ? setDialogAction('replace') : void choosePack()} disabled={busy || status === 'reading'}>
       {busy ? <LoaderCircleIcon className="size-4 animate-spin" /> : <FileUpIcon className="size-4" />}
-      {pack ? '替换素材包' : '导入素材包'}
+      {baseInstalled ? '替换素材包' : '导入素材包'}
     </Button>
-    {(pack || status === 'failed') && <Button type="button" variant="ghost" size="sm" className="min-h-11" disabled={busy} onClick={() => setDialogAction('clear')}>移除素材包</Button>}
+    <Button type="button" variant="outline" size="sm" className="min-h-11" disabled={busy || status === 'reading'} onClick={() => void choosePack(true)}>导入补充包</Button>
+    {(baseInstalled || status === 'failed') && <Button type="button" variant="ghost" size="sm" className="min-h-11" disabled={busy} onClick={() => setDialogAction('clear')}>移除主素材包</Button>}
+    {(supplementCount > 0 || status === 'failed') && <Button type="button" variant="ghost" size="sm" className="min-h-11" disabled={busy} onClick={() => setDialogAction('clear-supplements')}>移除补充包{supplementCount > 0 ? `（${supplementCount}）` : ''}</Button>}
     {status === 'failed' && <Button type="button" variant="ghost" size="sm" className="min-h-11" disabled={busy} onClick={() => void readCatalog()}>重试读取</Button>}
   </div>
   return <Dialog open={opened} onOpenChange={open => { if (!open) close() }}>
@@ -158,9 +169,9 @@ export function AndroidGalleryDialog({ slot, onClose, onSelect, poseFocus, compa
       {status === 'reading' && <p role="status" className="text-sm text-muted-foreground">正在读取本机素材索引…</p>}
       {busy && <p role="status" className="text-sm text-muted-foreground">正在处理本地素材，大文件导入可能需要等待。</p>}
       {dialogAction && <div className="space-y-2 rounded-lg border p-3 text-sm">
-        <p>{dialogAction === 'replace' ? '选择新 ZIP 素材包。只有成功校验后才会替换本机图库。' : '移除后需重新导入才能浏览此素材包。'}已选参考图和生成记录不受影响。</p>
-        <Button type="button" size="sm" variant={dialogAction === 'clear' ? 'destructive' : 'default'} className="mr-2 min-h-11"
-          onClick={() => void (dialogAction === 'clear' ? removePack() : choosePack())}>{dialogAction === 'clear' ? '确认移除' : '选择新素材包'}</Button>
+        <p>{dialogAction === 'replace' ? '选择新的主素材包，成功后只替换主包，补充包保留。' : dialogAction === 'clear-supplements' ? '确定移除所有补充包？主素材包保留。' : '确定移除主素材包？补充包保留。'}已选参考图和生成记录不受影响。</p>
+        <Button type="button" size="sm" variant={dialogAction === 'replace' ? 'default' : 'destructive'} className="mr-2 min-h-11"
+          onClick={() => void (dialogAction === 'replace' ? choosePack() : removePack(dialogAction === 'clear-supplements'))}>{dialogAction === 'replace' ? '选择新素材包' : '确认移除'}</Button>
         <Button type="button" variant="outline" size="sm" className="min-h-11" onClick={() => setDialogAction(null)}>取消</Button>
       </div>}
       {slot && <AndroidGalleryResults key={slot + ':' + (isZip(pack) ? pack.revision : 'legacy') + ':' + (poseFocus?.group ?? '')} poseFocus={poseFocus} pack={pack} slot={slot} ready={status === 'ready'}
