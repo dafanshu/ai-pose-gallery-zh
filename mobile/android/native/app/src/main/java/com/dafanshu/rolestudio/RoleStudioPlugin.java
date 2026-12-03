@@ -205,21 +205,38 @@ public final class RoleStudioPlugin extends Plugin {
         }
         if (!"content".equals(uri.getScheme())) {
             picking.set(false);
-            call.reject("请选择设备中的本地 ZIP 素材包。", "GALLERY_ZIP_IMPORT");
+            rejectGalleryImport(call, GalleryZipStore.ImportStep.READ);
             return;
         }
         IO.execute(() -> {
             try {
                 if (destroyed.get()) return;
-                var input = getContext().getContentResolver().openInputStream(uri);
+                java.io.InputStream input;
+                try { input = getContext().getContentResolver().openInputStream(uri); }
+                catch (java.io.IOException | RuntimeException failure) {
+                    throw new GalleryZipStore.ImportFailure(GalleryZipStore.ImportStep.READ, failure);
+                }
                 GalleryZipStore.Index installed;
                 try { installed = galleryZip.install(input, destroyed::get); }
                 finally { if (input != null) try { input.close(); } catch (java.io.IOException ignored) {} }
                 if (!destroyed.get()) call.resolve(galleryStatus(installed));
+            } catch (GalleryZipStore.ImportFailure failure) {
+                if (!destroyed.get()) rejectGalleryImport(call, failure.step);
             } catch (Exception failure) {
-                if (!destroyed.get()) call.reject("无法导入 ZIP 素材包。请检查格式是否正确，并确认设备有足够空间。旧素材包未被替换。", "GALLERY_ZIP_IMPORT");
+                if (!destroyed.get()) call.reject("素材包导入异常（ZIP-UNEXPECTED）。", "GALLERY_ZIP_IMPORT_UNKNOWN");
             } finally { picking.set(false); }
         });
+    }
+
+    private static void rejectGalleryImport(PluginCall call, GalleryZipStore.ImportStep step) {
+        String detail = switch (step) {
+            case READ -> "无法读取所选文件（ZIP-READ）。请把完整 ZIP 保存到手机本地后再选择。";
+            case ARCHIVE -> "ZIP 文件不完整或封装格式不兼容（ZIP-ARCHIVE）。请核对文件大小，不要解压重打包。";
+            case CONTENT -> "ZIP 已读到，但素材索引或图片未通过校验（ZIP-CONTENT）。";
+            case WRITE -> "无法将素材包写入应用存储（ZIP-WRITE）。";
+            case INTERRUPTED -> "导入已中断（ZIP-INTERRUPTED）。";
+        };
+        call.reject(detail + " 旧素材包未被替换。", "GALLERY_ZIP_IMPORT_" + step.name());
     }
 
     private static JSObject galleryStatus(GalleryZipStore.Index index) {

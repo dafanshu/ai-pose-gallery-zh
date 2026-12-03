@@ -99,4 +99,58 @@ public class GalleryZipStoreTest {
             assertEquals(old.revision(), store.status().revision());
         } finally { store.clear(); }
     }
+    @Test public void reportsImportStageAndKeepsPriorArchive() throws Exception {
+        var dir = privateFiles.getRoot();
+        var store = new GalleryZipStore(dir);
+        var jpeg = jpeg(100, 64);
+        var valid = pack("旧人像", "thumbs/1.jpg", 100, true, jpeg);
+        var old = store.install(new ByteArrayInputStream(valid), () -> false);
+        try {
+            var interrupted = new java.io.InputStream() {
+                @Override public int read() throws IOException { throw new IOException("provider stopped"); }
+            };
+            assertEquals(GalleryZipStore.ImportStep.READ,
+                assertThrows(GalleryZipStore.ImportFailure.class, () -> store.install(interrupted, () -> false)).step);
+            assertEquals(GalleryZipStore.ImportStep.ARCHIVE, failureFor(store, Arrays.copyOf(valid, valid.length - 1)));
+            assertEquals(GalleryZipStore.ImportStep.ARCHIVE, failureFor(store, new byte[128]));
+            assertEquals(GalleryZipStore.ImportStep.CONTENT,
+                failureFor(store, pack("新人像", "thumbs/1.jpg", 321, true, jpeg)));
+            assertEquals(GalleryZipStore.ImportStep.INTERRUPTED,
+                assertThrows(GalleryZipStore.ImportFailure.class,
+                    () -> store.install(new ByteArrayInputStream(valid), () -> true)).step);
+            assertEquals(old.revision(), store.status().revision());
+            assertArrayEquals(jpeg, store.read(old.revision(), 1, "image", 0).data());
+            assertEquals(1, dir.list().length);
+        } finally { store.clear(); }
+    }
+
+    @Test public void temporaryZeroByteReadDoesNotRejectValidArchive() throws Exception {
+        var store = new GalleryZipStore(privateFiles.getRoot());
+        var valid = pack("人像", "thumbs/1.jpg", 100, true, jpeg(100, 64));
+        var input = new ByteArrayInputStream(valid) {
+            private boolean first = true;
+            @Override public int read(byte[] buffer, int offset, int length) {
+                if (first) { first = false; return 0; }
+                return super.read(buffer, offset, length);
+            }
+        };
+        try { assertEquals(1, store.install(input, () -> false).items().size()); }
+        finally { store.clear(); }
+    }
+
+    @Test public void blockedWriteReportsStorageFailure() throws Exception {
+        var dir = privateFiles.newFolder();
+        var destination = new java.io.File(dir, "role-studio-indexed-gallery.zip");
+        assertTrue(destination.mkdir()); // Simulate a destination that cannot be atomically replaced.
+        var store = new GalleryZipStore(dir);
+        var valid = pack("新人像", "thumbs/1.jpg", 100, true, jpeg(100, 64));
+        assertEquals(GalleryZipStore.ImportStep.WRITE, failureFor(store, valid));
+        assertTrue(destination.isDirectory());
+        assertEquals(1, dir.list().length);
+    }
+
+    private static GalleryZipStore.ImportStep failureFor(GalleryZipStore store, byte[] data) {
+        return assertThrows(GalleryZipStore.ImportFailure.class,
+            () -> store.install(new ByteArrayInputStream(data), () -> false)).step;
+    }
 }

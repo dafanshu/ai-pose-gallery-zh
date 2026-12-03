@@ -27,7 +27,6 @@ final class GalleryZipStore {
     static final int MAX_ITEMS = 10000, MAX_MANIFEST = 4 * 1024 * 1024;
     static final int MAX_THUMB = 128 * 1024, MAX_IMAGE = 5 * 1024 * 1024;
     static final int PAGE = 100, CHUNK = 192 * 1024;
-    private static final long SPACE_RESERVE = 32L * 1024 * 1024;
     private static final String MANIFEST = "manifest.json";
     private static final Object INSTALL_LOCK = new Object();
     private final File destination;
@@ -65,29 +64,38 @@ final class GalleryZipStore {
 
     interface Stopped { boolean get(); }
     private static void checkStopped(Stopped stopped) throws IOException {
-        if (stopped.get()) throw new IOException("Gallery import interrupted");
+        if (stopped.get()) throw new ImportFailure(ImportStep.INTERRUPTED, null);
+    }
+
+    enum ImportStep {
+        READ, ARCHIVE, CONTENT, WRITE, INTERRUPTED
+    }
+
+    static final class ImportFailure extends IOException {
+        final ImportStep step;
+
+        ImportFailure(ImportStep step, Throwable cause) {
+            super("Gallery import: " + step, cause);
+            this.step = step;
+        }
     }
 
     Index install(InputStream input, Stopped stopped) throws IOException {
-        if (input == null) throw new IOException("Missing gallery stream");
-        File staged = File.createTempFile("role-studio-gallery-stage-", ".tmp", destination.getParentFile());
+        if (input == null) throw new ImportFailure(ImportStep.READ, null);
+        ImportStep step = ImportStep.WRITE;
+        File staged = null;
         try {
-            try (var output = new FileOutputStream(staged)) {
-                byte[] buffer = new byte[64 * 1024];
-                long size = 0, nextSpaceCheck = 0;
-                for (int n; (n = input.read(buffer)) != -1;) {
-                    checkStopped(stopped);
-                    if (n <= 0 || n > MAX_ARCHIVE - size) throw new IOException("Gallery ZIP size");
-                    size += n;
-                    output.write(buffer, 0, n);
-                }
-                output.getFD().sync();
-            }
+            staged = File.createTempFile("role-studio-gallery-stage-", ".tmp", destination.getParentFile());
+            stage(input, staged, stopped);
+
+            step = ImportStep.ARCHIVE;
             preflight(staged);
             Index index;
             try (var zip = new ZipFile(staged)) {
+                step = ImportStep.CONTENT;
                 index = inspect(zip, true, stopped);
             }
+            step = ImportStep.WRITE;
             ZipFile replacement = new ZipFile(staged);
             boolean installed = false;
             try {
@@ -103,10 +111,41 @@ final class GalleryZipStore {
                     return index;
                 }
             } finally {
-                if (!installed) replacement.close();
+                if (!installed) try { replacement.close(); } catch (IOException ignored) {}
             }
+        } catch (ImportFailure failure) {
+            throw failure;
+        } catch (IOException | RuntimeException failure) {
+            throw new ImportFailure(step, failure);
         } finally {
-            staged.delete();
+            if (staged != null) staged.delete();
+        }
+    }
+
+    private static void stage(InputStream input, File staged, Stopped stopped) throws IOException {
+        try (var output = new FileOutputStream(staged)) {
+            byte[] buffer = new byte[64 * 1024];
+            long size = 0;
+            while (true) {
+                checkStopped(stopped);
+                int n;
+                try {
+                    n = input.read(buffer);
+                    if (n == 0) {
+                        int next = input.read();
+                        if (next < 0) break;
+                        buffer[0] = (byte) next;
+                        n = 1;
+                    }
+                } catch (IOException | RuntimeException failure) {
+                    throw new ImportFailure(ImportStep.READ, failure);
+                }
+                if (n == -1) break;
+                if (n > MAX_ARCHIVE - size) throw new ImportFailure(ImportStep.ARCHIVE, null);
+                size += n;
+                output.write(buffer, 0, n);
+            }
+            output.getFD().sync();
         }
     }
 
