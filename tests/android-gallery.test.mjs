@@ -88,6 +88,20 @@ test('pack read handles a split Chinese character, with local categories searcha
   assert.equal(searchAndroidGallery(pack, 'costume', '').length, 0)
 })
 
+test('warm manga portraits get one top filter without displacing the usual filters', () => {
+  const popular = ['短发', '长发', '正面', '侧面', '自然光', '室内', '日常', '清晰']
+  const primary = Array.from({ length: 12 }, (_, i) => item('portrait', { name: `主库 ${i}`, tags: popular }))
+  const added = Array.from({ length: 8 }, (_, i) => item('portrait', { name: `补充 ${i}`, tags: ['温柔知性', '年上系'] }))
+  const pose = item('pose', { tags: ['全身'] })
+  assert.deepEqual(androidGalleryFilterTags(gallery(...primary), 'portrait'), popular)
+  const combined = gallery(...primary, ...added, pose)
+  assert.deepEqual(androidGalleryFilterTags(combined, 'portrait'), ['温柔知性', ...popular])
+  assert.deepEqual(androidGalleryFilterTags(combined, 'pose'), ['全身'])
+  assert.deepEqual(searchAndroidGallery(combined, 'portrait', '', '温柔知性'), added)
+  assert.deepEqual(androidGalleryFilterTags(gallery(...added), 'portrait'), ['温柔知性', '年上系'])
+  assert.deepEqual(androidGalleryFilterTags(gallery(item('pose', { tags: ['温柔知性'] })), 'portrait'), [])
+})
+
 test('selected gallery references materialized from local data survive history snapshot without pack access', async () => {
   const pose = validateAndroidGallery(gallery(item())).items[0]
   const recipe = { portrait: null, costume: null, pose: uploadedReferences(pose.name, pose.dataUrl, 1, 1, 0).pose }

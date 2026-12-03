@@ -151,5 +151,10 @@ export function androidGalleryFilterTags(pack: { items: Pick<AndroidGalleryItem,
       if (tag.length <= 22 && /\p{Script=Han}/u.test(tag)) frequencies.set(tag, (frequencies.get(tag) || 0) + 1)
     }
   }
-  return [...frequencies].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([tag]) => tag)
+  const popular = [...frequencies].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([tag]) => tag)
+  const warmPortraitTag = '温柔知性'
+  // Keep this portrait collection directly accessible even when a large primary pack outranks it.
+  return slot === 'portrait' && frequencies.has(warmPortraitTag)
+    ? [warmPortraitTag, ...popular.filter(tag => tag !== warmPortraitTag)]
+    : popular
 }
