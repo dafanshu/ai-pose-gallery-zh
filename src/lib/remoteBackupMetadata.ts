@@ -1,8 +1,9 @@
 import type { GenerationHistoryItem } from '@/types/gallery'
+import type { Studio3History } from './androidStudio3'
 import type { Studio2History } from './androidFixedCharacter'
 import { BODY_FIELDS, LOCAL_BODY_FIELDS, type BodyProfile } from './bodyProfile'
 
-export type BackupSource = 'studio' | 'studio2'
+export type BackupSource = 'studio' | 'studio2' | 'studio3'
 export interface BackupMetadata {
   schemaVersion: 1
   source: BackupSource
@@ -102,5 +103,18 @@ export async function studio2BackupMetadata(item: Studio2History, version: numbe
   }
   return { ...base('studio2', item, version), form, generation: {
     provider, model: draft.model, finalPrompt: item.prompt, params: params(provider, draft.model, draft.size, draft.quality),
+  } }
+}
+
+export async function studio3BackupMetadata(item: Studio3History, version: number | null): Promise<BackupMetadata> {
+  const snapshot = item.snapshot
+  return { ...base('studio3', item, version), form: {
+    kind: 'studio3',
+    character: { name: item.assetName, version: item.version,
+      ...(snapshot ? { assetId: await identifier(snapshot.assetId) } : {}) },
+    slots: { master: snapshot ? await ref({ id: snapshot.masterId }) : null },
+  }, generation: {
+    provider: snapshot?.provider ?? 'unknown', model: snapshot?.model ?? 'unknown', finalPrompt: item.prompt,
+    params: snapshot ? params(snapshot.provider, snapshot.model, snapshot.size, snapshot.quality) : {},
   } }
 }

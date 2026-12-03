@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { generateStudio3, planStudio3, TURNAROUND_PROMPT, TURNAROUND_SIZE } from '../src/lib/androidStudio3.ts'
+import { createStudio3Record, deleteStudio3History, readStudio3History, readStudio3HistoryImage, saveStudio3History, generateStudio3, planStudio3, TURNAROUND_PROMPT, TURNAROUND_SIZE } from '../src/lib/androidStudio3.ts'
+
+import { studio3BackupMetadata } from '../src/lib/remoteBackupMetadata.ts'
 
 const master = { id: 'chosen-master-v2', bytes: 513 }
 const otherSource = { id: 'other', bytes: 74 }
@@ -47,4 +49,68 @@ test('invalid input cannot trigger remote generation; rejection never retries', 
     throw Error('provider rejected')
   }), /provider rejected/)
   assert.equal(count, 1)
+})
+
+test('Studio 3 backup captures the exact prompt and settings, with only an opaque master reference', async () => {
+  const plan = planStudio3({ ...master, id: 'https://private.invalid/token=secret' }, { provider: 'qwen', quality: 'high' })
+  const item = createStudio3Record('character-3', '人物', 4, plan)
+  const metadata = await studio3BackupMetadata(item, 1059)
+  assert.equal(metadata.source, 'studio3')
+  assert.equal(metadata.historyId, item.id)
+  assert.deepEqual(metadata.form.character, { assetId: 'character-3', name: '人物', version: 4 })
+  assert.match(metadata.form.slots.master.refId, /^ref-[a-f0-9]{64}$/)
+  assert.deepEqual(metadata.generation, { provider: 'qwen', model: plan.model, finalPrompt: plan.prompt,
+    params: { n: 1, watermark: true, responseFormat: 'b64_json' } })
+  assert.doesNotMatch(JSON.stringify(metadata), /secret|data:image|private.invalid/)
+  const legacy = await studio3BackupMetadata({ ...item, snapshot: undefined }, null)
+  assert.equal(legacy.generation.model, 'unknown')
+  assert.deepEqual(legacy.generation.params, {})
+  assert.equal(legacy.form.slots.master, null)
+})
+
+test('Studio 3 migrates its previous last image once, caps local history, and deletes only the local record', async t => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB')
+  const storage = new Map()
+  const legacy = { id: 'legacy', assetName: '旧结果', version: 1, createdAt: 1, dataUrl: png }
+  const legacyKey = 'android_studio3_turnaround:last'
+  storage.set(legacyKey, legacy)
+  const request = result => {
+    const req = { result }
+    queueMicrotask(() => req.onsuccess?.())
+    return req
+  }
+  Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: { open: () => request({
+    close() {},
+    transaction: (_store, mode) => {
+      const tx = { objectStore: () => ({
+        get: key => request(storage.get(key)),
+        put: (value, key) => storage.set(key, structuredClone(value)),
+        delete: key => storage.delete(key),
+      }) }
+      if (mode === 'readwrite') queueMicrotask(() => tx.oncomplete?.())
+      return tx
+    },
+  }) } })
+  t.after(() => { if (original) Object.defineProperty(globalThis, 'indexedDB', original); else delete globalThis.indexedDB })
+  let history = await readStudio3History()
+  assert.equal(history.length, 1)
+  assert.equal(history[0].prompt, TURNAROUND_PROMPT)
+  assert.equal(history[0].snapshot, undefined)
+  assert.equal(history[0].dataUrl, undefined)
+  assert.equal(await readStudio3HistoryImage('legacy'), png)
+  assert.equal(storage.has(legacyKey), false)
+  assert.deepEqual(await readStudio3History(), history)
+  for (let i = 1; i <= 31; i++) {
+    const row = { ...createStudio3Record('character', '人物', i, planStudio3(master)), id: 'record-' + i }
+    history = await saveStudio3History(history, row, png, [[`queued-${i}`, png]])
+  }
+  assert.equal(history.length, 30)
+  assert.equal(history[0].id, 'record-31')
+  assert.equal(await readStudio3HistoryImage('legacy'), undefined)
+  assert.equal(await readStudio3HistoryImage('record-1'), undefined)
+  history = await deleteStudio3History(history, 'record-31')
+  assert.equal(await readStudio3HistoryImage('record-31'), undefined)
+  assert.equal(storage.get('queued-31'), png)
+  assert.equal(await readStudio3HistoryImage('record-30'), png)
+  assert.deepEqual(await readStudio3History(), history)
 })

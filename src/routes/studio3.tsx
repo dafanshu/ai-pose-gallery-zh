@@ -1,11 +1,15 @@
 import { createFileRoute, Link, useBlocker } from '@tanstack/react-router'
-import { ChevronLeftIcon, ChevronRightIcon } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { AndroidImageViewer, AndroidSaveImage, isAndroidLocalImage } from '@/components/studio/AndroidStudioUi'
+import { AndroidImageViewer, AndroidSaveImage } from '@/components/studio/AndroidStudioUi'
+import { AndroidCharacterReferencePreview, AndroidCharacterVersionPicker, type CharacterVersionSelection } from '@/components/studio/AndroidCharacterVersionPicker'
+import { AndroidHistoryBackupButton } from '@/components/studio/AndroidHistoryBackupButton'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { readStudio2, readStudio2Image, type CharacterAsset, type StoredImage, type Studio2State } from '@/lib/androidFixedCharacter'
-import { createStudio3Result, generateStudio3, planStudio3, readStudio3Result, TURNAROUND_PROMPT, writeStudio3Result, type Studio3Result } from '@/lib/androidStudio3'
+import { readStudio2, readStudio2Image, type Studio2State } from '@/lib/androidFixedCharacter'
+import { createStudio3Record, deleteStudio3History, generateStudio3, planStudio3, readStudio3Draft, readStudio3History, readStudio3HistoryImage, saveStudio3History, TURNAROUND_PROMPT, writeStudio3Draft, type Studio3Draft, type Studio3History } from '@/lib/androidStudio3'
+import { remoteBackupEntries, wakeRemoteBackups } from '@/lib/androidRemoteBackup'
+import { studio3BackupMetadata } from '@/lib/remoteBackupMetadata'
+import { isAndroidLocalImage } from '@/lib/androidReferenceFavorites'
 import { androidStudio, getAndroidProvider, isAndroidStudio } from '@/lib/androidStudio'
 import { copyStudioPrompt } from '@/lib/copyStudioPrompt'
 import { toast } from '@/lib/notifications'
@@ -14,22 +18,20 @@ export const Route = createFileRoute('/studio3')({
   component: () => isAndroidStudio() ? <Studio3Page /> : <Link to="/studio">返回合成台</Link>,
 })
 
-type Selection = { assetId: string; version: number }
-
-const PREVIEW_ROLES = [
-  { key: 'master', label: '造型母版' },
-  { key: 'identity', label: '身份图' },
-  { key: 'shape', label: '形体基准' },
-] as const
-const CARDS_PER_PAGE = 12
-
 function Studio3Page() {
   const [state, setState] = useState<Studio2State>()
   const [loading, setLoading] = useState(true)
-  const [selection, setSelection] = useState<Selection>({ assetId: '', version: 0 })
+  const [selection, setSelection] = useState<Studio3Draft>({ assetId: '', version: 0 })
   const [pickerOpen, setPickerOpen] = useState(false)
-  const [result, setResult] = useState<Studio3Result>()
-  const [showResult, setShowResult] = useState(false)
+  const [history, setHistory] = useState<Studio3History[]>([])
+  const [historyReady, setHistoryReady] = useState(false)
+  const [historyError, setHistoryError] = useState('')
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [historyLimit, setHistoryLimit] = useState(6)
+  const [unsaved, setUnsaved] = useState<{ item: Studio3History; dataUrl: string }>()
+  const [previewId, setPreviewId] = useState<string>()
+  const historySection = useRef<HTMLDetailsElement>(null)
+  const formSection = useRef<HTMLElement>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const pending = useRef(false)
@@ -37,7 +39,14 @@ function Studio3Page() {
   const asset = state?.assets.find(row => row.id === selection.assetId)
   const version = asset?.versions.find(row => row.number === selection.version)
   const master = version?.master
-  const provider = getAndroidProvider(state?.draft.provider ?? 'gpt')
+  const settings = selection.settings ?? state?.draft
+  const provider = getAndroidProvider(settings?.provider ?? 'gpt')
+  const results = unsaved ? [unsaved.item, ...history] : history
+  const latest = results[0]
+  const image = useHistoryImage(latest?.id, unsaved)
+  const previewIndex = results.findIndex(row => row.id === previewId)
+  const preview = results[previewIndex]
+  const previewImage = useHistoryImage(preview?.id, unsaved)
 
   useBlocker({
     shouldBlockFn: ({ current, next }) => pending.current && current.pathname !== next.pathname,
@@ -47,31 +56,85 @@ function Studio3Page() {
   useEffect(() => {
     live.current = true
     let current = true
-    void readStudio2().then(saved => {
+    void Promise.all([readStudio2(), readStudio3Draft().catch(() => undefined)]).then(([saved, draft]) => {
       if (!current) return
       if (saved && (saved.schema !== 1 || !Array.isArray(saved.assets))) throw Error('无法读取造型母版')
       setState(saved)
       const preferred = saved?.assets.find(row => row.id === saved?.draft.assetId) ?? saved?.assets[0]
       const preferredVersion = preferred?.versions.find(row => row.number === saved?.draft.version) ?? preferred?.versions.at(-1)
-      setSelection({ assetId: preferred?.id ?? '', version: preferredVersion?.number ?? 0 })
+      setSelection(draft && saved?.assets.some(asset => asset.id === draft.assetId && asset.versions.some(v => v.number === draft.version))
+        ? draft : { assetId: preferred?.id ?? '', version: preferredVersion?.number ?? 0 })
     }).catch(() => { if (current) setError('无法读取造型母版，请先到合成台 2 核对本机人物资源。') })
       .finally(() => { if (current) setLoading(false) })
-    void readStudio3Result().then(saved => { if (current) setResult(previous => previous ?? saved) }, () => {})
+    void readStudio3History().then(saved => {
+      if (current) { setHistory(saved); setHistoryReady(true) }
+    }, () => { if (current) setHistoryError('无法读取本机历史。请重新打开合成台 3 后重试。') })
     return () => { current = false; live.current = false }
   }, [])
 
+
+  const select = (next: Studio3Draft) => {
+    setSelection(next)
+    void writeStudio3Draft(next).catch(() => toast.error('未能记住选择，本次仍可使用'))
+  }
+  const pick = (next: CharacterVersionSelection) => {
+    select({ ...next, settings: selection.settings })
+    setPickerOpen(false)
+  }
+  const restore = (item: Studio3History) => {
+    const snapshot = item.snapshot
+    const matches = (state?.assets ?? []).filter(row => snapshot ? row.id === snapshot.assetId : row.name === item.assetName)
+      .filter(row => row.versions.some(v => v.number === item.version && (!snapshot || v.master.id === snapshot.masterId)))
+    const match = matches.length === 1 ? matches[0] : undefined
+    if (!match) { toast.error('本机找不到唯一匹配的母版版本，当前表单未更改。'); return }
+    if (snapshot && !getAndroidProvider(snapshot.provider)?.models.some(model => model.value === snapshot.model)) {
+      toast.error('当时的生图模型已不可用，当前表单未更改。')
+      return
+    }
+    select({ assetId: match.id, version: item.version, settings: snapshot &&
+      { provider: snapshot.provider, model: snapshot.model, quality: snapshot.quality } })
+    setPreviewId(undefined)
+    formSection.current?.scrollIntoView({ block: 'start' })
+    toast.success(snapshot ? '已还原当时表单，未重新生成' : '已还原母版版本。旧记录未保存厂商与模型，沿用合成台 2 当前设置。')
+  }
+  const remove = async (id: string) => {
+    if (pending.current) return
+    pending.current = true
+    setBusy(true)
+    try {
+      setHistory(await deleteStudio3History(history, id))
+      if (previewId === id) setPreviewId(undefined)
+      toast.success('已删除本机记录')
+    } catch { toast.error('删除失败，已保留原记录。') }
+    finally { pending.current = false; setBusy(false) }
+  }
+
   const generate = async () => {
-    if (!asset || !version || pending.current) return
+    if (!asset || !version || pending.current || !historyReady) return
     pending.current = true
     setBusy(true)
     setError('')
     try {
-      const plan = planStudio3(version.master, state?.draft)
+      const plan = planStudio3(version.master, settings)
       const dataUrl = await generateStudio3(plan, readStudio2Image, androidStudio.generate)
-      const entry = createStudio3Result(asset.name, version.number, dataUrl)
-      if (live.current) setResult(entry)
-      try { await writeStudio3Result(entry) }
-      catch { if (live.current) setError('三视图已生成，但本机没能保留结果。请先保存到相册。') }
+      const item = createStudio3Record(asset.id, asset.name, version.number, plan)
+      if (live.current) setUnsaved({ item, dataUrl })
+      let entries: [string, unknown][] = []
+      let backupProblem = false
+      try { entries = await remoteBackupEntries(code => studio3BackupMetadata(item, code), dataUrl) }
+      catch { backupProblem = true }
+      try {
+        let next: Studio3History[]
+        try { next = await saveStudio3History(history, item, dataUrl, entries) }
+        catch (failure) {
+          if (!entries.length) throw failure
+          next = await saveStudio3History(history, item, dataUrl)
+          backupProblem = true
+        }
+        if (live.current) { setHistory(next); setUnsaved(undefined) }
+        if (backupProblem) toast.error('已保存本机历史，但这张图未加入远程备份队列')
+        else if (entries.length) wakeRemoteBackups()
+      } catch { if (live.current) setError('三视图已生成，但本机没能保留结果。请先保存到相册。') }
     } catch (failure) {
       if (live.current) {
         const message = (failure as { message?: unknown } | null)?.message
@@ -85,10 +148,16 @@ function Studio3Page() {
 
   return <>
     <header className="space-y-1">
-      <h1 className="text-xl font-semibold">合成台 3 · 角色三视图</h1>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-xl font-semibold">合成台 3 · 角色三视图</h1>
+        <Button type="button" variant="outline" className="min-h-11" onClick={() => {
+          setHistoryOpen(true)
+          historySection.current?.scrollIntoView({ block: 'start' })
+        }}>生成历史</Button>
+      </div>
       <p className="text-sm text-muted-foreground">从造型母版生成正面、左侧面、背面。保留同一动作、服饰和形体，只改变观察角度。</p>
     </header>
-    <section className="min-w-0 space-y-3 rounded-lg border p-3">
+    <section ref={formSection} className="min-w-0 scroll-mt-28 space-y-3 rounded-lg border p-3">
       <h2 className="text-sm font-semibold">造型母版</h2>
       {loading ? <p role="status" className="text-sm">正在读取本机母版…</p> : !state?.assets.length ?
         <p className="text-sm text-muted-foreground">本机还没有已保存的造型母版。<Link to="/studio2" search={{ source: undefined }} className="text-primary underline">去合成台 2 建立母版</Link></p> :
@@ -100,149 +169,99 @@ function Studio3Page() {
             选择母版版本
           </Button>
         </div>}
-      {pickerOpen && state && <VersionPicker assets={state.assets} selected={selection} onClose={() => setPickerOpen(false)}
-        onSelect={next => { setSelection(next); setPickerOpen(false) }} />}
+      {pickerOpen && state && <AndroidCharacterVersionPicker assets={state.assets} selected={selection} onClose={() => setPickerOpen(false)}
+        onSelect={pick} />}
       {version && <div key={JSON.stringify([asset?.id, version.number])} className="grid grid-cols-3 gap-2 sm:gap-3" aria-label="当前版本的参考图">
-        <ReferencePreview label="造型母版" image={version.master} note="用于生成" />
-        <ReferencePreview label="身份图" image={version.identity} note={version.identity?.id === version.master.id ? '与母版同图' : '仅供核对'} />
-        <ReferencePreview label="形体基准" image={version.shape} note={version.shape ? '仅供核对' : undefined} />
+        <AndroidCharacterReferencePreview label="造型母版" image={version.master} note="用于生成" />
+        <AndroidCharacterReferencePreview label="身份图" image={version.identity} note={version.identity?.id === version.master.id ? '与母版同图' : '仅供核对'} />
+        <AndroidCharacterReferencePreview label="形体基准" image={version.shape} note={version.shape ? '仅供核对' : undefined} />
       </div>}
-      <p className="text-xs text-muted-foreground">生成时只发送造型母版，身份图和形体基准仅在本机预览。全身母版保留头脚，半身母版不补画。沿用合成台 2 的生图厂商：{provider?.name ?? 'OpenAI GPT Image'}。</p>
-      <Button type="button" className="min-h-11 w-full sm:w-auto" disabled={!master || busy || loading} onClick={() => void generate()}>
+      <p className="text-xs text-muted-foreground">生成时只发送造型母版，身份图和形体基准仅在本机预览。全身母版保留头脚，半身母版不补画。{selection.settings ? '历史表单的生图厂商：' : '沿用合成台 2 的生图厂商：'}{provider?.name ?? 'OpenAI GPT Image'}。</p>
+      {selection.settings && <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        <span>{selection.settings.model} · 质量 {selection.settings.quality}</span>
+        <Button type="button" variant="outline" size="sm" className="min-h-11" disabled={busy}
+          onClick={() => select({ assetId: selection.assetId, version: selection.version })}>改用合成台 2 当前配置</Button>
+      </div>}
+      <Button type="button" className="min-h-11 w-full sm:w-auto" disabled={!master || busy || loading || !historyReady} onClick={() => void generate()}>
         {busy ? '正在生成三视图…' : '生成三视图'}
       </Button>
       {error && <p role="alert" className="whitespace-pre-wrap break-words text-sm text-destructive">{error}</p>}
     </section>
-    {result && <section className="min-w-0 space-y-2 rounded-lg border p-3">
+    {latest && <section className="min-w-0 space-y-2 rounded-lg border p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold">最近一次结果 · {result.assetName} V{result.version}</h2>
-        <AndroidSaveImage key={result.id} dataUrl={result.dataUrl} name={`turnaround-${result.createdAt}.png`} albumKey={`studio3:${result.id}`} />
+        <h2 className="text-sm font-semibold">最近一次结果 · {latest.assetName} V{latest.version}</h2>
+        <AndroidSaveImage key={latest.id} dataUrl={image.url ?? ''} name={`turnaround-${latest.createdAt}.png`} albumKey={`studio3:${latest.id}`} />
       </div>
-      <button type="button" className="block w-full rounded border p-1" aria-label="放大查看三视图" onClick={() => setShowResult(true)}>
-        <img className="mx-auto max-h-[65dvh] w-full object-contain" src={result.dataUrl} alt="角色三视图，从左到右为正面、左侧面、背面" />
+      <button type="button" className="block w-full rounded border p-1" aria-label="放大查看三视图" onClick={() => setPreviewId(latest.id)}>
+        {image.url ? <img className="mx-auto max-h-[65dvh] w-full object-contain" src={image.url} alt="角色三视图，从左到右为正面、左侧面、背面" />
+          : <span className="text-sm text-muted-foreground">{image.failed ? '无法读取原图' : '正在读取原图…'}</span>}
       </button>
       <p className="text-xs text-muted-foreground">请对照母版验收姿势、服装和比例。侧背面不可见细节由模型补全，不是精确测绘图。</p>
-      {showResult && <AndroidImageViewer imageUrl={result.dataUrl} open onOpenChange={setShowResult} albumKey={`studio3:${result.id}`} />}
     </section>}
+    <details ref={historySection} open={historyOpen} onToggle={event => setHistoryOpen(event.currentTarget.open)}
+      className="min-w-0 scroll-mt-28 space-y-2 rounded-lg border p-3">
+      <summary className="cursor-pointer font-semibold">合成台 3 的生成历史（{history.length}）</summary>
+      {historyError ? <p role="alert" className="text-sm text-destructive">{historyError}</p>
+        : !historyReady ? <p role="status" className="text-sm">正在读取本机历史…</p>
+        : !history.length && <p className="text-sm text-muted-foreground">暂无生成记录。</p>}
+      {historyOpen && history.slice(0, historyLimit).map(item => <article key={item.id} className="space-y-2 rounded-lg border p-2">
+        <p className="break-words text-sm">{item.assetName} · V{item.version} · {new Date(item.createdAt).toLocaleString()}</p>
+        <p className="text-xs text-muted-foreground">{item.snapshot ? `${getAndroidProvider(item.snapshot.provider)?.name ?? item.snapshot.provider} · ${item.snapshot.model}` : '旧版结果 · 未记录模型'}</p>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="outline" onClick={() => setPreviewId(item.id)}>预览图片</Button>
+          <Button type="button" variant="outline" disabled={busy || loading} onClick={() => restore(item)}>还原当时表单</Button>
+          <AndroidHistoryBackupButton source="studio3" id={item.id} disabled={busy} readOriginal={async () => (await readStudio3HistoryImage(item.id)) ?? ''}
+            build={code => studio3BackupMetadata(item, code)} />
+          <Button type="button" variant="outline" onClick={() => copyPrompt(item.prompt)}>复制提示词</Button>
+          <AlertDialog>
+            <AlertDialogTrigger asChild><Button type="button" variant="outline" disabled={busy} className="min-h-11 text-destructive">删除</Button></AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>删除这条生成记录？</AlertDialogTitle>
+                <AlertDialogDescription>只移除合成台 3 的本机记录，不影响人物母版、相册、已提交的备份任务或远端备份。</AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel className="min-h-11">取消</AlertDialogCancel>
+                <AlertDialogAction variant="destructive" className="min-h-11" disabled={busy} onClick={() => void remove(item.id)}>确认删除</AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        </div>
+        <details className="text-xs">
+          <summary className="cursor-pointer">查看当时的表单和提示词</summary>
+          <p className="mt-2 text-muted-foreground">母版：{item.assetName} V{item.version}{item.snapshot ? ` · ${item.snapshot.model} · ${item.snapshot.size} · 质量 ${item.snapshot.quality}` : ' · 旧版未记录生成参数'}</p>
+          <pre className="mt-2 whitespace-pre-wrap break-words select-text">{item.prompt}</pre>
+        </details>
+      </article>)}
+      {historyOpen && history.length > historyLimit && <Button type="button" variant="outline" onClick={() => setHistoryLimit(count => count + 6)}>加载更多</Button>}
+    </details>
+    {preview && <AndroidImageViewer imageUrl={previewImage.url ?? ''} open onOpenChange={open => { if (!open) setPreviewId(undefined) }}
+      loadStatus={previewImage.failed ? '无法读取本机原图' : previewImage.url ? undefined : '正在读取本机原图…'}
+      albumKey={`studio3:${preview.id}`} sequence={{ index: previewIndex, count: results.length,
+        onStep: direction => { const next = results[previewIndex + direction]; if (next) setPreviewId(next.id) },
+        onCopy: () => copyPrompt(preview.prompt) }} />}
     <details className="rounded-lg border p-3 text-sm">
       <summary className="cursor-pointer">查看三视图提示词</summary>
-      <Button type="button" variant="outline" size="sm" className="my-2 min-h-11" onClick={() =>
-        void copyStudioPrompt(TURNAROUND_PROMPT).then(() => toast.success('已复制提示词'), () => toast.error('无法写入剪贴板，可手动复制'))
-      }>复制提示词</Button>
+      <Button type="button" variant="outline" size="sm" className="my-2 min-h-11" onClick={() => copyPrompt(TURNAROUND_PROMPT)}>复制提示词</Button>
       <p className="whitespace-pre-wrap text-sm text-muted-foreground">{TURNAROUND_PROMPT}</p>
     </details>
   </>
 }
 
-function VersionPicker({ assets, selected, onClose, onSelect }: {
-  assets: CharacterAsset[]; selected: Selection; onClose: () => void; onSelect: (next: Selection) => void
-}) {
-  const choices = assets.filter(asset => asset.versions.length > 0)
-  const [page, setPage] = useState(() => Math.max(0, Math.floor(choices.findIndex(asset => asset.id === selected.assetId) / CARDS_PER_PAGE)))
-  const pages = Math.max(1, Math.ceil(choices.length / CARDS_PER_PAGE))
-  const scroller = useRef<HTMLDivElement>(null)
-  const go = (next: number) => { setPage(next); scroller.current?.scrollTo(0, 0) }
-  return <Dialog open onOpenChange={open => { if (!open) onClose() }}>
-    <DialogContent className="flex max-h-[88dvh] w-[calc(100%-1.5rem)] max-w-3xl flex-col gap-3 p-3 sm:p-5">
-      <DialogHeader className="shrink-0 pr-8">
-        <DialogTitle>选择母版版本</DialogTitle>
-        <DialogDescription>先在卡片内切换版本和参考图，确认后点「选用」。</DialogDescription>
-      </DialogHeader>
-      <div ref={scroller} className="min-h-0 overflow-y-auto">
-        <div className="grid grid-cols-2 items-start gap-2 sm:grid-cols-3">
-          {choices.slice(page * CARDS_PER_PAGE, (page + 1) * CARDS_PER_PAGE).map(asset =>
-            <VersionCard key={asset.id} asset={asset} selected={selected} onSelect={onSelect} />)}
-        </div>
-        {!choices.length && <p className="p-2 text-sm text-muted-foreground">没有可用的母版版本。</p>}
-      </div>
-      {pages > 1 && <div className="flex shrink-0 items-center justify-between gap-2 text-xs" aria-label="人物分页">
-        <Button type="button" variant="outline" size="sm" className="min-h-11" disabled={page === 0} onClick={() => go(page - 1)}>上一页</Button>
-        <span>{page + 1} / {pages} 页</span>
-        <Button type="button" variant="outline" size="sm" className="min-h-11" disabled={page + 1 === pages} onClick={() => go(page + 1)}>下一页</Button>
-      </div>}
-    </DialogContent>
-  </Dialog>
+const copyPrompt = (prompt: string) => {
+  void copyStudioPrompt(prompt).then(() => toast.success('已复制提示词'), () => toast.error('无法写入剪贴板，可手动复制'))
 }
 
-function VersionCard({ asset, selected, onSelect }: {
-  asset: CharacterAsset; selected: Selection; onSelect: (next: Selection) => void
-}) {
-  const initial = selected.assetId === asset.id ? asset.versions.find(version => version.number === selected.version) : undefined
-  const [versionNumber, setVersionNumber] = useState(initial?.number ?? asset.versions.at(-1)!.number)
-  const [role, setRole] = useState<(typeof PREVIEW_ROLES)[number]['key']>('master')
-  const index = Math.max(0, asset.versions.findIndex(row => row.number === versionNumber))
-  const version = asset.versions[index]!
-  const step = (delta: -1 | 1) => {
-    const next = asset.versions[index + delta]
-    if (next) setVersionNumber(next.number)
-  }
-  const label = PREVIEW_ROLES.find(item => item.key === role)!.label
-  const chosen = selected.assetId === asset.id && selected.version === version.number
-  return <article className="min-w-0 space-y-2 rounded-lg border p-2" aria-label={asset.name}>
-    <h3 className="truncate text-sm font-medium" title={asset.name}>{asset.name}</h3>
-    <div className="flex min-h-11 items-center justify-between gap-1" role="group" aria-label="版本">
-      {asset.versions.length > 1 && <Button type="button" size="icon" variant="outline"
-        className="size-11 shrink-0" aria-label="上一版" disabled={index === 0} onClick={() => step(-1)}>
-        <ChevronLeftIcon aria-hidden="true" />
-      </Button>}
-      <p className="min-w-0 flex-1 text-center text-xs tabular-nums" aria-live="polite">
-        <span className="block truncate font-medium">V{version.number}</span>
-        {asset.versions.length > 1 && <span className="block text-muted-foreground">{index + 1} / {asset.versions.length}</span>}
-      </p>
-      {asset.versions.length > 1 && <Button type="button" size="icon" variant="outline"
-        className="size-11 shrink-0" aria-label="下一版" disabled={index === asset.versions.length - 1} onClick={() => step(1)}>
-        <ChevronRightIcon aria-hidden="true" />
-      </Button>}
-    </div>
-    <ReferencePreview key={JSON.stringify([version.number, role])} label={label} image={version[role]}
-      note={role === 'identity' && version.identity?.id === version.master.id ? '与母版同图' : undefined} />
-    <div className="flex flex-wrap gap-1" role="group" aria-label="参考图类型">
-      {PREVIEW_ROLES.map(item => <Button key={item.key} type="button" size="sm" className="min-h-10 px-2 text-xs"
-        variant={item.key === role ? 'secondary' : 'outline'} aria-pressed={item.key === role}
-        onClick={() => setRole(item.key)}>{item.label}</Button>)}
-    </div>
-    <Button type="button" size="sm" className="min-h-11 w-full" disabled={chosen}
-      onClick={() => onSelect({ assetId: asset.id, version: version.number })}>{chosen ? '已选用' : `选用 V${version.number}`}</Button>
-  </article>
-}
-
-function ReferencePreview({ label, image, note }: { label: string; image?: StoredImage; note?: string }) {
-  const [thumb, setThumb] = useState<string>()
-  const [thumbFailed, setThumbFailed] = useState(false)
-  const [open, setOpen] = useState(false)
-  const [original, setOriginal] = useState<string>()
-  const [originalFailed, setOriginalFailed] = useState(false)
-
+function useHistoryImage(id?: string, unsaved?: { item: Studio3History; dataUrl: string }): { url?: string; failed?: boolean } {
+  const [value, setValue] = useState<{ id: string; url?: string; failed?: boolean }>()
+  const direct = unsaved?.item.id === id ? unsaved?.dataUrl : undefined
   useEffect(() => {
-    if (!image) return
+    if (!id || direct) return
     let current = true
-    void readStudio2Image(image, true).then(data => {
-      if (current && isAndroidLocalImage(data)) setThumb(data)
-      else if (current) setThumbFailed(true)
-    }, () => { if (current) setThumbFailed(true) })
+    void readStudio3HistoryImage(id).then(url => {
+      if (current) setValue(isAndroidLocalImage(url) ? { id, url } : { id, failed: true })
+    }, () => { if (current) setValue({ id, failed: true }) })
     return () => { current = false }
-  }, [image])
-
-  useEffect(() => {
-    if (!image || !open) return
-    let current = true
-    void readStudio2Image(image).then(data => {
-      if (current && isAndroidLocalImage(data)) setOriginal(data)
-      else if (current) setOriginalFailed(true)
-    }, () => { if (current) setOriginalFailed(true) })
-    return () => { current = false }
-  }, [image, open])
-
-  const tile = 'grid h-28 w-full place-items-center rounded bg-muted sm:h-44'
-  return <figure className="min-w-0 space-y-1">
-    <figcaption className="text-xs font-medium">{label}</figcaption>
-    {image ? <button type="button" className={tile} aria-label={'放大查看' + label}
-      onClick={() => { setOriginal(undefined); setOriginalFailed(false); setOpen(true) }}>
-      {thumb ? <img src={thumb} alt={label} className="h-full w-full min-h-0 rounded object-contain" />
-        : <span className="px-1 text-center text-xs text-muted-foreground">{thumbFailed ? '预览不可用' : '读取中…'}</span>}
-    </button> : <div className={tile}><span className="text-xs text-muted-foreground">未设置</span></div>}
-    {note && <p className="text-xs text-muted-foreground">{note}</p>}
-    {open && <AndroidImageViewer imageUrl={original ?? ''} open onOpenChange={setOpen}
-      loadStatus={originalFailed ? '无法读取原图，请到合成台 2 核对。' : original ? undefined : '正在读取本机原图…'} />}
-  </figure>
+  }, [id, direct])
+  return direct ? { url: direct } : id && value?.id === id ? value : {}
 }

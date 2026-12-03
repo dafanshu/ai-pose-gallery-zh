@@ -4,6 +4,8 @@ import { PageHeader } from '@/components/common/PageHeader'
 import { ZoomViewport } from '@/components/common/ZoomViewport'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
+import { copyStudioPrompt } from '@/lib/copyStudioPrompt'
+import { toast } from '@/lib/notifications'
 import { readRemoteBackupStatus } from '@/lib/androidRemoteBackup'
 import { isAndroidLocalImage } from '@/lib/androidReferenceFavorites'
 import { androidStudio, isAndroidStudio, type RemoteBackupDetail, type RemoteBackupItem, type RemoteBackupPage, type RemoteBackupRequest } from '@/lib/androidStudio'
@@ -131,7 +133,7 @@ function RemoteBackupsPage() {
   </div>
 
   return <>
-    <PageHeader title="远端备份" description="浏览两个合成台已备份的结果，不受本机 30 条历史记录限制。" actions={<>
+    <PageHeader title="远端备份" description="浏览各合成台已备份的结果，不受本机 30 条历史记录限制。" actions={<>
       {binding !== null && <Button type="button" variant="outline" size="sm" className="min-h-11" disabled={busy} onClick={refresh}>刷新列表</Button>}
       <Button variant="outline" size="sm" className="min-h-11" asChild>
         <Link to="/settings" search={{ section: 'remote-backup' }}>备份设置</Link>
@@ -144,7 +146,7 @@ function RemoteBackupsPage() {
     </div>
     {page && <div className="space-y-2">
       {page.items.map(row => <article key={row.backupId} className="min-w-0 space-y-2 rounded-lg border p-3 text-sm">
-        <p className="break-words font-medium">{row.source === 'studio2' ? '合成台 2' : '普通合成台'} · {new Date(row.createdAt).toLocaleString()} · {row.model}</p>
+        <p className="break-words font-medium">{row.source === 'studio3' ? '合成台 3' : row.source === 'studio2' ? '合成台 2' : '普通合成台'} · {new Date(row.createdAt).toLocaleString()} · {row.model === 'unknown' ? '未记录模型' : row.model}</p>
         <div className="grid min-h-44 grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-2">
           {actionsFor(row)}
           {binding && <CachedBackupPreview
@@ -154,7 +156,12 @@ function RemoteBackupsPage() {
               ? previewChanged.count : 0}
           />}
         </div>
-        {detail?.backupId === row.backupId && <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded bg-muted p-2 text-xs select-text">{JSON.stringify(detail.metadata, null, 2)}</pre>}
+        {detail?.backupId === row.backupId && <>
+          {detail.metadata.generation?.finalPrompt && <Button type="button" variant="outline" size="sm" className="min-h-11"
+            onClick={() => void copyStudioPrompt(detail.metadata.generation.finalPrompt)
+              .then(() => toast.success('已复制提示词'), () => toast.error('无法写入剪贴板，可手动复制'))}>复制提示词</Button>}
+          <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded bg-muted p-2 text-xs select-text">{JSON.stringify(detail.metadata, null, 2)}</pre>
+        </>}
       </article>)}
       {page.nextCursor && <Button type="button" variant="outline" className="min-h-11" disabled={busy} onClick={loadMore}>加载更多备份</Button>}
     </div>}

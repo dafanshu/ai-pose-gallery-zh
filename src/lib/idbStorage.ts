@@ -60,12 +60,14 @@ export async function idbWrite<T>(key: string, value: T): Promise<void> {
   } finally { db.close() }
 }
 
-export async function idbWriteMany(entries: [string, unknown][]): Promise<void> {
+export async function idbWriteMany(entries: [string, unknown][], deleteKeys: string[] = []): Promise<void> {
   const db = await openDb()
   try {
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readwrite')
-      for (const [key, value] of entries) tx.objectStore(STORE_NAME).put(persistedValue(value), key)
+      const store = tx.objectStore(STORE_NAME)
+      for (const key of deleteKeys) store.delete(key)
+      for (const [key, value] of entries) store.put(persistedValue(value), key)
       tx.oncomplete = () => resolve()
       tx.onerror = tx.onabort = () => reject(tx.error || new Error('备份导入失败'))
     })

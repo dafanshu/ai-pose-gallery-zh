@@ -152,7 +152,7 @@ final class RemoteBackupClient {
 
     static Request uploadRequest(HttpUrl origin, String token, String id, JSONObject metadata, String mime, byte[] bytes, boolean overwrite) throws Exception {
         if (!validId(id) || metadata.optInt("schemaVersion") != 1 || !id.equals(metadata.optString("historyId"))
-            || !("studio".equals(metadata.optString("source")) || "studio2".equals(metadata.optString("source")))
+            || !(switch (metadata.optString("source")) { case "studio", "studio2", "studio3" -> true; default -> false; })
             || metadata.optJSONObject("generation") == null || bytes.length > IMAGE_LIMIT || !raster(bytes, mime))
             throw new IllegalArgumentException("备份格式不受支持。");
         metadata.put("result", new JSONObject().put("mimeType", mime).put("sizeBytes", bytes.length).put("sha256", sha256(bytes)));

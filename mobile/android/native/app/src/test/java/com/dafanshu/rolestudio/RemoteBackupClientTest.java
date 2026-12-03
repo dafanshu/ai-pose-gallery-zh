@@ -50,6 +50,22 @@ public class RemoteBackupClientTest {
             .put("form", new JSONObject().put("kind", order % 2 == 0 ? "studio" : "studio2"));
     }
 
+    @Test public void supportsStudio3WithTheSameMultipartAndOverwriteContract() throws Exception {
+        String id = UUID.randomUUID().toString();
+        var origin = RemoteBackupClient.origin("https://backup.example.com", false);
+        var data = metadata(id, 1).put("source", "studio3");
+        data.getJSONObject("form").put("kind", "studio3");
+        var automatic = RemoteBackupClient.uploadRequest(origin, TOKEN, id, data, "image/png", PNG, false);
+        assertEquals("PUT", automatic.method());
+        assertEquals(API + "/" + id, automatic.url().encodedPath());
+        assertNull(automatic.url().query());
+        assertEquals(RemoteBackupClient.sha256(PNG), data.getJSONObject("result").getString("sha256"));
+        var manual = RemoteBackupClient.uploadRequest(origin, TOKEN, id, data, "image/png", PNG, true);
+        assertEquals("overwrite=true", manual.url().query());
+        assertThrows(IllegalArgumentException.class, () ->
+            RemoteBackupClient.uploadRequest(origin, TOKEN, id, data.put("source", "unknown"), "image/png", PNG, false));
+    }
+
     private static void respond(HttpExchange x, int status, String mime, byte[] bytes) throws java.io.IOException {
         x.getResponseHeaders().set("Content-Type", mime);
         x.sendResponseHeaders(status, bytes.length);

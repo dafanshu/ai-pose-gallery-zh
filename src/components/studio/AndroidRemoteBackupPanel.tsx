@@ -93,7 +93,7 @@ export function AndroidRemoteBackupPanel() {
   const problem = current.find(job => job.problem)?.problem
 
   return <div className="space-y-3">
-    <p className="text-xs text-muted-foreground">开启后，两个合成台之后的正式生图结果会将原图、表单快照和最终提示词上传到你设置的服务。不补传旧历史，不上传参考原图或生图密钥。请勿在提示词和备注中填写密钥。</p>
+    <p className="text-xs text-muted-foreground">开启后，各合成台之后的正式生图结果会将原图、表单快照和最终提示词上传到你设置的服务。不补传旧历史，不上传参考原图或生图密钥。请勿在提示词和备注中填写密钥。</p>
     <form className="space-y-3" onSubmit={save} autoComplete="off">
       <label className="grid gap-1 text-sm">协议、IP／域名和端口
         <Input className="min-h-11" type="text" maxLength={350} value={origin} onChange={event => setOrigin(event.currentTarget.value)} placeholder="http://192.168.1.10:8080" disabled={busy} autoCapitalize="none" spellCheck={false} required />

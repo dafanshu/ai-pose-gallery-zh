@@ -1,10 +1,15 @@
 import { ANDROID_IMAGE_MODELS, getAndroidProvider, type AndroidProvider } from './androidStudio'
 import { MODEL_QUALITIES, type StoredImage, type Studio2Draft } from './androidFixedCharacter'
 import { isAndroidLocalImage } from './androidReferenceFavorites'
-import { idbRead, idbWrite } from './idbStorage'
+import { idbRead, idbWrite, idbWriteMany } from './idbStorage'
 
 const MAX_MASTER_BYTES = 5 * 1024 * 1024
-const LAST_RESULT = 'android_studio3_turnaround:last'
+const PREFIX = 'android_studio3_turnaround:'
+const LAST_RESULT = PREFIX + 'last'
+const HISTORY = PREFIX + 'history:v1'
+const DRAFT = PREFIX + 'draft:v1'
+const imageKey = (id: string) => PREFIX + 'result:' + id
+export const STUDIO3_HISTORY_LIMIT = 30
 
 export const TURNAROUND_SIZE = '1536x1024'
 export const TURNAROUND_PROMPT = [
@@ -16,8 +21,8 @@ export const TURNAROUND_PROMPT = [
   '三格等宽、同一机位高度与人物比例，使用统一浅灰背景和柔和均匀光线，人物不重叠。保持母版裁切层级：全身母版三格都保留头顶和鞋底并留安全边距；半身母版只做同范围的三视图，不补画画面外身体。相同地面或裁切基准，不强行拉齐轮廓。只交付一张三格图片，不加特写、文字、标线、标志或水印。',
 ].join('\n\n')
 
-type Settings = Pick<Studio2Draft, 'provider' | 'model' | 'quality'>
-export function planStudio3(master: StoredImage | undefined, settings?: Settings) {
+export type Studio3Settings = Pick<Studio2Draft, 'provider' | 'model' | 'quality'>
+export function planStudio3(master: StoredImage | undefined, settings?: Studio3Settings) {
   if (!master) throw Error('请先选择一份造型母版')
   if (!Number.isInteger(master.bytes) || master.bytes <= 0 || master.bytes > MAX_MASTER_BYTES)
     throw Error('造型母版大小不符合生图要求，请在合成台 2 换用有效的本地图片')
@@ -42,8 +47,42 @@ export async function generateStudio3(
   return dataUrl
 }
 
-export type Studio3Result = { id: string; assetName: string; version: number; createdAt: number; dataUrl: string }
-export const createStudio3Result = (assetName: string, version: number, dataUrl: string): Studio3Result =>
-  ({ id: crypto.randomUUID(), assetName, version, createdAt: Date.now(), dataUrl })
-export const readStudio3Result = () => idbRead<Studio3Result>(LAST_RESULT)
-export const writeStudio3Result = (result: Studio3Result) => idbWrite(LAST_RESULT, result)
+export type Studio3Selection = { assetId: string; version: number }
+export type Studio3Draft = Studio3Selection & { settings?: Studio3Settings }
+export type Studio3History = {
+  id: string; assetName: string; version: number; createdAt: number; prompt: string
+  // The old single-result slot did not record the submitted model or source ID.
+  snapshot?: { assetId: string; masterId: string; provider: AndroidProvider; model: string; quality: string; size: string }
+}
+type LegacyResult = Omit<Studio3History, 'prompt' | 'snapshot'> & { dataUrl: string }
+
+export function createStudio3Record(assetId: string, assetName: string, version: number, plan: ReturnType<typeof planStudio3>): Studio3History {
+  const { master, prompt, ...settings } = plan
+  return { id: crypto.randomUUID(), assetName, version, createdAt: Date.now(), prompt,
+    snapshot: { assetId, masterId: master.id, ...settings } }
+}
+export const readStudio3Draft = () => idbRead<Studio3Draft>(DRAFT)
+export const writeStudio3Draft = (draft: Studio3Draft) => idbWrite(DRAFT, draft)
+export const readStudio3HistoryImage = (id: string) => idbRead<string>(imageKey(id))
+export async function readStudio3History(): Promise<Studio3History[]> {
+  const saved = await idbRead<Studio3History[]>(HISTORY)
+  if (saved) return saved
+  const legacy = await idbRead<LegacyResult>(LAST_RESULT)
+  if (!legacy) return []
+  const { dataUrl, ...metadata } = legacy
+  const row = { ...metadata, prompt: TURNAROUND_PROMPT }
+  await idbWriteMany([[HISTORY, [row]], [imageKey(row.id), dataUrl]], [LAST_RESULT])
+  return [row]
+}
+export async function saveStudio3History(previous: Studio3History[], item: Studio3History, image: string, queue: [string, unknown][] = []) {
+  const combined = [item, ...previous.filter(row => row.id !== item.id)]
+  const kept = combined.slice(0, STUDIO3_HISTORY_LIMIT)
+  await idbWriteMany([[HISTORY, kept], [imageKey(item.id), image], ...queue],
+    combined.slice(STUDIO3_HISTORY_LIMIT).map(row => imageKey(row.id)))
+  return kept
+}
+export async function deleteStudio3History(previous: Studio3History[], id: string) {
+  const kept = previous.filter(row => row.id !== id)
+  await idbWriteMany([[HISTORY, kept]], [imageKey(id)])
+  return kept
+}

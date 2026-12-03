@@ -3,6 +3,7 @@ import { remoteBackupEntries, wakeRemoteBackups } from '@/lib/androidRemoteBacku
 import { studio2BackupMetadata } from '@/lib/remoteBackupMetadata'
 import { createFileRoute, Link, useBlocker } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { AndroidCharacterVersionPicker } from '@/components/studio/AndroidCharacterVersionPicker'
 import { AndroidBodyProfile } from '@/components/studio/AndroidBodyProfile'
 import { AndroidHeadEdit } from '@/components/studio/AndroidHeadEdit'
 import { AndroidGalleryDialog } from '@/components/studio/AndroidGalleryDialog'
@@ -91,6 +92,7 @@ function Studio2Page() {
   const [outfitExtractError, setOutfitExtractError] = useState('')
   const [outfitSuggestion, setOutfitSuggestion] = useState<{ imageId: string; fields: OutfitStyleFields; cached: boolean }>()
   const [extractingOutfit, setExtractingOutfit] = useState(false)
+  const [versionPickerOpen, setVersionPickerOpen] = useState(false)
   const [editor, setEditor] = useState<Editor>()
   const [sketchForm, setSketchForm] = useState<SketchForm>()
   const [lineArtPending, setLineArtPending] = useState(false)
@@ -549,24 +551,21 @@ function Studio2Page() {
       <h2 className="font-semibold">当前角色</h2>
       <div className="flex items-center gap-3">
         {version && <div className="w-16 shrink-0">{thumb(version.master, '造型母版')}</div>}
-        <div className="grid min-w-0 flex-1 gap-1">
-          <select aria-label="人物" className={field} value={draft.assetId} disabled={busy} onChange={e => {
-            const id = e.currentTarget.value
-            updateDraft({ assetId: id, version: state.assets.find(a => a.id === id)?.versions.at(-1)?.number ?? 0 })
-          }}>
-            <option value="">选择已确认人物</option>
-            {state.assets.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
-          </select>
-          {version && <p className="px-1 text-xs text-muted-foreground">使用母版 v{version.number}</p>}
+        <div className="min-w-0 flex-1">
+          <p className="break-words text-sm" aria-label="当前母版版本">
+            {asset && version ? `${asset.name} · V${version.number}` : '尚未选用母版'}
+          </p>
         </div>
+        <Button type="button" variant="outline" className="min-h-11 shrink-0" disabled={busy || !state.assets.some(row => row.versions.length)}
+          onClick={() => setVersionPickerOpen(true)}>选择母版版本</Button>
       </div>
+      {versionPickerOpen && <AndroidCharacterVersionPicker assets={state.assets} selected={{ assetId: draft.assetId, version: draft.version }}
+        onClose={() => setVersionPickerOpen(false)}
+        onSelect={next => { updateDraft(next); setVersionPickerOpen(false) }}
+        onClear={() => { updateDraft({ assetId: '', version: 0 }); setVersionPickerOpen(false) }} />}
       <div className="grid grid-cols-2 items-start gap-2">
         {asset && version && <details className="space-y-2 rounded-lg border px-2 open:col-span-2">
           <summary className="min-h-11 cursor-pointer py-3 text-xs">身份、形体与版本</summary>
-          <label className="grid gap-1 text-sm">人物版本<select className={field} value={draft.version} disabled={busy}
-            onChange={e => updateDraft({ version: Number(e.currentTarget.value) })}>
-            {asset.versions.map(v => <option key={v.number} value={v.number}>v{v.number}</option>)}
-          </select></label>
           <div className="grid max-w-sm grid-cols-2 gap-2">{thumb(version.identity, '身份参考')}{version.shape && thumb(version.shape, '形体基准')}</div>
           <p className="text-xs text-muted-foreground">{version.shape ? '该版本以单独的形体基准图为准。' : '未设单独形体基准，沿用造型母版。'}</p>
           {version.sketchSources && <details>
