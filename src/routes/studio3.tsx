@@ -5,7 +5,7 @@ import { AndroidCharacterReferencePreview, AndroidCharacterVersionPicker, type C
 import { AndroidHistoryBackupButton } from '@/components/studio/AndroidHistoryBackupButton'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
-import { readStudio2, readStudio2Image, type Studio2State } from '@/lib/androidFixedCharacter'
+import { readStudio2, readStudio2Image, stageStudio2Image, type Studio2State } from '@/lib/androidFixedCharacter'
 import { createStudio3Record, deleteStudio3History, generateStudio3, planStudio3, readStudio3Draft, readStudio3History, readStudio3HistoryImage, saveStudio3History, TURNAROUND_PROMPT, writeStudio3Draft, type Studio3Draft, type Studio3History } from '@/lib/androidStudio3'
 import { remoteBackupEntries, wakeRemoteBackups } from '@/lib/androidRemoteBackup'
 import { studio3BackupMetadata } from '@/lib/remoteBackupMetadata'
@@ -207,8 +207,8 @@ function Studio3Page() {
       {historyOpen && history.slice(0, historyLimit).map(item => <article key={item.id} className="space-y-2 rounded-lg border p-2">
         <p className="break-words text-sm">{item.assetName} · V{item.version} · {new Date(item.createdAt).toLocaleString()}</p>
         <p className="text-xs text-muted-foreground">{item.snapshot ? `${getAndroidProvider(item.snapshot.provider)?.name ?? item.snapshot.provider} · ${item.snapshot.model}` : '旧版结果 · 未记录模型'}</p>
+        <HistoryThumbnail id={item.id} onOpen={() => setPreviewId(item.id)} />
         <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="outline" onClick={() => setPreviewId(item.id)}>预览图片</Button>
           <Button type="button" variant="outline" disabled={busy || loading} onClick={() => restore(item)}>还原当时表单</Button>
           <AndroidHistoryBackupButton source="studio3" id={item.id} disabled={busy} readOriginal={async () => (await readStudio3HistoryImage(item.id)) ?? ''}
             build={code => studio3BackupMetadata(item, code)} />
@@ -264,4 +264,41 @@ function useHistoryImage(id?: string, unsaved?: { item: Studio3History; dataUrl:
     return () => { current = false }
   }, [id, direct])
   return direct ? { url: direct } : id && value?.id === id ? value : {}
+}
+
+function HistoryThumbnail({ id, onOpen }: { id: string; onOpen: () => void }) {
+  const target = useRef<HTMLButtonElement>(null)
+  const [thumb, setThumb] = useState<string>()
+  const [failed, setFailed] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    const load = async () => {
+      try {
+        const original = await readStudio3HistoryImage(id)
+        if (!active) return
+        if (!original) throw Error('找不到原图')
+        const result = await stageStudio2Image(original, true)
+        if (active) setThumb(result.thumb)
+      } catch { if (active) setFailed(true) }
+    }
+
+    let observer: IntersectionObserver | undefined
+    if (target.current && typeof IntersectionObserver === 'function') {
+      observer = new IntersectionObserver(entries => {
+        if (active && entries.some(entry => entry.isIntersecting)) {
+          observer?.disconnect()
+          void load()
+        }
+      }, { rootMargin: '80px 0px' })
+      observer.observe(target.current)
+    } else { void load() }
+    return () => { active = false; observer?.disconnect() }
+  }, [id])
+
+  return <button ref={target} type="button" onClick={onOpen} aria-label="预览图片"
+    className="grid aspect-[3/2] w-full max-w-64 place-items-center rounded-md border bg-muted p-1 focus-visible:outline-2 focus-visible:outline-ring">
+    {thumb ? <img src={thumb} alt="三视图历史缩略图" className="h-full min-h-0 w-full object-contain" />
+      : <span className="text-xs text-muted-foreground">{failed ? '缩略图不可用 · 查看原图' : '点击查看原图'}</span>}
+  </button>
 }
