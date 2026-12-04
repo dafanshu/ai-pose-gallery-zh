@@ -2,9 +2,11 @@ import { createFileRoute, Link, useBlocker } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { AndroidImageViewer, AndroidSaveImage } from '@/components/studio/AndroidStudioUi'
 import { AndroidCharacterReferencePreview, AndroidCharacterVersionPicker, type CharacterVersionSelection } from '@/components/studio/AndroidCharacterVersionPicker'
+import { AndroidCharacterArchive } from '@/components/studio/AndroidCharacterArchive'
 import { AndroidHistoryBackupButton } from '@/components/studio/AndroidHistoryBackupButton'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
+import { ARCHIVE_ANGLES, archiveTarget, saveCharacterArchive, type ArchiveAngle } from '@/lib/androidCharacterArchive'
 import { readStudio2, readStudio2Image, stageStudio2Image, type Studio2State } from '@/lib/androidFixedCharacter'
 import { createStudio3Record, deleteStudio3History, generateStudio3, planStudio3, readStudio3Draft, readStudio3History, readStudio3HistoryImage, saveStudio3History, TURNAROUND_PROMPT, writeStudio3Draft, type Studio3Draft, type Studio3History } from '@/lib/androidStudio3'
 import { remoteBackupEntries, wakeRemoteBackups } from '@/lib/androidRemoteBackup'
@@ -30,6 +32,9 @@ function Studio3Page() {
   const [historyLimit, setHistoryLimit] = useState(6)
   const [unsaved, setUnsaved] = useState<{ item: Studio3History; dataUrl: string }>()
   const [previewId, setPreviewId] = useState<string>()
+  const [archiveItem, setArchiveItem] = useState<Studio3History>()
+  const [archiving, setArchiving] = useState(false)
+  const [archiveAngles, setArchiveAngles] = useState<ArchiveAngle[]>([])
   const historySection = useRef<HTMLDetailsElement>(null)
   const formSection = useRef<HTMLElement>(null)
   const [error, setError] = useState('')
@@ -47,6 +52,9 @@ function Studio3Page() {
   const previewIndex = results.findIndex(row => row.id === previewId)
   const preview = results[previewIndex]
   const previewImage = useHistoryImage(preview?.id, unsaved)
+  const archiveImage = useHistoryImage(archiveItem?.id, unsaved)
+  const archiveAssets = state?.assets ?? []
+  const archiveDestination = archiveItem && archiveTarget(archiveAssets, archiveItem)
 
   useBlocker({
     shouldBlockFn: ({ current, next }) => pending.current && current.pathname !== next.pathname,
@@ -107,6 +115,23 @@ function Studio3Page() {
       toast.success('已删除本机记录')
     } catch { toast.error('删除失败，已保留原记录。') }
     finally { pending.current = false; setBusy(false) }
+  }
+
+  const openArchive = (item: Studio3History) => {
+    setArchiveAngles(ARCHIVE_ANGLES.map(view => view.key))
+    setArchiveItem(item)
+  }
+  const confirmArchive = async () => {
+    if (!archiveItem || !archiveImage.url || !archiveDestination || !archiveAngles.length || pending.current) return
+    pending.current = true
+    setArchiving(true)
+    try {
+      const result = await saveCharacterArchive(archiveAssets, archiveItem, archiveImage.url, archiveAngles)
+      setArchiveItem(undefined)
+      toast.success(result === 'exists' ? '所选视角已在该版本的角色档案里' : '已收录所选视角，原母版和历史不变')
+    } catch (failure) {
+      toast.error(failure instanceof Error ? failure.message : '未能收录，原母版和历史不变。')
+    } finally { pending.current = false; setArchiving(false) }
   }
 
   const generate = async () => {
@@ -171,6 +196,7 @@ function Studio3Page() {
         </div>}
       {pickerOpen && state && <AndroidCharacterVersionPicker assets={state.assets} selected={selection} onClose={() => setPickerOpen(false)}
         onSelect={pick} />}
+      {asset && version && <AndroidCharacterArchive asset={asset} version={version} disabled={busy || archiving} />}
       {version && <div key={JSON.stringify([asset?.id, version.number])} className="grid grid-cols-3 gap-2 sm:gap-3" aria-label="当前版本的参考图">
         <AndroidCharacterReferencePreview label="造型母版" image={version.master} note="用于生成" />
         <AndroidCharacterReferencePreview label="身份图" image={version.identity} note={version.identity?.id === version.master.id ? '与母版同图' : '仅供核对'} />
@@ -190,6 +216,8 @@ function Studio3Page() {
     {latest && <section className="min-w-0 space-y-2 rounded-lg border p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-semibold">最近一次结果 · {latest.assetName} V{latest.version}</h2>
+        {archiveTarget(archiveAssets, latest) && <Button type="button" variant="outline" className="min-h-11"
+          disabled={busy || archiving} onClick={() => openArchive(latest)}>收录到角色档案</Button>}
         <AndroidSaveImage key={latest.id} dataUrl={image.url ?? ''} name={`turnaround-${latest.createdAt}.png`} albumKey={`studio3:${latest.id}`} />
       </div>
       <button type="button" className="block w-full rounded border p-1" aria-label="放大查看三视图" onClick={() => setPreviewId(latest.id)}>
@@ -210,6 +238,8 @@ function Studio3Page() {
         <HistoryThumbnail id={item.id} onOpen={() => setPreviewId(item.id)} />
         <div className="flex flex-wrap gap-2">
           <Button type="button" variant="outline" disabled={busy || loading} onClick={() => restore(item)}>还原当时表单</Button>
+          {archiveTarget(archiveAssets, item) && <Button type="button" variant="outline" className="min-h-11"
+            disabled={busy || archiving} onClick={() => openArchive(item)}>收录到角色档案</Button>}
           <AndroidHistoryBackupButton source="studio3" id={item.id} disabled={busy} readOriginal={async () => (await readStudio3HistoryImage(item.id)) ?? ''}
             build={code => studio3BackupMetadata(item, code)} />
           <Button type="button" variant="outline" onClick={() => copyPrompt(item.prompt)}>复制提示词</Button>
@@ -235,6 +265,34 @@ function Studio3Page() {
       </article>)}
       {historyOpen && history.length > historyLimit && <Button type="button" variant="outline" onClick={() => setHistoryLimit(count => count + 6)}>加载更多</Button>}
     </details>
+    {archiveItem && <AlertDialog open onOpenChange={open => { if (!open && !archiving) setArchiveItem(undefined) }}>
+      <AlertDialogContent className="max-h-[88dvh] overflow-y-auto">
+        <AlertDialogHeader>
+          <AlertDialogTitle>收录到角色档案</AlertDialogTitle>
+          <AlertDialogDescription>
+            目标：{archiveDestination?.name ?? archiveItem.assetName} · V{archiveItem.version}。请确认左、中、右分别是正面、人物左侧面、背面，且每个视角没有跨格。只收录勾选的视角，按三等分裁切，不替换已有参考图。
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        {archiveImage.url ? <div className="space-y-1">
+          <div className="relative overflow-hidden rounded border">
+            <img src={archiveImage.url} className="block h-auto w-full" alt="收录前核对三视图" />
+            <div aria-hidden="true" className="pointer-events-none absolute inset-0 grid grid-cols-3"><i className="border-r-2 border-dashed border-sky-500" /><i className="border-r-2 border-dashed border-sky-500" /><i /></div>
+          </div>
+          <div className="grid grid-cols-3 gap-1 text-xs">
+            {ARCHIVE_ANGLES.map(({ key, label }) => <label key={key} className="flex min-h-11 cursor-pointer items-center justify-center gap-1 text-center">
+              <input type="checkbox" disabled={archiving} checked={archiveAngles.includes(key)}
+                onChange={event => setArchiveAngles(event.currentTarget.checked ? [...archiveAngles, key] : archiveAngles.filter(angle => angle !== key))} />
+              <span>{label}</span>
+            </label>)}
+          </div>
+        </div> : <p role={archiveImage.failed ? 'alert' : 'status'} className="text-sm">{archiveImage.failed ? '无法读取原图，不能收录。' : '正在读取原图…'}</p>}
+        <AlertDialogFooter>
+          <AlertDialogCancel className="min-h-11" disabled={archiving}>取消</AlertDialogCancel>
+          <Button type="button" className="min-h-11" disabled={busy || archiving || !archiveImage.url || !archiveDestination || !archiveAngles.length}
+            onClick={() => void confirmArchive()}>{archiving ? '正在收录…' : '确认收录'}</Button>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>}
     {preview && <AndroidImageViewer imageUrl={previewImage.url ?? ''} open onOpenChange={open => { if (!open) setPreviewId(undefined) }}
       loadStatus={previewImage.failed ? '无法读取本机原图' : previewImage.url ? undefined : '正在读取本机原图…'}
       albumKey={`studio3:${preview.id}`} sequence={{ index: previewIndex, count: results.length,

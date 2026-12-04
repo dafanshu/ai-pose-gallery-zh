@@ -1,0 +1,79 @@
+import { stageStudio2Image, type CharacterAsset, type CharacterVersion, type StoredImage } from './androidFixedCharacter'
+import { isAndroidLocalImage } from './androidReferenceFavorites'
+import type { Studio3History } from './androidStudio3'
+import { idbListPrefix, idbRead, idbWriteMany } from './idbStorage'
+
+const PREFIX = 'android_character_archive:v1:'
+export const ARCHIVE_ANGLES = [
+  { key: 'front', label: '正面' },
+  { key: 'left', label: '人物左侧面' },
+  { key: 'rear', label: '背面' },
+] as const
+export type ArchiveAngle = (typeof ARCHIVE_ANGLES)[number]['key']
+type Target = { assetId: string; version: number; masterId: string }
+type ArchiveView = StoredImage & { angle: ArchiveAngle }
+export type CharacterArchiveSheet = {
+  id: string; createdAt: number; views: ArchiveView[]
+}
+
+export const archiveVersionPrefix = ({ assetId, version, masterId }: Target) =>
+  PREFIX + [assetId, version, masterId].map(value => encodeURIComponent(value)).join(':') + ':'
+
+export function archiveTarget(assets: CharacterAsset[], result: Studio3History) {
+  const snapshot = result.snapshot
+  if (!snapshot) return
+  const asset = assets.find(row => row.id === snapshot.assetId)
+  const version = asset?.versions.find(row => row.number === result.version && row.master.id === snapshot.masterId)
+  if (!asset || !version) return
+  return { assetId: asset.id, version: version.number, masterId: version.master.id, name: asset.name }
+}
+
+export function archivePanelBounds(width: number, height: number, index: number) {
+  if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width <= height || height < 1
+    || !Number.isInteger(index) || index < 0 || index > 2) throw Error('不是可切分的横版三视图')
+  const x = Math.round(width * index / 3)
+  return { x, width: Math.round(width * (index + 1) / 3) - x, height }
+}
+
+const imageKey = (image: StoredImage, thumb: boolean) => PREFIX + (thumb ? 'thumb:' : 'image:') + image.id
+export const readCharacterArchiveImage = (image: StoredImage, thumb = false) => idbRead<string>(imageKey(image, thumb))
+export async function readCharacterArchive(asset: CharacterAsset, version: CharacterVersion) {
+  const prefix = archiveVersionPrefix({ assetId: asset.id, version: version.number, masterId: version.master.id })
+  return (await idbListPrefix<CharacterArchiveSheet>(prefix)).sort((a, b) => b.createdAt - a.createdAt)
+}
+
+export async function saveCharacterArchive(assets: CharacterAsset[], result: Studio3History, dataUrl: string, angles: readonly ArchiveAngle[] = ARCHIVE_ANGLES.map(view => view.key)) {
+  const target = archiveTarget(assets, result)
+  if (!target) throw Error('找不到这条结果对应的原母版版本，未收录。')
+  const key = archiveVersionPrefix(target) + encodeURIComponent(result.id)
+  const existing = await idbRead<CharacterArchiveSheet>(key)
+  const selected = ARCHIVE_ANGLES.filter(view => angles.includes(view.key))
+  if (!selected.length) throw Error('请至少选择一个视角。')
+  const missing = new Set(selected.filter(view => !existing?.views.some(saved => saved.angle === view.key)).map(view => view.key))
+  if (!missing.size) return 'exists'
+  if (!isAndroidLocalImage(dataUrl)) throw Error('无法读取三视图原图，未收录。')
+  const source = new Image()
+  source.src = dataUrl
+  try { await source.decode() } catch { throw Error('三视图原图无法读取，未收录。') }
+  const images = []
+  for (const [index, { key: angle }] of ARCHIVE_ANGLES.entries()) {
+    if (!missing.has(angle)) continue
+    const bounds = archivePanelBounds(source.naturalWidth, source.naturalHeight, index)
+    const canvas = document.createElement('canvas')
+    canvas.width = bounds.width
+    canvas.height = bounds.height
+    const ctx = canvas.getContext('2d')
+    if (!ctx) throw Error('无法切分三视图，未收录。')
+    ctx.drawImage(source, bounds.x, 0, bounds.width, bounds.height, 0, 0, bounds.width, bounds.height)
+    images.push({ angle, ...await stageStudio2Image(canvas.toDataURL('image/png'), true) })
+  }
+  const sheet: CharacterArchiveSheet = {
+    id: result.id, createdAt: result.createdAt,
+    views: [...(existing?.views ?? []), ...images.map(({ angle, image }) => ({ ...image, angle }))],
+  }
+  // The archive owns the cropped images; deleting or aging out a history row leaves them intact.
+  await idbWriteMany([[key, sheet], ...images.flatMap(({ image, value, thumb }): [string, unknown][] => [
+    [imageKey(image, false), value], [imageKey(image, true), thumb],
+  ])])
+  return 'saved'
+}

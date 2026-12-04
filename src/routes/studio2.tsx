@@ -3,6 +3,7 @@ import { remoteBackupEntries, wakeRemoteBackups } from '@/lib/androidRemoteBacku
 import { studio2BackupMetadata } from '@/lib/remoteBackupMetadata'
 import { createFileRoute, Link, useBlocker } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { AndroidCharacterArchive } from '@/components/studio/AndroidCharacterArchive'
 import { AndroidCharacterVersionPicker } from '@/components/studio/AndroidCharacterVersionPicker'
 import { AndroidBodyProfile } from '@/components/studio/AndroidBodyProfile'
 import { AndroidHeadEdit } from '@/components/studio/AndroidHeadEdit'
@@ -563,6 +564,7 @@ function Studio2Page() {
         onClose={() => setVersionPickerOpen(false)}
         onSelect={next => { updateDraft(next); setVersionPickerOpen(false) }}
         onClear={() => { updateDraft({ assetId: '', version: 0 }); setVersionPickerOpen(false) }} />}
+      {asset && version && <AndroidCharacterArchive asset={asset} version={version} disabled={busy} />}
       <div className="grid grid-cols-2 items-start gap-2">
         {asset && version && <details className="space-y-2 rounded-lg border px-2 open:col-span-2">
           <summary className="min-h-11 cursor-pointer py-3 text-xs">身份、形体与版本</summary>

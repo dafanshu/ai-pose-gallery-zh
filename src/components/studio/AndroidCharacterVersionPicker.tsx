@@ -89,7 +89,9 @@ function VersionCard({ asset, selected, onSelect }: {
   </article>
 }
 
-export function AndroidCharacterReferencePreview({ label, image, note }: { label: string; image?: StoredImage; note?: string }) {
+export function AndroidCharacterReferencePreview({ label, image, note, readImage = readStudio2Image }: {
+  label: string; image?: StoredImage; note?: string; readImage?: (image: StoredImage, thumbnail?: boolean) => Promise<string | undefined>
+}) {
   const [thumb, setThumb] = useState<string>()
   const [thumbFailed, setThumbFailed] = useState(false)
   const [open, setOpen] = useState(false)
@@ -99,22 +101,22 @@ export function AndroidCharacterReferencePreview({ label, image, note }: { label
   useEffect(() => {
     if (!image) return
     let current = true
-    void readStudio2Image(image, true).then(data => {
+    void readImage(image, true).then(data => {
       if (current && isAndroidLocalImage(data)) setThumb(data)
       else if (current) setThumbFailed(true)
     }, () => { if (current) setThumbFailed(true) })
     return () => { current = false }
-  }, [image])
+  }, [image, readImage])
 
   useEffect(() => {
     if (!image || !open) return
     let current = true
-    void readStudio2Image(image).then(data => {
+    void readImage(image).then(data => {
       if (current && isAndroidLocalImage(data)) setOriginal(data)
       else if (current) setOriginalFailed(true)
     }, () => { if (current) setOriginalFailed(true) })
     return () => { current = false }
-  }, [image, open])
+  }, [image, open, readImage])
 
   const tile = 'grid h-28 w-full place-items-center rounded bg-muted sm:h-44'
   return <figure className="min-w-0 space-y-1">
@@ -126,6 +128,6 @@ export function AndroidCharacterReferencePreview({ label, image, note }: { label
     </button> : <div className={tile}><span className="text-xs text-muted-foreground">未设置</span></div>}
     {note && <p className="text-xs text-muted-foreground">{note}</p>}
     {open && <AndroidImageViewer imageUrl={original ?? ''} open onOpenChange={setOpen}
-      loadStatus={originalFailed ? '无法读取原图，请到合成台 2 核对。' : original ? undefined : '正在读取本机原图…'} />}
+      loadStatus={originalFailed ? '无法读取本机原图。' : original ? undefined : '正在读取本机原图…'} />}
   </figure>
 }
