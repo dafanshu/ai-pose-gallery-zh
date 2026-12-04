@@ -89,8 +89,8 @@ function VersionCard({ asset, selected, onSelect }: {
   </article>
 }
 
-export function AndroidCharacterReferencePreview({ label, image, note, readImage = readStudio2Image }: {
-  label: string; image?: StoredImage; note?: string; readImage?: (image: StoredImage, thumbnail?: boolean) => Promise<string | undefined>
+export function AndroidCharacterReferencePreview({ label, image, note, readImage = readStudio2Image, onPreview }: {
+  label: string; image?: StoredImage; note?: string; onPreview?: () => void; readImage?: (image: StoredImage, thumbnail?: boolean) => Promise<string | undefined>
 }) {
   const [thumb, setThumb] = useState<string>()
   const [thumbFailed, setThumbFailed] = useState(false)
@@ -122,7 +122,7 @@ export function AndroidCharacterReferencePreview({ label, image, note, readImage
   return <figure className="min-w-0 space-y-1">
     <figcaption className="text-xs font-medium">{label}</figcaption>
     {image ? <button type="button" className={tile} aria-label={'放大查看' + label}
-      onClick={() => { setOriginal(undefined); setOriginalFailed(false); setOpen(true) }}>
+      onClick={onPreview ?? (() => { setOriginal(undefined); setOriginalFailed(false); setOpen(true) })}>
       {thumb ? <img src={thumb} alt={label} className="h-full w-full min-h-0 rounded object-contain" />
         : <span className="px-1 text-center text-xs text-muted-foreground">{thumbFailed ? '预览不可用' : '读取中…'}</span>}
     </button> : <div className={tile}><span className="text-xs text-muted-foreground">未设置</span></div>}

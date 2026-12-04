@@ -16,6 +16,11 @@ export type CharacterArchiveSheet = {
   id: string; createdAt: number; views: ArchiveView[]
 }
 
+export const orderedArchiveViews = (sheet: CharacterArchiveSheet) => ARCHIVE_ANGLES.flatMap(({ key, label }) => {
+  const image = sheet.views.find(view => view.angle === key)
+  return image ? [{ key, label, image }] : []
+})
+
 export const archiveVersionPrefix = ({ assetId, version, masterId }: Target) =>
   PREFIX + [assetId, version, masterId].map(value => encodeURIComponent(value)).join(':') + ':'
 

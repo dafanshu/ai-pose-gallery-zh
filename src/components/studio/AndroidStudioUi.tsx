@@ -52,7 +52,7 @@ export function AndroidSaveImage({ dataUrl, name = 'character.png', compact = fa
 
 export function AndroidImageViewer({ imageUrl, open, onOpenChange, albumKey, sequence, loadStatus }: {
   imageUrl: string; open: boolean; onOpenChange: (open: boolean) => void; albumKey?: string
-  sequence?: { index: number; count: number; onStep: (direction: -1 | 1) => void; onCopy: () => void; onContinue?: () => void }
+  sequence?: { index: number; count: number; onStep: (direction: -1 | 1) => void; onCopy?: () => void; onContinue?: () => void; label?: string; groupLabel?: string }
   loadStatus?: string
 }) {
   return <Dialog open={open} onOpenChange={onOpenChange}>
@@ -62,17 +62,17 @@ export function AndroidImageViewer({ imageUrl, open, onOpenChange, albumKey, seq
         <AndroidSaveImage key={albumKey} dataUrl={imageUrl} albumKey={albumKey} />
         <DialogClose asChild><Button variant="ghost" size="icon" className="min-h-11 min-w-11" aria-label="关闭图片预览"><XIcon className="size-4" /></Button></DialogClose>
       </div>
-      {sequence && <div className="flex shrink-0 flex-wrap items-center justify-center gap-2" aria-label="历史图片切换">
+      {sequence && <div className="flex shrink-0 flex-wrap items-center justify-center gap-2" aria-label={sequence.groupLabel ?? "历史图片切换"}>
         <Button type="button" size="sm" variant="outline" className="min-h-11"
           disabled={sequence.index === 0} onClick={() => sequence.onStep(-1)}>上一张</Button>
-        <span className="text-sm tabular-nums" aria-live="polite">{sequence.index + 1} / {sequence.count}</span>
+        <span className="text-sm tabular-nums" aria-live="polite">{sequence.label && sequence.label + ' · '}{sequence.index + 1} / {sequence.count}</span>
         <Button type="button" size="sm" variant="outline" className="min-h-11"
           disabled={sequence.index >= sequence.count - 1} onClick={() => sequence.onStep(1)}>下一张</Button>
-        <Button type="button" size="sm" variant="outline" className="min-h-11" onClick={sequence.onCopy}>复制提示词</Button>
+        {sequence.onCopy && <Button type="button" size="sm" variant="outline" className="min-h-11" onClick={sequence.onCopy}>复制提示词</Button>}
         {sequence.onContinue && <Button type="button" size="sm" className="min-h-11" onClick={sequence.onContinue}>继续拍摄</Button>}
       </div>}
       {loadStatus ? <p role="status" className="flex flex-1 items-center justify-center text-sm text-muted-foreground">{loadStatus}</p>
-        : <ZoomViewport imageUrl={isAndroidLocalImage(imageUrl) ? imageUrl : ''} onStepImage={sequence?.onStep} onDismiss={() => onOpenChange(false)} resetKey={albumKey} className="min-h-0 flex-1" />}
+        : <ZoomViewport alt={sequence?.label} imageUrl={isAndroidLocalImage(imageUrl) ? imageUrl : ''} onStepImage={sequence && sequence.count > 1 ? sequence.onStep : undefined} onDismiss={() => onOpenChange(false)} resetKey={albumKey} className="min-h-0 flex-1" />}
     </DialogContent>
   </Dialog>
 }

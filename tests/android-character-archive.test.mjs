@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { archivePanelBounds, archiveTarget, archiveVersionPrefix, readCharacterArchive, readCharacterArchiveImage, saveCharacterArchive } from '../src/lib/androidCharacterArchive.ts'
+import { archivePanelBounds, archiveTarget, archiveVersionPrefix, orderedArchiveViews, readCharacterArchive, readCharacterArchiveImage, saveCharacterArchive } from '../src/lib/androidCharacterArchive.ts'
 
 const image = { id: 'master-1', bytes: 40 }
 const master1 = { number: 1, master: image }
@@ -75,4 +75,14 @@ test('archives three distinct crops atomically, skips duplicate writes, and rema
   assert.deepEqual(await readCharacterArchive(asset, master2), [])
   await assert.rejects(saveCharacterArchive([asset], { ...item, snapshot: undefined }, data(0)), /原母版版本/)
   assert.equal(writes.length, 8)
+})
+
+
+test('preview sequence contains only approved views in front, side, rear order', () => {
+  const back = { id: 'back', angle: 'rear' }
+  const front = { id: 'front', angle: 'front' }
+  const side = { id: 'side', angle: 'left' }
+  const sheet = { id: 'source', createdAt: 1, views: [back, front] }
+  assert.deepEqual(orderedArchiveViews(sheet).map(view => [view.label, view.image.id]), [['正面', 'front'], ['背面', 'back']])
+  assert.deepEqual(orderedArchiveViews({ ...sheet, views: [back, front, side] }).map(view => view.key), ['front', 'left', 'rear'])
 })
