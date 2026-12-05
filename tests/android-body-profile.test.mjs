@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { BODY_FIELDS, BODY_OPTIONS, BODY_VOLUME_LEVELS, BUILTIN_BODY_PRESETS, buildBodyPrompt, bodyDescriptionConflicts, bodyVolumeLevel, defaultBodyProfile, normalizeBodyProfile, normalizeBodyPresets, selectLocalBodySource } from '../src/lib/bodyProfile.ts'
+import { androidReferencePlan, androidReferenceSummary } from '../src/lib/androidReferencePlan.ts'
 import { buildAndroidStudioPrompt, buildRecipePrompt } from '../src/services/aiGenerator.ts'
 import { androidBackupPreferences, parseAndroidBackup, serializeAndroidBackup, validateAndroidDraftSettings } from '../src/lib/androidBackup.ts'
 import { androidFormConfig, androidGenerationRequest } from '../src/lib/androidStudio.ts'
@@ -316,4 +317,56 @@ test('Android restores explicit companion rules and reassembles the exact genera
   assert.match(output,/图2（附加参考）.*窗边侧光.*沙发/)
   assert.doesNotMatch(output,/本地备注|文件名|旧记录|图3/)
   assert.deepEqual(androidGenerationRequest(restore.snapshot.recipe,config,output).images,[pose,allowed])
+})
+
+
+test('the four-image preview and submitted prompt keep pose, geometry and garments under separate rules', () => {
+  const local = png.replace('AAAAEAAAAB', 'AAAAEAAAAC')
+  const recipe = {
+    ...sample(),
+    bodyProfile: {...defaultBodyProfile(true), headRatio:8.1, torsoLength:'偏长', legRatio:'偏长',
+      waistlinePosition:'偏高', limbShape:'纤细修长', bodyVolume:'plus_size',
+      legThickness:'偏细', hipWidth:'偏窄', waistHipRatio:'曲线明显'},
+    extraImages: [
+      {id:'omit', name:'不发送.png', url:png, useFeatures:'服装'},
+      {id:'shape', name:'局部.png', url:local, bodyOverrides:['legThickness','hipWidth']},
+    ],
+  }
+  const plan = androidReferencePlan(recipe)
+  const prompt = buildAndroidStudioPrompt(recipe, 'realistic', null, plan)
+  assert.equal(plan.imageCount, 4)
+  assert.deepEqual(androidReferenceSummary(recipe, plan), [
+    '身份：图1', '动作、镜头与景别：图3', '服饰：图2', '头身比、腿长：形体表单',
+    '腿粗、臀胯宽：图4（看不清时用表单值）', '腰宽：按表单腰臀比例',
+  ])
+  const body = section(prompt, labels[2])
+  assert.match(body, /8\.1 头身比例.*躯干长度倾向偏长.*人体腰线位置偏高（不是衣物腰头）.*腿部长度相对身高偏长.*手臂纤细修长/)
+  assert.match(body, /先保持头身比，再保持腿长相对身高的设定；躯干长度在剩余比例内/)
+  assert.match(body, /仅用于未单独指定的部位.*不覆盖.*手臂/)
+  assert.match(body, /腿部粗细只参考图4.*不取腿长.*臀胯宽度只参考图4.*不取腰宽.*按已确定的臀胯宽度/)
+  assert.match(body, /排除透视、姿势、衣料厚度与遮挡的影响/)
+  assert.match(body, /腿部粗细后备值：偏细.*仅在授权参考看不清时采用/)
+  assert.match(body, /臀胯宽度后备值：偏窄/)
+  assert.match(section(prompt,labels[0]), /半身和局部保留同类裁切，不拉远、不补出框外人体；全身保留头脚/)
+  assert.match(section(prompt,labels[4]), /承重侧.*接触关系.*按骨段长度自然调整关节位置/)
+  assert.match(section(prompt,labels[3]), /只提取图2.*保留颜色、款式.*不让身体迁就衣服/)
+  assert.match(section(prompt,labels[6]), /仅用图3核对动作.*[\s\S]*另按形体模块核对.*[\s\S]*核对穿搭与图2一致/)
+  assert.doesNotMatch(prompt, /不发送\.png|图5|只允许适配目标身形所需的微小位移|发现偏离时以姿势图为准|本次实际采用/)
+  const config = androidFormConfig({...DEFAULT_API_CONFIG, activeProvider:'gpt'})
+  assert.deepEqual(androidGenerationRequest(recipe,config,prompt).images,[png,png,png,local])
+  const disabled = {...recipe,bodyProfile:{...recipe.bodyProfile,enabled:false}}
+  assert.deepEqual(androidReferenceSummary(disabled), ['身份：图1', '动作、镜头与景别：图3', '服饰：图2'])
+})
+
+test('preview labels follow the compact payload when pose and body come from different extras', () => {
+  const one = sample()
+  const recipe = { ...one, portrait:null, pose:null, bodyProfile:defaultBodyProfile(true), extraImages:[
+    {id:'one',name:'腿',url:png,bodyOverrides:['legThickness']},
+    {id:'two',name:'动作',url:png,useAsPose:true},
+    {id:'three',name:'胯',url:png,bodyOverrides:['hipWidth']},
+  ] }
+  assert.deepEqual(androidReferenceSummary(recipe), [
+    '动作、镜头与景别：图3', '服饰：图1', '头身比、腿长：形体表单',
+    '腿粗：图2（看不清时用表单值）', '臀胯宽：图4（看不清时用表单值）', '腰宽：按表单腰臀比例',
+  ])
 })

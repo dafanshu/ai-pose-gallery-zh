@@ -49,7 +49,7 @@ test('authorized pose uses compact index and transmitted crop once, even with bl
   const prompt = promptFor(recipe)
   assert.match(prompt,/提供的 3 张参考图/)
   assert.match(prompt,/图3（附加图：姿势与取景）是动作、镜头与构图的唯一来源/)
-  assert.match(prompt,/半身和局部取景不拉远、不补出框外的人体/)
+  assert.match(prompt,/半身和局部保留同类裁切，不拉远、不补出框外人体；全身保留头脚/)
   assert.match(prompt,/只迁移图3.*在可见范围内/)
   assert.match(prompt,/只提取图2.*只呈现取景范围内的部分/)
   assert.doesNotMatch(prompt,/未提供姿势图|85mm|独立人物形体设定】|只补充局部纹样/)

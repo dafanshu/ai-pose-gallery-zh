@@ -237,7 +237,7 @@ export function buildRecipePrompt(recipe: RecipeState, stylePreset = 'realistic'
 }
 
 function androidPosePriority(pose: NonNullable<ReturnType<typeof androidReferencePlan>['pose']>): string {
-  return `图${pose.index}（${pose.kind === 'main' ? '姿势槽' : '附加图：姿势与取景'}）是动作、镜头与构图的唯一来源。先锁定人物在画面中的大小及可见边界，再适配服饰与场景。半身和局部取景不拉远、不补出框外的人体；全身取景仍保持全身。`
+  return `图${pose.index}（${pose.kind === 'main' ? '姿势槽' : '附加图：姿势与取景'}）是动作、镜头与构图的唯一来源。只锁定机位、景别和可见身体区域，不锁死人物外轮廓或单个关节的画面坐标。半身和局部保留同类裁切，不拉远、不补出框外人体；全身保留头脚，不为适配服饰或体型裁成半身。`
 }
 
 function androidExtraRules(plan: ReturnType<typeof androidReferencePlan>): string[] {
@@ -284,10 +284,7 @@ function androidBodyStyle(stylePreset: string, hasPose: boolean): string {
 
 /** Android's request order is portrait, costume, pose, then supplemental images, omitting empty slots. */
 function buildAndroidPromptModules(recipe: RecipeState, profile: BodyProfile | undefined, stylePreset: string, customPrompt: string | null, plan: ReturnType<typeof androidReferencePlan>) {
-  let index = 0
-  const portrait = recipe.portrait ? ++index : null
-  const costume = recipe.costume ? ++index : null
-  if (recipe.pose) ++index
+  const { portrait, costume } = plan
   const pose = plan.pose?.index ?? null
   const poseLabel = recipe.pose ? androidPosePromptLabel(recipe.pose) : ''
   const localSources = plan.sources
@@ -298,7 +295,7 @@ function buildAndroidPromptModules(recipe: RecipeState, profile: BodyProfile | u
   return {
     REFERENCE_RULES: [
       '【参考图属性隔离】',
-      `根据提供的 ${index + plan.sent.length} 张参考图生成一张${faceless ? '人物穿搭展示图' : photo ? '真实人物照片' : '人物图像'}。按下列分工使用参考图。`,
+      `根据提供的 ${plan.imageCount} 张参考图生成一张${faceless ? '人物穿搭展示图' : photo ? '真实人物照片' : '人物图像'}。按下列分工使用参考图。`,
       plan.pose && androidPosePriority(plan.pose),
       costume && androidCostumePriority(costume, pose !== null),
       plan.sent.length && androidExtraPriority(localSources, plan.pose?.kind === 'extra'),
@@ -310,25 +307,25 @@ function buildAndroidPromptModules(recipe: RecipeState, profile: BodyProfile | u
         : '未提供人物身份图。按创作要求建立独立的人物，不从其他槽位取得身份。'),
     BODY_PROMPT: profile?.enabled ? buildBodyPrompt(profile, localSources) + (pose ? '\n形体设定只约束画框内可见部位，不为展示形体而扩大取景。' : '') : '',
     CLOTHING_PROMPT: '【服饰提取与适配】\n' + (costume
-      ? `只提取图${costume}的${pose ? '服装与配饰，只呈现取景范围内的部分，保留' : '整套服装与配饰，包括'}颜色、款式、剪裁、面料、纹理、图案和装饰${recipe.costume?.source !== 'upload' && recipe.costume?.服装名称 ? `（名称 ${recipe.costume.服装名称} 仅作辅助）` : ''}。忽略服饰模特的身份、肤色、发型和姿势。保留服装原有的宽松或贴身设计，让其自然适配设定形体，允许合理的褶皱、垂坠和遮挡。`
+      ? `只提取图${costume}的${pose ? '服装与配饰，只呈现取景范围内的部分，保留' : '整套服装与配饰，包括'}颜色、款式、剪裁、面料、纹理、图案和装饰${recipe.costume?.source !== 'upload' && recipe.costume?.服装名称 ? `（名称 ${recipe.costume.服装名称} 仅作辅助）` : ''}。忽略服饰模特的身份、肤色、发型和姿势。保留服装原有的宽松或贴身设计，让衣服自然适配设定形体，不让身体迁就衣服。保留合理的褶皱、垂坠和遮挡。`
       : '未提供服饰图，服装按创作要求与场景自然搭配。'),
     POSE_PROMPT: '【姿势迁移与镜头构图】\n' + (pose
-      ? `只迁移图${pose}的动作与选定视角${poseLabel ? `（${poseLabel}）` : ''}。在可见范围内保留头、躯干与骨盆朝向，以及画面左右侧手脚的相对位置、关节弯曲方向、承重侧和与地面或物体的接触关系。需要支撑时让场景适配可见接触点。保持相机透视、景别和裁切边界，不镜像、不换动作、不改站坐或支撑关系；只允许适配目标身形所需的微小位移。姿势模块不从该图继承人物外貌、体型或服饰；局部形体只按独立形体模块指定的来源处理。`
+      ? `只迁移图${pose}的动作与选定视角${poseLabel ? `（${poseLabel}）` : ''}。在可见范围内保留头、躯干与骨盆朝向，以及画面左右侧手脚的相对位置、关节弯曲方向、承重侧和与地面或物体的接触关系。需要支撑时让场景适配可见接触点。保持相机透视、景别和可见身体区域，不镜像、不换动作、不改站坐或支撑关系。允许为适配目标身形按骨段长度自然调整关节位置和外轮廓，不照搬参考人物的像素坐标。姿势模块不从该图继承人物外貌、体型或服饰；局部形体只按独立形体模块指定的来源处理。`
       : '未提供姿势图，按创作要求选择自然动作和镜头构图。'),
     STYLE_PROMPT: '【画风及摄影效果】\n' + (style || '不指定额外画风，按可用参考和创作要求统一表现质感。') + (pose ? '画风只控制表现形式，不修改姿势图的视角、景别或构图。' : '') + (profile?.enabled ? '画风不另设人体比例。' : ''),
     OUTPUT_PROMPT: [
       '【最终输出约束】',
       customPrompt?.trim() && `补充创作要求（与参考图分工、形体参数或输出约束冲突时，以本配方的对应模块为准）：\n${customPrompt.trim()}`,
-      pose && `出图前对照图${pose}检查左右方向、承重与接触点，以及相机角度和画框边缘切过的人体位置；不为展示完整穿搭或形体而改变景别。发现偏离时以姿势图为准。`,
-      costume && plan.sent.length && `出图前核对穿搭与图${costume}一致；只允许因姿态、体型、布料垂坠及遮挡产生自然变化。`,
+      pose && `出图前仅用图${pose}核对动作、左右方向、承重、接触关系、相机角度与景别；不为展示完整穿搭或形体而改变景别。`,
+      profile?.enabled && '另按形体模块核对画面内可见的比例和局部属性，不用姿势图校正体型。',
+      costume && `出图前核对穿搭与图${costume}一致；只允许因姿态、体型、布料垂坠及遮挡产生自然变化。`,
       `${pose ? '画面内可见的' : ''}人体解剖与关节动作自然，${pose ? '可见的' : ''}手部细节准确，${faceless ? '脸部不添加五官，' : ''}光影统一。画面中没有任何文字、标志或水印。`,
     ].filter(Boolean).join('\n'),
   }
 }
 
-export function buildAndroidStudioPrompt(recipe: RecipeState, stylePreset: string, customPrompt: string | null): string {
-  const plan = androidReferencePlan(recipe)
-  const hasRefs = Boolean(recipe.portrait || recipe.costume || recipe.pose || plan.sent.length)
+export function buildAndroidStudioPrompt(recipe: RecipeState, stylePreset: string, customPrompt: string | null, plan = androidReferencePlan(recipe)): string {
+  const hasRefs = plan.imageCount > 0
   if (!hasRefs && recipe.extraImages?.length) {
     return '没有可用的参考图。请给附加图指定可采用的细节，或选用一个主参考槽。'
   }
@@ -338,7 +335,7 @@ export function buildAndroidStudioPrompt(recipe: RecipeState, stylePreset: strin
     return Object.values(buildAndroidPromptModules(recipe, recipe.bodyProfile, stylePreset, customPrompt, plan)).filter(Boolean).join('\n\n')
   }
   if (!recipe.extraImages?.length) return customPrompt ?? buildRecipePrompt(recipe, stylePreset)
-  const costume = recipe.costume ? (recipe.portrait ? 2 : 1) : null
+  const { costume } = plan
   const fallbackStyle = (STYLE_PRESETS[stylePreset] ?? STYLE_PRESETS.realistic).prompt
   const core = customPrompt ?? (recipe.portrait || recipe.costume ? buildRecipePrompt({ ...recipe, extraImages: [] }, stylePreset)
     : ['生成一张人物图像。', fallbackStyle, '画面中没有任何文字、标志或水印。'].filter(Boolean).join('\n'))

@@ -51,7 +51,7 @@ test('the actual Android request aligns a selected gallery angle, strict pose se
       assert.match(prompt,new RegExp(`图2的动作与选定视角（坐姿参考，${row.name.split(' · ')[1]}）`))
       assert.match(prompt,/画面左右侧手脚.*承重侧.*接触关系.*不镜像、不换动作/)
       assert.match(prompt,/补充创作要求（与参考图分工/)
-      assert.match(prompt,/出图前对照图2检查左右方向、承重与接触点/)
+      assert.match(prompt,/出图前仅用图2核对动作、左右方向、承重、接触关系、相机角度与景别/)
       assert.match(prompt,/图3（附加参考）：仅采用以下非形体细节：「窗边侧光」/)
       assert.doesNotMatch(prompt,/图4|站姿、正面、构图|「侧面、窗边侧光」|全身立绘|纯白干净/)
       assert.equal(prompt.includes('【独立人物形体设定】'),enabled)

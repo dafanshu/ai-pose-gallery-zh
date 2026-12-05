@@ -80,7 +80,7 @@ import {
   STYLE_PRESETS,
 } from '@/services/aiGenerator'
 import { BODY_OPTIONS, LOCAL_BODY_FIELDS } from '@/lib/bodyProfile'
-import { androidReferencePlan, extraRuleHasReservedLabels } from '@/lib/androidReferencePlan'
+import { androidReferencePlan, androidReferenceSummary, extraRuleHasReservedLabels } from '@/lib/androidReferencePlan'
 import { EXTRA_REFERENCE_RULE_MAX, poseImagePath, poseThumbPath, referenceImageUrl, uploadedReferences } from '@/lib/recipeImages'
 import { captionIndex, isCaptionImage } from '@/lib/androidCaptionSource'
 import { copyStudioPrompt } from '@/lib/copyStudioPrompt'
@@ -2177,6 +2177,8 @@ function AndroidPromptInput({ draft, fallback, recipe, stylePreset, disabled }: 
   const enabled = Boolean(recipe.bodyProfile?.enabled)
   const hasExtras = Boolean(recipe.extraImages?.length)
   const supplementalOnly = enabled || Boolean(recipe.pose) || hasExtras
+  const plan = androidReferencePlan(recipe)
+  const applied = androidReferenceSummary(recipe, plan)
   return <>
     {supplementalOnly && <p className="text-xs text-muted-foreground">这里编辑补充创作要求。下方是按当前表单重新组装的完整提示词。已选姿势时，动作、镜头和构图以姿势槽为准。{enabled && '身材以基础形体和明确勾选的附图局部覆盖为准。'}</p>}
     <Textarea
@@ -2191,7 +2193,8 @@ function AndroidPromptInput({ draft, fallback, recipe, stylePreset, disabled }: 
   />
   {supplementalOnly && <details open={hasExtras} className="min-w-0 rounded-lg border p-2">
     <summary className="cursor-pointer text-xs font-medium">查看实际提交的完整提示词</summary>
-    <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{buildAndroidStudioPrompt(recipe, stylePreset, custom)}</pre>
+    {applied.length > 0 && <p className="mt-2 break-words text-xs text-muted-foreground"><strong>本次实际采用：</strong>{applied.join("｜")}</p>}
+    <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{buildAndroidStudioPrompt(recipe, stylePreset, custom, plan)}</pre>
   </details>}
   </>
 }

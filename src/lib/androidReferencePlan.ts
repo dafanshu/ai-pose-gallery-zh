@@ -39,9 +39,12 @@ export function selectExtraPose(extras: readonly ExtraReferenceImage[], id: stri
 
 export function androidReferencePlan(recipe: RecipeState) {
   const extras = recipe.extraImages ?? []
-  const mainPose = recipe.pose ? 1 + Number(Boolean(recipe.portrait)) + Number(Boolean(recipe.costume)) : null
+  const portrait = recipe.portrait ? 1 : null
+  const costume = recipe.costume ? 1 + Number(portrait !== null) : null
+  const mainSlots = Number(portrait !== null) + Number(costume !== null)
+  const mainPose = recipe.pose ? 1 + mainSlots : null
   const extraPoseOffset = mainPose === null ? extras.findIndex(item => item.useAsPose === true && !excludesPose(item)) : -1
-  const first = 1 + Number(Boolean(recipe.portrait)) + Number(Boolean(recipe.costume)) + Number(mainPose !== null)
+  const first = 1 + mainSlots + Number(mainPose !== null)
   const selectedBody = recipe.bodyProfile?.enabled ? resolveLocalBodySources(extras, 1) : {}
   const bodyOwners = new Set(Object.values(selectedBody).map(value => value - 1))
   const sent = extras.flatMap((item, offset) => {
@@ -65,5 +68,25 @@ export function androidReferencePlan(recipe: RecipeState) {
   const extraPose = sent.find(entry => entry.poseAuthorized)
   const pose = mainPose !== null ? { index: mainPose, kind: 'main' as const }
     : extraPose ? { index: extraPose.index, kind: 'extra' as const } : null
-  return { sent, sources, pose }
+  return { sent, sources, pose, portrait, costume, imageCount: first - 1 + sent.length }
+}
+
+/** Uses the same slot order and filtered extras as the actual request. */
+export function androidReferenceSummary(recipe: RecipeState, plan = androidReferencePlan(recipe)): string[] {
+  const { pose, portrait, costume, sources } = plan
+  const rows: string[] = []
+  if (portrait !== null) rows.push(`身份：图${portrait}`)
+  if (pose) rows.push(`动作、镜头与景别：图${pose.index}`)
+  if (costume !== null) rows.push(`服饰：图${costume}`)
+  if (recipe.bodyProfile?.enabled && plan.imageCount > 0) {
+    rows.push('头身比、腿长：形体表单')
+    if (sources.legThickness !== undefined && sources.legThickness === sources.hipWidth) {
+      rows.push(`腿粗、臀胯宽：图${sources.legThickness}（看不清时用表单值）`)
+    } else {
+      const source = (index?: number) => index === undefined ? '形体表单' : `图${index}（看不清时用表单值）`
+      rows.push(`腿粗：${source(sources.legThickness)}`, `臀胯宽：${source(sources.hipWidth)}`)
+    }
+    rows.push('腰宽：按表单腰臀比例')
+  }
+  return rows
 }
