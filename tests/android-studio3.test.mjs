@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createStudio3Record, deleteStudio3History, readStudio3History, readStudio3HistoryImage, saveStudio3History, generateStudio3, planStudio3, TURNAROUND_PROMPT, TURNAROUND_SIZE } from '../src/lib/androidStudio3.ts'
+import { createStudio3Record, deleteStudio3History, readStudio3Draft, writeStudio3Draft, readStudio3History, readStudio3HistoryImage, saveStudio3History, generateStudio3, planStudio3, resolveStudio3PromptVersion, studio3PromptLabel, TURNAROUND_PROMPT, TURNAROUND_SIZE } from '../src/lib/androidStudio3.ts'
 
 import { studio3BackupMetadata } from '../src/lib/remoteBackupMetadata.ts'
 
@@ -35,6 +35,37 @@ test('uses the selected version master only, ignores separate identity, shape an
   })
   assert.equal(requested, 1)
   assert.equal(output, png)
+})
+
+test('camera-locked mode changes only the camera and framing text, not the request settings or references', async () => {
+  const original = planStudio3(master)
+  const variant = planStudio3(master, undefined, 'camera_locked')
+  const originalParts = original.prompt.split('\n\n')
+  const variantParts = variant.prompt.split('\n\n')
+  assert.deepEqual(variantParts.flatMap((section, index) => section !== originalParts[index] ? [index] : []), [1, 5])
+  assert.match(variant.prompt, /人物自身左侧的正侧面 90°/)
+  assert.match(variant.prompt, /骨盆解剖前方在地面上的投影定义 0°/)
+  assert.match(variant.prompt, /相同高度、距离、焦距和俯仰/)
+  assert.match(variant.prompt, /半身母版保持同类景别/)
+  const requests = []
+  for (const plan of [original, variant]) {
+    await generateStudio3(plan, async () => masterImage, async request => {
+      requests.push(request)
+      return { dataUrl: png }
+    })
+  }
+  const [{ prompt: v1, ...req1 }, { prompt: v2, ...req2 }] = requests
+  assert.notEqual(v1, v2)
+  assert.deepEqual(req1, req2)
+  assert.equal('promptVersion' in req2, false)
+  const item = createStudio3Record('character-3', '人物', 4, variant)
+  assert.equal(item.snapshot.promptVersion, 'camera_locked')
+  assert.equal(item.prompt, v2)
+  const metadata = await studio3BackupMetadata(item, 1065)
+  assert.equal(metadata.form.promptVersion, 'camera_locked')
+  assert.equal(metadata.generation.finalPrompt, v2)
+  assert.equal(studio3PromptLabel(), 'V1 · 原版')
+  assert.equal(resolveStudio3PromptVersion('unknown'), 'original')
 })
 
 test('invalid input cannot trigger remote generation; rejection never retries', async () => {
@@ -92,6 +123,10 @@ test('Studio 3 migrates its previous last image once, caps local history, and de
     },
   }) } })
   t.after(() => { if (original) Object.defineProperty(globalThis, 'indexedDB', original); else delete globalThis.indexedDB })
+  assert.equal(await readStudio3Draft(), undefined)
+  const draft = { assetId: 'character', version: 1, promptVersion: 'camera_locked' }
+  await writeStudio3Draft(draft)
+  assert.deepEqual(await readStudio3Draft(), draft)
   let history = await readStudio3History()
   assert.equal(history.length, 1)
   assert.equal(history[0].prompt, TURNAROUND_PROMPT)

@@ -112,6 +112,7 @@ export async function studio3BackupMetadata(item: Studio3History, version: numbe
   const snapshot = item.snapshot
   return { ...base('studio3', item, version), form: {
     kind: 'studio3',
+    promptVersion: snapshot?.promptVersion === 'camera_locked' ? 'camera_locked' : 'original',
     character: { name: item.assetName, version: item.version,
       ...(snapshot ? { assetId: await identifier(snapshot.assetId) } : {}) },
     slots: { master: snapshot ? await ref({ id: snapshot.masterId }) : null },

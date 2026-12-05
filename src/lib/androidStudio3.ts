@@ -12,17 +12,36 @@ const imageKey = (id: string) => PREFIX + 'result:' + id
 export const STUDIO3_HISTORY_LIMIT = 30
 
 export const TURNAROUND_SIZE = '1536x1024'
-export const TURNAROUND_PROMPT = [
+const turnaroundSections = [
   '生成一张横版角色三视图对照图。唯一输入图是造型母版，三个画格是同一人物在同一瞬间的三个观察角度，不是三次独立拍摄，也不是三个人。只改变相机绕人物的观察方位；不改变人物动作、服饰、形体、身份或画风。',
   '画面从左至右严格只有三格：正面 0°、人物左侧的正侧面 90°、正背面 180°。方位以躯干为准，而不是以脸或视线为准。保持头部相对肩胸的转角和视线方向，不为朝镜头看而转头；不把正侧面或正背面画成斜侧、回眸或正面。母版原有的扭身与转头随身体原样保留，只按照该观察方向自然显示可见部分。',
   '锁定母版同一动作：肩与骨盆的相对角度、每侧肘膝弯曲、手势、脚的位置、承重腿、单脚或双脚支撑及接触点不变。取侧面和背面时不镜像、不换左右手或支撑腿、不站直、不换成标准 T 形。保留动作依赖的可见支撑物及其接触关系，不复制无关背景物件。',
   '保持同一人物的脸型、五官、发型发色与肤色，同一骨段长度、头身比、肩宽、躯干与腰胯比例、四肢体量。轮廓仅随视角和遮挡自然变化，不缩窄、拉长或重新设计身体。',
   '保留同一套服饰、鞋袜、配饰的层次、颜色、面料、领口、衣长、剪裁、穿戴位置和覆盖范围。对母版未展示的衣物表面，只连续补齐同款的保守细节；不加新开口、透视、纹样或配饰，不减少覆盖，不猜测衣物遮住的人体细节。',
   '三格等宽、同一机位高度与人物比例，使用统一浅灰背景和柔和均匀光线，人物不重叠。保持母版裁切层级：全身母版三格都保留头顶和鞋底并留安全边距；半身母版只做同范围的三视图，不补画画面外身体。相同地面或裁切基准，不强行拉齐轮廓。只交付一张三格图片，不加特写、文字、标线、标志或水印。',
-].join('\n\n')
+]
+export const TURNAROUND_PROMPT = turnaroundSections.join('\n\n')
+export const STUDIO3_PROMPT_VERSIONS = [
+  { id: 'original', label: 'V1 · 原版' },
+  { id: 'camera_locked', label: 'V2 · 镜头锁定版' },
+] as const
+export type Studio3PromptVersion = typeof STUDIO3_PROMPT_VERSIONS[number]['id']
+export const resolveStudio3PromptVersion = (value?: string): Studio3PromptVersion =>
+  value === 'camera_locked' ? value : 'original'
+export const studio3PromptLabel = (version?: string) =>
+  STUDIO3_PROMPT_VERSIONS.find(option => option.id === resolveStudio3PromptVersion(version))!.label
+
+const CAMERA_LOCKED_PROMPT = turnaroundSections.map((section, index) => {
+  if (index === 1) return '画面从左至右严格只有三格：正面 0°、人物自身左侧的正侧面 90°、正背面 180°。站姿或坐姿以骨盆解剖前方在地面上的投影定义 0°，不以脸、胸口、视线或母版镜头为准。躺卧或骨盆朝向难以判断时，以人物整体解剖正面确定基准，不为确定方位而改变动作。三个画格中，镜头绕通过人物中心的同一竖直轴转动，保持相同高度、距离、焦距和俯仰，不独立缩放或重新构图。保留母版的扭身和头部相对肩胸的转角、视线；不为看镜头转头，不把正侧或正背画成斜侧或回眸，被挡住的部分自然遮挡。'
+  if (index === 5) return '三格等宽，统一浅灰背景及柔和均匀光线，人物不跨格。全身母版统一头脚安全边距，采用共同地面基准，不强行对齐头顶或轮廓；半身母版保持同类景别与垂直裁切范围，不拉远、不补画画面外身体，也不强求三格都裁在同一衣缝。只交付一张三格图片，不加特写、文字、标线、标志或水印。'
+  return section
+}).join('\n\n')
+
+export const studio3Prompt = (version?: string) =>
+  resolveStudio3PromptVersion(version) === 'camera_locked' ? CAMERA_LOCKED_PROMPT : TURNAROUND_PROMPT
 
 export type Studio3Settings = Pick<Studio2Draft, 'provider' | 'model' | 'quality'>
-export function planStudio3(master: StoredImage | undefined, settings?: Studio3Settings) {
+export function planStudio3(master: StoredImage | undefined, settings?: Studio3Settings, version?: Studio3PromptVersion) {
   if (!master) throw Error('请先选择一份造型母版')
   if (!Number.isInteger(master.bytes) || master.bytes <= 0 || master.bytes > MAX_MASTER_BYTES)
     throw Error('造型母版大小不符合生图要求，请在合成台 2 换用有效的本地图片')
@@ -31,7 +50,8 @@ export function planStudio3(master: StoredImage | undefined, settings?: Studio3S
     ?? (provider.id === 'gpt' ? ANDROID_IMAGE_MODELS[0].value : provider.models[0].value)
   const requestedQuality = settings?.quality ?? 'medium'
   const quality = (MODEL_QUALITIES as readonly string[]).includes(requestedQuality) ? requestedQuality : 'medium'
-  return { master, provider: provider.id, model, prompt: TURNAROUND_PROMPT, size: TURNAROUND_SIZE, quality }
+  const promptVersion = resolveStudio3PromptVersion(version)
+  return { master, provider: provider.id, model, prompt: studio3Prompt(promptVersion), promptVersion, size: TURNAROUND_SIZE, quality }
 }
 
 export async function generateStudio3(
@@ -39,7 +59,7 @@ export async function generateStudio3(
   readMaster: (image: StoredImage) => Promise<string>,
   generate: (request: { provider: AndroidProvider; model: string; prompt: string; size: string; quality: string; images: string[] }) => Promise<{ dataUrl: string }>,
 ) {
-  const { master, ...request } = plan
+  const { master, promptVersion: _version, ...request } = plan
   const source = await readMaster(master)
   if (!/^data:image\/(?:png|jpeg);base64,/i.test(source) || !isAndroidLocalImage(source)) throw Error('无法读取造型母版，请在合成台 2 核对原图')
   const { dataUrl } = await generate({ ...request, images: [source] })
@@ -48,11 +68,11 @@ export async function generateStudio3(
 }
 
 export type Studio3Selection = { assetId: string; version: number }
-export type Studio3Draft = Studio3Selection & { settings?: Studio3Settings }
+export type Studio3Draft = Studio3Selection & { settings?: Studio3Settings; promptVersion?: Studio3PromptVersion }
 export type Studio3History = {
   id: string; assetName: string; version: number; createdAt: number; prompt: string
   // The old single-result slot did not record the submitted model or source ID.
-  snapshot?: { assetId: string; masterId: string; provider: AndroidProvider; model: string; quality: string; size: string }
+  snapshot?: { assetId: string; masterId: string; provider: AndroidProvider; model: string; quality: string; size: string; promptVersion?: Studio3PromptVersion }
 }
 type LegacyResult = Omit<Studio3History, 'prompt' | 'snapshot'> & { dataUrl: string }
 
