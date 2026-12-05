@@ -16,7 +16,8 @@ export function comparisonReferences(result: GenerationHistoryItem): ComparisonR
   if (recipe.pose) add('pose', `姿势 · ${recipe.pose.姿势名称}${recipe.pose.useDepth ? '（深度图）' : ''}`, poseImagePath(recipe.pose))
   const submittedExtras = snapshot.submittedExtraOffsets && new Set(snapshot.submittedExtraOffsets)
   recipe.extraImages?.forEach((image, i) => {
-    if (!submittedExtras || submittedExtras.has(i)) add(`extra:${i}`, `附加参考 · ${image.name}${image.cropUrl ? "（局部）" : ""}`, image.cropUrl ?? image.url)
+    const wholeBody = submittedExtras && image.id === recipe.wholeBodyReferenceId
+    if (!submittedExtras || submittedExtras.has(i)) add(`extra:${i}`, `${wholeBody ? '整图体型基准' : '附加参考'} · ${image.name}${!wholeBody && image.cropUrl ? '（局部）' : ''}`, wholeBody ? image.url : image.cropUrl ?? image.url)
   })
   const cp = snapshot.settings?.comfyuiParams
   const submitted = snapshot.submittedWorkflowJson && parseParameterWorkflow(snapshot.submittedWorkflowJson)

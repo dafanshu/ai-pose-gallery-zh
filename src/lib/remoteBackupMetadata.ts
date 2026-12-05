@@ -71,12 +71,14 @@ export async function studioBackupMetadata(item: GenerationHistoryItem, version:
     },
     extras: await Promise.all((recipe.extraImages ?? []).map(async (image, i) => ({
       refId: await identifier(image.id), include: image.useFeatures ?? '', exclude: image.excludeFeatures ?? '',
-      useAsPose: image.useAsPose === true, hasCrop: !!image.cropUrl,
+      useAsPose: image.useAsPose === true && image.id !== recipe.wholeBodyReferenceId,
+      hasCrop: !!image.cropUrl && image.id !== recipe.wholeBodyReferenceId,
+      ...(image.id === recipe.wholeBodyReferenceId ? { useAsWholeBody: true } : {}),
       ...(image.role === 'character_sheet' ? { role: image.role } : {}),
       ...(snapshot?.submittedExtraOffsets ? { sent: snapshot.submittedExtraOffsets.includes(i) } : {}),
       ...(image.bodyOverrides?.length ? { bodyOverrides: Object.fromEntries(LOCAL_BODY_FIELDS.filter(field => image.bodyOverrides?.includes(field)).map(field => [field, true])) } : {}),
     }))),
-    bodyProfile: bodySnapshot(recipe.bodyProfile), style: style ? { name: style } : null, customPrompt: snapshot?.customPrompt ?? '',
+    bodyProfile: recipe.wholeBodyReferenceId ? null : bodySnapshot(recipe.bodyProfile), style: style ? { name: style } : null, customPrompt: snapshot?.customPrompt ?? '',
   } : null
   return { ...base('studio', item, version), form, generation: {
     provider: item.provider, model: item.model, finalPrompt: item.prompt,

@@ -110,6 +110,7 @@ interface StudioContextValue {
   updateExtraImageCrop: (id: string, cropUrl?: string) => void
   updateExtraImageRule: (id: string, key: 'useFeatures' | 'excludeFeatures', value: string) => void
   updateExtraPoseSource: (id: string, selected: boolean) => void
+  setWholeBodyReference: (id?: string) => void
   updateExtraBodySource: (id: string, field: LocalBodyField, selected: boolean) => void
   setWorkflowImage: (nodeId: string, image: ExtraReferenceImage | null, identity: string) => void
   clearRecipe: () => void
@@ -141,6 +142,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       const parsed = JSON.parse(raw)
       return {
         bodyProfile: normalizeBodyProfile(parsed.bodyProfile),
+        wholeBodyReferenceId: typeof parsed.wholeBodyReferenceId === 'string' ? parsed.wholeBodyReferenceId : undefined,
         portrait: parsed.portrait ?? null,
         costume: parsed.costume ?? null,
         pose: parsed.pose ?? null,
@@ -261,6 +263,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         }
         setRecipe({
           bodyProfile: normalizeBodyProfile(savedRecipe.bodyProfile),
+          wholeBodyReferenceId: typeof savedRecipe.wholeBodyReferenceId === 'string' ? savedRecipe.wholeBodyReferenceId : undefined,
           portrait: savedRecipe.portrait ?? null,
           costume: savedRecipe.costume ?? null,
           pose: savedRecipe.pose ?? null,
@@ -438,6 +441,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setRecipe((r) => ({
       ...r,
       extraImages: (r.extraImages || []).filter((x) => x.id !== id),
+      ...(r.wholeBodyReferenceId === id && { wholeBodyReferenceId: undefined }),
     }))
   }
 
@@ -454,6 +458,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   const updateExtraImageRule = (id: string, key: 'useFeatures' | 'excludeFeatures', value: string) => {
     setRecipe(current => ({ ...current, extraImages: current.extraImages?.map(item => item.id === id ? { ...item, [key]: value.slice(0, EXTRA_REFERENCE_RULE_MAX) } : item) }))
+  }
+
+  const setWholeBodyReference = (id?: string) => {
+    setRecipe(current => id === undefined || current.extraImages?.some(image => image.id === id)
+      ? { ...current, wholeBodyReferenceId: id } : current)
   }
 
   const updateExtraPoseSource = (id: string, selected: boolean) => {
@@ -841,7 +850,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         togglePose,
         addExtraImage,
         removeExtraImage,
-        updateExtraImageName, updateExtraImageRule, updateExtraImageCrop, updateExtraBodySource, updateExtraPoseSource,
+        updateExtraImageName, updateExtraImageRule, updateExtraImageCrop, updateExtraBodySource, updateExtraPoseSource, setWholeBodyReference,
         setWorkflowImage,
         clearRecipe,
         randomizeRecipe,

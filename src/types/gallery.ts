@@ -84,6 +84,8 @@ export interface ExtraReferenceImage {
 }
 
 export interface RecipeState {
+  /** Android: one original extra is a whole-body source instead of form or local overrides. */
+  wholeBodyReferenceId?: string
   bodyProfile?: BodyProfile
   portrait: PortraitItem | null
   costume: CostumeItem | null

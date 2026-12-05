@@ -151,11 +151,13 @@ export function androidFormConfig(config: ApiConfig): ApiConfig {
 }
 
 export function androidReferenceImages(recipe: RecipeState): string[] {
+  const plan = androidReferencePlan(recipe)
+  if (plan.missingWholeBody) throw new Error('整图体型基准已丢失，请重选附加图或返回形体表单')
   const refs = [
     recipe.portrait && (recipe.portrait.原图 || recipe.portrait.缩略图),
     recipe.costume && (recipe.costume.预览图 || recipe.costume.原图 || recipe.costume.缩略图),
     recipe.pose && poseImagePath(recipe.pose),
-    ...androidReferencePlan(recipe).sent.map(({ item }) => item.cropUrl ?? item.url),
+    ...plan.sent.map(({ url }) => url),
   ].filter((value): value is string => Boolean(value))
   if (refs.length < 1 || refs.length > ANDROID_REFERENCE_LIMIT) {
     throw new Error('请选择 1–6 张本地参考图')

@@ -136,7 +136,7 @@ function StudioPage() {
     toggleRecipePoseDepth,
     addExtraImage,
     removeExtraImage,
-    updateExtraImageName, updateExtraImageRule, updateExtraImageCrop, updateExtraBodySource, updateExtraPoseSource,
+    updateExtraImageName, updateExtraImageRule, updateExtraImageCrop, updateExtraBodySource, updateExtraPoseSource, setWholeBodyReference,
     updateApiConfig,
     updateProviderConfig,
     updateGptParams,
@@ -429,6 +429,7 @@ function StudioPage() {
   const referencePlan = android ? androidReferencePlan(recipe) : undefined
   const sentReferenceCount = referenceCount - extraImages.length + (referencePlan?.sent.length ?? 0)
   const localBodySources = referencePlan?.sources
+  const wholeBodyMode = android && Boolean(recipe.wholeBodyReferenceId)
   const sentExtras = new Map(referencePlan?.sent.map(entry => [entry.offset, entry]))
   const [androidGallerySlot, setAndroidGallerySlot] = useState<ReferenceSlot | null>(null)
   const [androidFavoritesSlot, setAndroidFavoritesSlot] = useState<FavoriteSlot | null>(null)
@@ -991,23 +992,25 @@ function StudioPage() {
             {/* 附加参考图列表 + 可视化拖拽/粘贴上传框 */}
             <ReferenceOptions android={android} count={extraImages.length}>
             <div className="space-y-2 pt-1">
+              {android && <p className="text-xs text-muted-foreground">想保留一整套身材比例？添加一张从头到脚、轮廓清楚的单人图，点「设为整图体型基准」。姿势仍另选。</p>}
               {extraImages.length > 0 && (
                 <div className="grid min-w-0 grid-cols-1 gap-2 @min-[42rem]/section:grid-cols-3">
                   {extraImages.map((img, idx) => {
                     const submitted = sentExtras.get(idx)
+                    const selectedWholeBody = submitted?.wholeBody === true
                     return <div
                       key={img.id}
                       className="min-w-0 rounded-xl border border-border/60 bg-background p-1.5"
                     >
                       <div className="flex items-center gap-2">
                       {!android || isAndroidLocalImage(img.url) ? <img
-                        src={android ? img.cropUrl ?? img.url : img.url}
+                        src={android ? submitted?.url ?? img.cropUrl ?? img.url : img.url}
                         alt={img.name}
                         className="h-11 w-9 shrink-0 rounded-lg object-cover"
                       /> : <span className="w-12 text-[10px] text-muted-foreground">图片不在本机</span>}
                       <div className="min-w-0 flex-1">
                         <div className="text-[10px] text-muted-foreground">{android
-                          ? submitted ? `附加参考 · 图${submitted.index}${img.cropUrl ? ' · 局部' : ''}${submitted.poseAuthorized ? ' · 姿势与取景' : ''}` : '附加参考 · 本次不发送' : `附图 #${idx + 1}`}</div>
+                          ? submitted ? `附加参考 · 图${submitted.index}${selectedWholeBody ? ' · 整图体型基准' : img.cropUrl ? ' · 局部' : ''}${submitted.poseAuthorized ? ' · 姿势与取景' : ''}` : '附加参考 · 本次不发送' : `附图 #${idx + 1}`}</div>
                         <input
                           type="text"
                           value={img.name}
@@ -1029,13 +1032,18 @@ function StudioPage() {
                       {android && isAndroidLocalImage(img.url) && <div className="flex flex-wrap gap-2 px-1 py-1">
                         <Button size="sm" variant="outline" type="button" aria-label={`收藏附加图 ${img.name}`} disabled={!hydrated}
                           onClick={() => { setExtraFavoriteId(img.id); setAndroidFavoritesSlot('extra') }}><StarIcon className="size-3.5" />收藏</Button>
-                        <Button size="sm" variant="outline" type="button" onClick={() => setExtraCropId(img.id)}>{img.cropUrl ? '重选局部' : '选取局部'}</Button>
-                        {img.cropUrl && <Button size="sm" variant="ghost" type="button" onClick={() => updateExtraImageCrop(img.id)}>恢复整图</Button>}
+                        {!selectedWholeBody && <Button size="sm" variant="outline" type="button" onClick={() => setExtraCropId(img.id)}>{img.cropUrl ? '重选局部' : '选取局部'}</Button>}
+                        {!selectedWholeBody && img.cropUrl && <Button size="sm" variant="ghost" type="button" onClick={() => updateExtraImageCrop(img.id)}>恢复整图</Button>}
+                        <Button size="sm" variant={selectedWholeBody ? 'default' : 'outline'} type="button" aria-pressed={selectedWholeBody} disabled={!hydrated}
+                          onClick={() => setWholeBodyReference(selectedWholeBody ? undefined : img.id)}>
+                          {selectedWholeBody ? '取消整图保体型' : '设为整图体型基准'}
+                        </Button>
                       </div>}
                       {android && !submitted && <p className="px-1 pt-1 text-xs text-muted-foreground">
                         图片和备注已保留。没有可采用的特征，不会写入完整提示词或发给模型；请检查下方规则。
                       </p>}
-                      {android && <details className="mt-1 border-t px-1 pt-1">
+                      {android && selectedWholeBody && <p className="px-1 pt-1 text-xs text-muted-foreground">发送整张原图，只取体型。已选局部、独立形体参数及此图的其他用途暂不生效。</p>}
+                      {android && !selectedWholeBody && <details className="mt-1 border-t px-1 pt-1">
                         <summary className="cursor-pointer text-xs text-muted-foreground">这张图采用／排除什么{submitted?.bodyAuthorized && ' · 已授权局部形体'}</summary>
                         <fieldset disabled={!hydrated || !isAndroidLocalImage(img.url)} className="mt-2 space-y-1">
                           <legend className="text-xs font-medium">姿势与取景</legend>
@@ -1049,7 +1057,7 @@ function StudioPage() {
                             : submitted?.poseAuthorized ? `本次以图${submitted.index}${img.cropUrl ? '的已选局部' : ''}为动作与取景来源。`
                               : '本次未采用此图的姿势，请检查排除项。'}</p>}
                         </fieldset>
-                        <fieldset disabled={!hydrated || !recipe.bodyProfile?.enabled || !isAndroidLocalImage(img.url)} className="mt-2 space-y-1">
+                        <fieldset disabled={!hydrated || wholeBodyMode || !recipe.bodyProfile?.enabled || !isAndroidLocalImage(img.url)} className="mt-2 space-y-1">
                           <legend className="text-xs font-medium">局部形体覆盖</legend>
                           {LOCAL_BODY_FIELDS.map(field => {
                             const source = localBodySources?.[field]
@@ -1061,7 +1069,9 @@ function StudioPage() {
                             </label>
                           })}
                         </fieldset>
-                        <p className="text-xs text-muted-foreground">{recipe.bodyProfile?.enabled
+                        <p className="text-xs text-muted-foreground">{wholeBodyMode
+                          ? '整图保体型已启用。取消后恢复原来的形体参数和局部覆盖。'
+                          : recipe.bodyProfile?.enabled
                           ? '每项只用一张图，不改原形体配置。部位被遮挡或看不清时，请取消勾选以使用基础设定。'
                           : '开启独立人物形体后生效。'}</p>
                         <label className="mt-2 grid gap-1 text-xs">仅采用（普通细节）
@@ -1154,8 +1164,15 @@ function StudioPage() {
             {stylePicker}
           </div>}
           {android && promptSection}
-          {android && <AndroidBodyProfile value={recipe.bodyProfile} sources={localBodySources} presets={bodyPresets}
-            onChange={setBodyProfile} onPresetsChange={setBodyPresets} disabled={!hydrated} />}
+          {android && (wholeBodyMode ? <section className="space-y-2 rounded-xl border bg-card p-3" aria-label="整图保体型">
+            <p className="text-sm font-medium">整图保体型{referencePlan?.wholeBody && ` · 图${referencePlan.wholeBody.index}`}</p>
+            <p className="text-xs text-muted-foreground">{referencePlan?.missingWholeBody
+              ? '体型基准已丢失。请在附加参考图中重选，或切回形体表单。'
+              : '头身比、躯干与腿长、软组织体量和腰胯比例都由体型图提供。形体表单和局部覆盖暂不参与，原设置不会删除。'}</p>
+            <Button type="button" variant="outline" size="sm" disabled={!hydrated}
+              onClick={() => setWholeBodyReference()}>返回独立形体参数</Button>
+          </section> : <AndroidBodyProfile value={recipe.bodyProfile} sources={localBodySources} presets={bodyPresets}
+            onChange={setBodyProfile} onPresetsChange={setBodyPresets} disabled={!hydrated} />)}
           {/* 2. 协议、模型与可折叠高级参数 */}
           <Section
             title={android ? "模型与高级参数" : "2. 模型与参数"}
@@ -2174,13 +2191,12 @@ function AndroidPromptInput({ draft, fallback, recipe, stylePreset, disabled }: 
   disabled: boolean
 }) {
   const custom = useSyncExternalStore(draft.subscribe, draft.read)
-  const enabled = Boolean(recipe.bodyProfile?.enabled)
-  const hasExtras = Boolean(recipe.extraImages?.length)
-  const supplementalOnly = enabled || Boolean(recipe.pose) || hasExtras
   const plan = androidReferencePlan(recipe)
+  const hasExtras = Boolean(recipe.extraImages?.length)
+  const supplementalOnly = plan.useBodyForm || Boolean(recipe.wholeBodyReferenceId || recipe.pose) || hasExtras
   const applied = androidReferenceSummary(recipe, plan)
   return <>
-    {supplementalOnly && <p className="text-xs text-muted-foreground">这里编辑补充创作要求。下方是按当前表单重新组装的完整提示词。已选姿势时，动作、镜头和构图以姿势槽为准。{enabled && '身材以基础形体和明确勾选的附图局部覆盖为准。'}</p>}
+    {supplementalOnly && <p className="text-xs text-muted-foreground">这里编辑补充创作要求。下方是按当前表单重新组装的完整提示词。已选姿势时，动作、镜头和构图以姿势槽为准。{plan.wholeBody ? '身材只以整图体型基准为准。' : plan.useBodyForm && '身材以基础形体和明确勾选的附图局部覆盖为准。'}</p>}
     <Textarea
     aria-label={supplementalOnly ? "补充创作要求" : "提示词"}
     placeholder={supplementalOnly ? "例如：靠窗柔光、简洁背景。下方可查看实际提交的完整提示词。" : undefined}

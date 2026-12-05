@@ -100,6 +100,7 @@ function mapRecipe(recipe: RecipeState, image: (value: string) => string): Recip
   const raster = <T extends { 原图: string; 缩略图: string }>(item: T): T => ({ ...item, 原图: image(item.原图), 缩略图: image(item.缩略图) })
   return {
     ...(recipe.bodyProfile && { bodyProfile: recipe.bodyProfile }),
+    ...(recipe.wholeBodyReferenceId && { wholeBodyReferenceId: recipe.wholeBodyReferenceId }),
     portrait: recipe.portrait && raster(recipe.portrait),
     costume: recipe.costume && {
       ...raster(recipe.costume),

@@ -39,15 +39,20 @@ export function selectExtraPose(extras: readonly ExtraReferenceImage[], id: stri
 
 export function androidReferencePlan(recipe: RecipeState) {
   const extras = recipe.extraImages ?? []
+  const wholeOffset = recipe.wholeBodyReferenceId ? extras.findIndex(item => item.id === recipe.wholeBodyReferenceId) : -1
+  const missingWholeBody = Boolean(recipe.wholeBodyReferenceId && wholeOffset < 0)
   const portrait = recipe.portrait ? 1 : null
   const costume = recipe.costume ? 1 + Number(portrait !== null) : null
   const mainSlots = Number(portrait !== null) + Number(costume !== null)
   const mainPose = recipe.pose ? 1 + mainSlots : null
-  const extraPoseOffset = mainPose === null ? extras.findIndex(item => item.useAsPose === true && !excludesPose(item)) : -1
+  const extraPoseOffset = mainPose === null ? extras.findIndex((item, offset) => offset !== wholeOffset && item.useAsPose === true && !excludesPose(item)) : -1
   const first = 1 + mainSlots + Number(mainPose !== null)
-  const selectedBody = recipe.bodyProfile?.enabled ? resolveLocalBodySources(extras, 1) : {}
+  const useBodyForm = !recipe.wholeBodyReferenceId && recipe.bodyProfile?.enabled === true
+  const selectedBody = useBodyForm ? resolveLocalBodySources(extras, 1) : {}
   const bodyOwners = new Set(Object.values(selectedBody).map(value => value - 1))
   const sent = extras.flatMap((item, offset) => {
+    // The standalone whole-body role never sends a crop or grants other roles.
+    if (offset === wholeOffset) return [{ item, offset, use: [], avoid: [], bodyAuthorized: false, poseAuthorized: false, wholeBody: true, url: item.url }]
     const avoid = labels(item.excludeFeatures).filter(part => !BODY_LABEL.test(normalizeLabel(part)))
     const excluded = new Set(avoid.map(normalizeLabel))
     const ordinary = labels(item.useFeatures)
@@ -60,15 +65,16 @@ export function androidReferencePlan(recipe: RecipeState) {
     // Preserve the legacy bare-reference behavior only for ordinary cards with
     // no competing main (or explicitly selected) role.
     const generic = !recipe.costume && mainPose === null && extraPoseOffset === -1 &&
-      item.useAsPose !== true && !ordinary.length && !bodyAuthorized
+      item.useAsPose !== true && !ordinary.length && !bodyAuthorized && (!recipe.wholeBodyReferenceId || !item.bodyOverrides?.length)
     if (!use.length && !bodyAuthorized && !poseAuthorized && !generic) return []
-    return [{ item, offset, use, avoid, bodyAuthorized, poseAuthorized }]
+    return [{ item, offset, use, avoid, bodyAuthorized, poseAuthorized, wholeBody: false, url: item.cropUrl ?? item.url }]
   }).map((entry, idx) => ({ ...entry, index: first + idx }))
-  const sources = recipe.bodyProfile?.enabled ? resolveLocalBodySources(sent.map(entry => entry.item), first) : {}
+  const sources = useBodyForm ? resolveLocalBodySources(sent.map(entry => entry.item), first) : {}
+  const wholeBody = sent.find(entry => entry.wholeBody) ?? null
   const extraPose = sent.find(entry => entry.poseAuthorized)
   const pose = mainPose !== null ? { index: mainPose, kind: 'main' as const }
     : extraPose ? { index: extraPose.index, kind: 'extra' as const } : null
-  return { sent, sources, pose, portrait, costume, imageCount: first - 1 + sent.length }
+  return { sent, sources, pose, portrait, costume, wholeBody, missingWholeBody, useBodyForm, imageCount: first - 1 + sent.length }
 }
 
 /** Uses the same slot order and filtered extras as the actual request. */
@@ -78,7 +84,9 @@ export function androidReferenceSummary(recipe: RecipeState, plan = androidRefer
   if (portrait !== null) rows.push(`身份：图${portrait}`)
   if (pose) rows.push(`动作、镜头与景别：图${pose.index}`)
   if (costume !== null) rows.push(`服饰：图${costume}`)
-  if (recipe.bodyProfile?.enabled && plan.imageCount > 0) {
+  if (plan.wholeBody) rows.push(`整图保体型：图${plan.wholeBody.index}（用整图，停用形体表单与局部覆盖）`)
+  if (plan.missingWholeBody) rows.push('整图体型基准已丢失，请重选附加图或返回形体表单')
+  if (plan.useBodyForm && plan.imageCount > 0) {
     rows.push('头身比、腿长：形体表单')
     if (sources.legThickness !== undefined && sources.legThickness === sources.hipWidth) {
       rows.push(`腿粗、臀胯宽：图${sources.legThickness}（看不清时用表单值）`)

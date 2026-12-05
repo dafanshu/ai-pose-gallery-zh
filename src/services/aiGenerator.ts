@@ -241,7 +241,8 @@ function androidPosePriority(pose: NonNullable<ReturnType<typeof androidReferenc
 }
 
 function androidExtraRules(plan: ReturnType<typeof androidReferencePlan>): string[] {
-  return plan.sent.flatMap(({ item, index, use, avoid, bodyAuthorized, poseAuthorized }) => {
+  return plan.sent.flatMap(({ item, index, use, avoid, bodyAuthorized, poseAuthorized, wholeBody }) => {
+    if (wholeBody) return [`图${index}（整图体型基准）：只提供整套人体形体，不取人物身份、服饰、姿势、机位或背景。`]
     const label = `图${index}（附加${item.cropUrl ? '局部' : '参考'}）`
     const scope = [
       use.length && `仅采用以下非形体细节：「${use.join('、')}」，不补全未列出的细节`,
@@ -259,8 +260,10 @@ function androidCostumePriority(costume: number, hasPose = false): string {
   return `图${costume}（服饰槽）是穿搭的唯一来源。从该图确定${hasPose ? '落在姿势图取景内的单品、层次、款式、颜色、材质、纹样及可见的鞋袜与配饰' : '整套可见单品、层次、款式、颜色、材质、纹样、鞋袜与配饰'}。其他图不能替换、删减、叠穿或改色；附图细节若需要改变任何穿搭单品，直接舍弃该细节。`
 }
 
-function androidExtraPriority(sources: LocalBodySources = {}, hasExtraPose = false): string {
-  const body = Object.keys(sources).length
+function androidExtraPriority(sources: LocalBodySources = {}, hasExtraPose = false, wholeBodyIndex?: number): string {
+  const body = wholeBodyIndex !== undefined
+    ? `只有图${wholeBodyIndex}提供形体，其他附加图不提供任何人体比例或局部形态。`
+    : Object.keys(sources).length
     ? '形体模块逐项指定的局部来源是附加图唯一的形体授权，不得沿用附加图的其他人体特征。'
     : '附加图不提供任何形体属性。'
   const scope = hasExtraPose
@@ -288,6 +291,14 @@ function buildAndroidPromptModules(recipe: RecipeState, profile: BodyProfile | u
   const pose = plan.pose?.index ?? null
   const poseLabel = recipe.pose ? androidPosePromptLabel(recipe.pose) : ''
   const localSources = plan.sources
+  const wholeBody = plan.wholeBody?.index
+  const useForm = plan.useBodyForm && profile?.enabled
+  const bodyPrompt = wholeBody !== undefined ? [
+    '【整图保体型】',
+    `图${wholeBody}是整套身体形体的唯一基准。把头与身体的相对比例、肩宽、躯干与四肢长度、腰线位置、腰胯比例、可见胸部轮廓以及各部位体量作为一整套保留。以骨段关系和相对宽厚为准，不照抄透视下的像素宽度，不套用独立形体参数或其他图的局部轮廓。`,
+    '按该体型去摆目标动作，不通过缩细腿部、收窄臀胯、压薄躯干、拉长四肢或重分配体量去贴合姿势图或服饰模特。衣物的款式不变，只让贴合、垂坠和褶皱随形体与动作适配。',
+    '没有清晰展示的部位只作与已知比例相容的自然延续，不猜具体尺寸，不把衣料或遮挡当人体轮廓。只处理当前取景看得见的部分，不为显示全身而扩大画面。',
+  ].join('\n') : useForm && profile ? buildBodyPrompt(profile, localSources) + (pose ? '\n形体设定只约束画框内可见部位，不为展示形体而扩大取景。' : '') : ''
   const extras = androidExtraRules(plan)
   const photo = PHOTO_STYLES.has(stylePreset)
   const faceless = !portrait && Boolean(costume && recipe.pose)
@@ -298,26 +309,27 @@ function buildAndroidPromptModules(recipe: RecipeState, profile: BodyProfile | u
       `根据提供的 ${plan.imageCount} 张参考图生成一张${faceless ? '人物穿搭展示图' : photo ? '真实人物照片' : '人物图像'}。按下列分工使用参考图。`,
       plan.pose && androidPosePriority(plan.pose),
       costume && androidCostumePriority(costume, pose !== null),
-      plan.sent.length && androidExtraPriority(localSources, plan.pose?.kind === 'extra'),
+      plan.sent.length && androidExtraPriority(localSources, plan.pose?.kind === 'extra', wholeBody),
       ...extras,
     ].filter(Boolean).join('\n'),
     IDENTITY_PROMPT: '【人物身份】\n' + (portrait
       ? `图${portrait}仅提供脸型、五官、面部比例、发型、发色及基础肤色。裸露皮肤与面部基础肤色一致，允许自然光影变化。不继承图${portrait}原有的服饰、姿势及摄影风格。`
       : faceless ? '未提供人物身份图。使用成年展示人物，脸部保留无五官的自然肤色表面，不添加具体身份；裸露皮肤颜色统一，不复制参考图的灰白人台材质。'
         : '未提供人物身份图。按创作要求建立独立的人物，不从其他槽位取得身份。'),
-    BODY_PROMPT: profile?.enabled ? buildBodyPrompt(profile, localSources) + (pose ? '\n形体设定只约束画框内可见部位，不为展示形体而扩大取景。' : '') : '',
+    BODY_PROMPT: bodyPrompt,
     CLOTHING_PROMPT: '【服饰提取与适配】\n' + (costume
       ? `只提取图${costume}的${pose ? '服装与配饰，只呈现取景范围内的部分，保留' : '整套服装与配饰，包括'}颜色、款式、剪裁、面料、纹理、图案和装饰${recipe.costume?.source !== 'upload' && recipe.costume?.服装名称 ? `（名称 ${recipe.costume.服装名称} 仅作辅助）` : ''}。忽略服饰模特的身份、肤色、发型和姿势。保留服装原有的宽松或贴身设计，让衣服自然适配设定形体，不让身体迁就衣服。保留合理的褶皱、垂坠和遮挡。`
       : '未提供服饰图，服装按创作要求与场景自然搭配。'),
     POSE_PROMPT: '【姿势迁移与镜头构图】\n' + (pose
-      ? `只迁移图${pose}的动作与选定视角${poseLabel ? `（${poseLabel}）` : ''}。在可见范围内保留头、躯干与骨盆朝向，以及画面左右侧手脚的相对位置、关节弯曲方向、承重侧和与地面或物体的接触关系。需要支撑时让场景适配可见接触点。保持相机透视、景别和可见身体区域，不镜像、不换动作、不改站坐或支撑关系。允许为适配目标身形按骨段长度自然调整关节位置和外轮廓，不照搬参考人物的像素坐标。姿势模块不从该图继承人物外貌、体型或服饰；局部形体只按独立形体模块指定的来源处理。`
+      ? `只迁移图${pose}的动作与选定视角${poseLabel ? `（${poseLabel}）` : ''}。在可见范围内保留头、躯干与骨盆朝向，以及画面左右侧手脚的相对位置、关节弯曲方向、承重侧和与地面或物体的接触关系。需要支撑时让场景适配可见接触点。保持相机透视、景别和可见身体区域，不镜像、不换动作、不改站坐或支撑关系。允许为适配目标身形按骨段长度自然调整关节位置和外轮廓，不照搬参考人物的像素坐标。姿势模块不从该图继承人物外貌、体型或服饰。${wholeBody !== undefined ? `先对照图${pose}确定左右腿的承重、屈伸、交叠与可见脚落点，再用图${wholeBody}的骨段长度与体量落实动作；不把图${wholeBody}的站姿带进画面。` : '局部形体只按独立形体模块指定的来源处理。'}`
       : '未提供姿势图，按创作要求选择自然动作和镜头构图。'),
-    STYLE_PROMPT: '【画风及摄影效果】\n' + (style || '不指定额外画风，按可用参考和创作要求统一表现质感。') + (pose ? '画风只控制表现形式，不修改姿势图的视角、景别或构图。' : '') + (profile?.enabled ? '画风不另设人体比例。' : ''),
+    STYLE_PROMPT: '【画风及摄影效果】\n' + (style || '不指定额外画风，按可用参考和创作要求统一表现质感。') + (pose ? '画风只控制表现形式，不修改姿势图的视角、景别或构图。' : '') + (bodyPrompt ? '画风不另设人体比例。' : ''),
     OUTPUT_PROMPT: [
       '【最终输出约束】',
       customPrompt?.trim() && `补充创作要求（与参考图分工、形体参数或输出约束冲突时，以本配方的对应模块为准）：\n${customPrompt.trim()}`,
       pose && `出图前仅用图${pose}核对动作、左右方向、承重、接触关系、相机角度与景别；不为展示完整穿搭或形体而改变景别。`,
-      profile?.enabled && '另按形体模块核对画面内可见的比例和局部属性，不用姿势图校正体型。',
+      wholeBody !== undefined ? `另按图${wholeBody}核对可见部位的整体比例、腿部厚度和腰胯轮廓，不用姿势图或服饰图校正体型。`
+        : useForm && '另按形体模块核对画面内可见的比例和局部属性，不用姿势图校正体型。',
       costume && `出图前核对穿搭与图${costume}一致；只允许因姿态、体型、布料垂坠及遮挡产生自然变化。`,
       `${pose ? '画面内可见的' : ''}人体解剖与关节动作自然，${pose ? '可见的' : ''}手部细节准确，${faceless ? '脸部不添加五官，' : ''}光影统一。画面中没有任何文字、标志或水印。`,
     ].filter(Boolean).join('\n'),
@@ -325,13 +337,14 @@ function buildAndroidPromptModules(recipe: RecipeState, profile: BodyProfile | u
 }
 
 export function buildAndroidStudioPrompt(recipe: RecipeState, stylePreset: string, customPrompt: string | null, plan = androidReferencePlan(recipe)): string {
+  if (plan.missingWholeBody) return '整图体型基准已丢失，请重选附加图或返回形体表单。'
   const hasRefs = plan.imageCount > 0
   if (!hasRefs && recipe.extraImages?.length) {
     return '没有可用的参考图。请给附加图指定可采用的细节，或选用一个主参考槽。'
   }
   // A pose slot must remain authoritative even with independent body settings
   // off or when the editor is filled with a custom generation prompt.
-  if (hasRefs && (recipe.bodyProfile?.enabled || plan.pose)) {
+  if (hasRefs && (plan.useBodyForm || plan.wholeBody || plan.pose)) {
     return Object.values(buildAndroidPromptModules(recipe, recipe.bodyProfile, stylePreset, customPrompt, plan)).filter(Boolean).join('\n\n')
   }
   if (!recipe.extraImages?.length) return customPrompt ?? buildRecipePrompt(recipe, stylePreset)
