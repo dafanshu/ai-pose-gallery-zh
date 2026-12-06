@@ -992,7 +992,7 @@ function StudioPage() {
             {/* 附加参考图列表 + 可视化拖拽/粘贴上传框 */}
             <ReferenceOptions android={android} count={extraImages.length}>
             <div className="space-y-2 pt-1">
-              {android && <p className="text-xs text-muted-foreground">想保留一整套身材比例？添加一张从头到脚、轮廓清楚的单人图，点「设为整图体型基准」。姿势仍另选。</p>}
+              {android && <p className="text-xs text-muted-foreground">想保留完整头身比？优先选从头到脚、轮廓清楚的单人图。裁切图也可用，只参考清楚可见的形体；动作和取景由姿势槽或创作要求决定。</p>}
               {extraImages.length > 0 && (
                 <div className="grid min-w-0 grid-cols-1 gap-2 @min-[42rem]/section:grid-cols-3">
                   {extraImages.map((img, idx) => {
@@ -2196,7 +2196,7 @@ function AndroidPromptInput({ draft, fallback, recipe, stylePreset, disabled }: 
   const supplementalOnly = plan.useBodyForm || Boolean(recipe.wholeBodyReferenceId || recipe.pose) || hasExtras
   const applied = androidReferenceSummary(recipe, plan)
   return <>
-    {supplementalOnly && <p className="text-xs text-muted-foreground">这里编辑补充创作要求。下方是按当前表单重新组装的完整提示词。已选姿势时，动作、镜头和构图以姿势槽为准。{plan.wholeBody ? '身材只以整图体型基准为准。' : plan.useBodyForm && '身材以基础形体和明确勾选的附图局部覆盖为准。'}</p>}
+    {supplementalOnly && <p className="text-xs text-muted-foreground">这里编辑补充创作要求。下方是按当前表单重新组装的完整提示词。已选姿势时，动作、镜头和构图以姿势槽为准。{plan.wholeBody ? '可确认的形体以整图体型基准为准；全身取景所需的缺失部位按自然比例补足。' : plan.useBodyForm && '身材以基础形体和明确勾选的附图局部覆盖为准。'}</p>}
     <Textarea
     aria-label={supplementalOnly ? "补充创作要求" : "提示词"}
     placeholder={supplementalOnly ? "例如：靠窗柔光、简洁背景。下方可查看实际提交的完整提示词。" : undefined}
