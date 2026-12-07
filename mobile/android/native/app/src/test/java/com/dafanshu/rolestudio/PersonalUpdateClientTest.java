@@ -2,6 +2,7 @@ package com.dafanshu.rolestudio;
 
 import static org.junit.Assert.*;
 import org.json.JSONObject;
+import java.io.File;
 import java.net.URI;
 import org.junit.Test;
 
@@ -40,6 +41,22 @@ public class PersonalUpdateClientTest {
             {"versionCode", 2100000001}, {"applicationId", "com.example.other"}, {"sha256", "../../other"},
             {"size", 67108865}, {"size", 0}, {"size", 4.5},
         }) assertThrows(Exception.class, () -> PersonalUpdateClient.parse(manifest().put((String) pair[0], pair[1]).toString()));
+    }
+
+    @Test public void verifiedInstallerPathsNeverAliasAcrossBuilds() throws Exception {
+        var root = new File("private-update");
+        var v1072 = PersonalUpdateClient.parse(manifest().put("versionCode", 1072).toString());
+        var v1073 = PersonalUpdateClient.parse(manifest().put("versionCode", 1073).toString());
+        var republished = PersonalUpdateClient.parse(manifest().put("versionCode", 1073).put("sha256", "b".repeat(64)).toString());
+        var previous = PersonalUpdateClient.verifiedApk(root, v1072);
+        var current = PersonalUpdateClient.verifiedApk(root, v1073);
+        assertEquals("role-studio-personal-1073.apk", current.getName());
+        assertEquals(new File(root, "verified"), current.getParentFile().getParentFile());
+        assertNotEquals(previous, current);
+        assertNotEquals(current, PersonalUpdateClient.verifiedApk(root, republished));
+        assertEquals(current, PersonalUpdateClient.verifiedApk(root, v1073));
+        assertThrows(IllegalArgumentException.class, () ->
+            PersonalUpdateClient.verifiedApk(root, new PersonalUpdateClient.Release(1073, 10, "../unsafe")));
     }
 
     @Test public void digestUsesPaddedLowercaseHex() {

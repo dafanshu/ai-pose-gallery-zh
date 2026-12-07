@@ -93,6 +93,7 @@ public final class PersonalUpdateActivity extends Activity {
         feedback.setText(message);
         check.setEnabled(true);
         download.setEnabled(release != null);
+        download.setText(release == null ? "下载并安装" : "下载并安装 " + release.version());
     }
 
     private void run(String progress, Runnable action) {
@@ -133,8 +134,8 @@ public final class PersonalUpdateActivity extends Activity {
         }
         var selected = release;
         var directory = new File(getCacheDir(), "private-update");
-        var apk = new File(directory, "verified/role-studio-update.apk");
-        run("正在下载并校验签名…", () -> {
+        var apk = PersonalUpdateClient.verifiedApk(directory, selected);
+        run("正在下载 " + selected.version() + " 并校验签名…", () -> {
             File part = null;
             try {
                 if (!(apk.getParentFile().isDirectory() || apk.getParentFile().mkdirs())) throw new IOException("无法保存更新包");
@@ -143,7 +144,7 @@ public final class PersonalUpdateActivity extends Activity {
                 verify(part, selected.version());
                 if (Thread.currentThread().isInterrupted()) return;
                 java.nio.file.Files.move(part.toPath(), apk.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                deliver(() -> install(apk));
+                deliver(() -> install(apk, selected.version()));
             } catch (Exception failure) { deliver(() -> render(error(failure, "更新失败，请重新检查后再试。"))); }
             finally { if (part != null) part.delete(); }
         });
@@ -168,7 +169,7 @@ public final class PersonalUpdateActivity extends Activity {
         }
     }
 
-    private void install(File apk) {
+    private void install(File apk, int version) {
         try {
             Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".private-update", apk);
             Intent install = new Intent(Intent.ACTION_VIEW).setDataAndType(uri, APK_MIME)
@@ -177,7 +178,7 @@ public final class PersonalUpdateActivity extends Activity {
             if (target == null || target.activityInfo == null) throw new IllegalStateException();
             install.setClassName(target.activityInfo.packageName, target.activityInfo.name);
             startActivity(install);
-            render("更新包已校验，请在安卓系统安装页面确认。");
+            render("更新包 " + version + " 已校验，请在安卓系统安装页面确认。");
         } catch (Exception failure) { render("无法打开系统安装界面，请检查安装权限。"); }
     }
 

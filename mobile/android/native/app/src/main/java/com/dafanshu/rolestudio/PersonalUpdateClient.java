@@ -36,6 +36,14 @@ final class PersonalUpdateClient {
         return UPDATE_BASE.resolve("role-studio-personal-" + version + ".apk");
     }
 
+    // The installer must never see the same content URI for two different APKs.
+    static File verifiedApk(File directory, Release release) {
+        if (release.sha256() == null || !release.sha256().matches("[a-f0-9]{64}"))
+            throw new IllegalArgumentException("版本摘要无效");
+        String name = apkUri(release.version()).getPath().substring(1);
+        return new File(new File(new File(directory, "verified"), release.sha256()), name);
+    }
+
     static boolean trusted(URI uri) {
         return "https".equals(uri.getScheme()) && UPDATE_HOST.equalsIgnoreCase(uri.getHost())
                 && uri.getUserInfo() == null && (uri.getPort() == -1 || uri.getPort() == 443)
