@@ -1,6 +1,8 @@
-import { createFileRoute, Link } from '@tanstack/react-router'
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { ImageIcon } from 'lucide-react'
+import { useResultsPullBack } from '@/components/studio/useResultsPullBack'
+import { ANDROID_HOME, readLastAndroidWorkspace } from '@/lib/androidWorkspace'
+import { createFileRoute, Link, useRouter } from '@tanstack/react-router'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowDownIcon, ArrowLeftIcon, ImageIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { ZoomViewport } from '@/components/common/ZoomViewport'
@@ -30,6 +32,12 @@ function ResultsPage() {
   const [page, setPage] = useState(0)
   const [selected, setSelected] = useState<string>()
   const grid = useRef<HTMLDivElement>(null)
+  const surface = useRef<HTMLElement>(null)
+  const router = useRouter()
+  const goBack = useCallback(() => {
+    if (router.history.canGoBack()) router.history.back()
+    else void router.navigate({ to: readLastAndroidWorkspace(localStorage)?.to ?? ANDROID_HOME, replace: true })
+  }, [router])
   useEffect(() => {
     let live = true
     void Promise.allSettled([readStudio2(), readStudio3History({ migrateLegacy: false })]).then(([fixed, views]) => {
@@ -55,6 +63,7 @@ function ResultsPage() {
   const index = Math.min(page, pageCount - 1)
   const current = selected ? matching.findIndex(row => resultKey(row) === selected) : -1
   const preview = matching[current]
+  const pullHint = useResultsPullBack(surface, !preview, goBack)
   const busy = !hydrated || !more
   const turnPage = (next: number) => {
     setPage(next)
@@ -62,12 +71,19 @@ function ResultsPage() {
   }
 
   return <>
-    <section className="space-y-3">
-      <div>
-        <h1 className="text-xl font-semibold">成果</h1>
-        <p className="mt-1 text-sm text-muted-foreground">只显示本机生成记录。各合成台的历史仍独立保存。</p>
+    <section ref={surface} className="min-w-0 flex-1 space-y-3">
+      {pullHint && <div aria-hidden="true" className="pointer-events-none fixed top-[calc(env(safe-area-inset-top)+3.75rem)] left-1/2 z-30 flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full bg-foreground px-3 py-1.5 text-xs text-background shadow">
+        <ArrowDownIcon className="size-4" />{pullHint === 'ready' ? '松开返回' : '下拉返回'}
+      </div>}
+      <div className="flex items-start gap-2">
+        <Button type="button" variant="ghost" size="icon" className="min-h-11 min-w-11 shrink-0"
+          aria-label="返回上一页" onClick={goBack} data-no-pull-back><ArrowLeftIcon aria-hidden="true" /></Button>
+        <div>
+          <h1 className="text-xl font-semibold">成果</h1>
+          <p className="mt-1 text-sm text-muted-foreground">只显示本机生成记录。各合成台的历史仍独立保存。</p>
+        </div>
       </div>
-      <div className="flex flex-wrap gap-2" role="group" aria-label="按合成台筛选">
+      <div className="flex flex-wrap gap-2" role="group" aria-label="按合成台筛选" data-no-pull-back>
         {(['all', ...RESULT_SOURCES] as const).map(key => <Button key={key} type="button"
           variant={filter === key ? 'default' : 'outline'} className="min-h-11" aria-pressed={filter === key}
           onClick={() => { setFilter(key); setPage(0) }}>
@@ -87,7 +103,7 @@ function ResultsPage() {
         {matching.slice(index * PAGE_SIZE, (index + 1) * PAGE_SIZE).map(row => <ResultTile key={resultKey(row)} row={row}
           onOpen={() => setSelected(resultKey(row))} />)}
       </div>
-      {pageCount > 1 && <div className="flex items-center justify-between gap-2" aria-label="成果分页">
+      {pageCount > 1 && <div className="flex items-center justify-between gap-2" aria-label="成果分页" data-no-pull-back>
         <Button type="button" variant="outline" disabled={index === 0} onClick={() => turnPage(index - 1)}>上一页</Button>
         <span className="text-sm tabular-nums" aria-live="polite">{index + 1} / {pageCount} 页</span>
         <Button type="button" variant="outline" disabled={index >= pageCount - 1} onClick={() => turnPage(index + 1)}>下一页</Button>
