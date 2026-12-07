@@ -16,9 +16,10 @@ type CombinedCatalog = Omit<GalleryZipCatalog, 'items'> & { items: CatalogRow[];
 type Catalog = CombinedCatalog | AndroidGalleryPack
 const isZip = (pack: Catalog | null): pack is CombinedCatalog => pack !== null && 'revision' in pack
 
-export function AndroidGalleryDialog({ slot, onClose, onSelect, poseFocus, compactManagement = false }: {
+export function AndroidGalleryDialog({ slot, onClose, onSelect, poseFocus, compactManagement = false, manageOnly = false }: {
   slot: ReferenceSlot | null
   compactManagement?: boolean
+  manageOnly?: boolean
   poseFocus?: { group: string; id: string } | null
   onClose: () => void
   onSelect: (item: AndroidGalleryItem) => void
@@ -152,14 +153,14 @@ export function AndroidGalleryDialog({ slot, onClose, onSelect, poseFocus, compa
   return <Dialog open={opened} onOpenChange={open => { if (!open) close() }}>
     <DialogContent className="flex max-h-[88dvh] w-[calc(100%-1.5rem)] max-w-3xl flex-col gap-3 p-3 sm:p-5">
       <DialogHeader className="pr-8">
-        <DialogTitle>{poseFocus ? '切换姿势视角' : slot === 'pose' ? '本机姿势库' : `选择${slotLabel || '角色'}素材`}</DialogTitle>
-        <DialogDescription>可从素材包或我的素材选择。浏览与选用已保存素材不联网。</DialogDescription>
+        <DialogTitle>{manageOnly ? `${slotLabel ?? '分类'}资源库` : poseFocus ? '切换姿势视角' : slot === 'pose' ? '本机姿势库' : `选择${slotLabel || '角色'}素材`}</DialogTitle>
+        <DialogDescription>{manageOnly ? '导入或浏览本机素材，不会更改合成台草稿。' : '可从素材包或我的素材选择。浏览与选用已保存素材不联网。'}</DialogDescription>
       </DialogHeader>
       {!poseFocus && <div className="flex shrink-0 gap-2" aria-label="素材来源">
         <Button type="button" variant={custom ? 'outline' : 'secondary'} size="sm" aria-pressed={!custom} disabled={busy || customBusy} onClick={() => setView('pack')}>素材包</Button>
         <Button type="button" variant={custom ? 'secondary' : 'outline'} size="sm" aria-pressed={custom} disabled={busy || customBusy} onClick={() => setView('custom')}>我的素材</Button>
       </div>}
-      {custom && slot ? <AndroidCustomGallery key={slot} slot={slot} onBusy={setCustomBusy} onSelect={item => { setView('pack'); onSelect(item) }} /> : <>
+      {custom && slot ? <AndroidCustomGallery key={slot} slot={slot} onBusy={setCustomBusy} onSelect={item => { if (!manageOnly) setView('pack'); onSelect(item) }} /> : <>
       {compactManagement && pack ? <details className="shrink-0">
         <summary className="cursor-pointer py-2 text-sm">管理素材包</summary>
         {packActions}

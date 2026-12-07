@@ -83,15 +83,20 @@ export function createStudio3Record(assetId: string, assetName: string, version:
 }
 export const readStudio3Draft = () => idbRead<Studio3Draft>(DRAFT)
 export const writeStudio3Draft = (draft: Studio3Draft) => idbWrite(DRAFT, draft)
-export const readStudio3HistoryImage = (id: string) => idbRead<string>(imageKey(id))
-export async function readStudio3History(): Promise<Studio3History[]> {
+export async function readStudio3HistoryImage(id: string, includeLegacy = false) {
+  const stored = await idbRead<string>(imageKey(id))
+  if (stored || !includeLegacy) return stored
+  const legacy = await idbRead<LegacyResult>(LAST_RESULT)
+  return legacy?.id === id ? legacy.dataUrl : undefined
+}
+export async function readStudio3History({ migrateLegacy = true }: { migrateLegacy?: boolean } = {}): Promise<Studio3History[]> {
   const saved = await idbRead<Studio3History[]>(HISTORY)
   if (saved) return saved
   const legacy = await idbRead<LegacyResult>(LAST_RESULT)
   if (!legacy) return []
   const { dataUrl, ...metadata } = legacy
   const row = { ...metadata, prompt: TURNAROUND_PROMPT }
-  await idbWriteMany([[HISTORY, [row]], [imageKey(row.id), dataUrl]], [LAST_RESULT])
+  if (migrateLegacy) await idbWriteMany([[HISTORY, [row]], [imageKey(row.id), dataUrl]], [LAST_RESULT])
   return [row]
 }
 export async function saveStudio3History(previous: Studio3History[], item: Studio3History, image: string, queue: [string, unknown][] = []) {

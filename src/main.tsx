@@ -1,3 +1,4 @@
+import { ANDROID_HOME, readLastAndroidWorkspace } from '@/lib/androidWorkspace'
 import { isAndroidStudio } from '@/lib/androidStudio'
 import { isHarness } from '@/lib/runtime'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -22,7 +23,8 @@ const queryClient = new QueryClient({
 
 const router = createRouter({
   routeTree,
-  history: (isHarness() || isAndroidStudio()) ? createMemoryHistory({ initialEntries: ['/studio'] }) : undefined,
+  history: isAndroidStudio() ? createMemoryHistory({ initialEntries: [readLastAndroidWorkspace(localStorage)?.to ?? ANDROID_HOME] })
+    : isHarness() ? createMemoryHistory({ initialEntries: ['/studio'] }) : undefined,
   context: { queryClient },
   defaultPreload: 'intent',
   defaultPreloadStaleTime: 0,

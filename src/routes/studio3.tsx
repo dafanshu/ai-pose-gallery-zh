@@ -1,3 +1,4 @@
+import { resultSearchId, revealResultCard } from '@/lib/androidResults'
 import { StudioResultActions } from '@/components/studio/StudioResultActions'
 import { createFileRoute, Link, useBlocker } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
@@ -8,20 +9,22 @@ import { AndroidHistoryBackupButton } from '@/components/studio/AndroidHistoryBa
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { ARCHIVE_ANGLES, archiveTarget, saveCharacterArchive, type ArchiveAngle } from '@/lib/androidCharacterArchive'
-import { readStudio2, readStudio2Image, stageStudio2Image, type Studio2State } from '@/lib/androidFixedCharacter'
-import { createStudio3Record, deleteStudio3History, generateStudio3, planStudio3, readStudio3Draft, readStudio3History, readStudio3HistoryImage, saveStudio3History, resolveStudio3PromptVersion, STUDIO3_PROMPT_VERSIONS, studio3Prompt, studio3PromptLabel, writeStudio3Draft, type Studio3Draft, type Studio3History } from '@/lib/androidStudio3'
+import { MODEL_QUALITIES, readStudio2, readStudio2Image, stageStudio2Image, type Studio2State } from '@/lib/androidFixedCharacter'
+import { createStudio3Record, deleteStudio3History, generateStudio3, planStudio3, readStudio3Draft, readStudio3History, readStudio3HistoryImage, saveStudio3History, resolveStudio3PromptVersion, STUDIO3_PROMPT_VERSIONS, TURNAROUND_SIZE, studio3Prompt, studio3PromptLabel, writeStudio3Draft, type Studio3Draft, type Studio3History } from '@/lib/androidStudio3'
 import { remoteBackupEntries, wakeRemoteBackups } from '@/lib/androidRemoteBackup'
 import { studio3BackupMetadata } from '@/lib/remoteBackupMetadata'
 import { isAndroidLocalImage } from '@/lib/androidReferenceFavorites'
-import { androidStudio, getAndroidProvider, isAndroidStudio } from '@/lib/androidStudio'
+import { ANDROID_PROVIDERS, androidStudio, getAndroidProvider, isAndroidStudio } from '@/lib/androidStudio'
 import { copyStudioPrompt } from '@/lib/copyStudioPrompt'
 import { toast } from '@/lib/notifications'
 
 export const Route = createFileRoute('/studio3')({
+  validateSearch: (search: Record<string, unknown>): { result?: string } => ({ result: resultSearchId(search.result) }),
   component: () => isAndroidStudio() ? <Studio3Page /> : <Link to="/studio">返回合成台</Link>,
 })
 
 function Studio3Page() {
+  const { result: targetResult } = Route.useSearch()
   const [state, setState] = useState<Studio2State>()
   const [loading, setLoading] = useState(true)
   const [selection, setSelection] = useState<Studio3Draft>({ assetId: '', version: 0 })
@@ -31,6 +34,26 @@ function Studio3Page() {
   const [historyError, setHistoryError] = useState('')
   const [historyOpen, setHistoryOpen] = useState(false)
   const [historyLimit, setHistoryLimit] = useState(6)
+  const [revealId, setRevealId] = useState<string>()
+  const handledResult = useRef<string>(undefined)
+  useEffect(() => {
+    if (!targetResult) {
+      handledResult.current = undefined
+      setRevealId(undefined)
+      return
+    }
+    if (!historyReady || handledResult.current === targetResult) return
+    handledResult.current = targetResult
+    const index = history.findIndex(item => item.id === targetResult)
+    if (index < 0) {
+      toast.error('这条本机记录已不可用。')
+      return
+    }
+    setHistoryOpen(true)
+    setHistoryLimit(n => Math.max(n, index + 1))
+    setRevealId(targetResult)
+  }, [historyReady, targetResult, history])
+
   const [unsaved, setUnsaved] = useState<{ item: Studio3History; dataUrl: string }>()
   const [previewId, setPreviewId] = useState<string>()
   const [archiveItem, setArchiveItem] = useState<Studio3History>()
@@ -48,7 +71,9 @@ function Studio3Page() {
   const settings = selection.settings ?? state?.draft
   const promptVersion = resolveStudio3PromptVersion(selection.promptVersion)
   const currentPrompt = studio3Prompt(promptVersion)
-  const provider = getAndroidProvider(settings?.provider ?? 'gpt')
+  const provider = getAndroidProvider(settings?.provider ?? 'gpt') ?? ANDROID_PROVIDERS[0]
+  const model = provider.models.find(item => item.value === settings?.model) ?? provider.models[0]
+  const quality = MODEL_QUALITIES.find(item => item === settings?.quality) ?? 'medium'
   const results = unsaved ? [unsaved.item, ...history] : history
   const latest = results[0]
   const image = useHistoryImage(latest?.id, unsaved)
@@ -205,12 +230,38 @@ function Studio3Page() {
         <AndroidCharacterReferencePreview label="身份图" image={version.identity} note={version.identity?.id === version.master.id ? '与母版同图' : '仅供核对'} />
         <AndroidCharacterReferencePreview label="形体基准" image={version.shape} note={version.shape ? '仅供核对' : undefined} />
       </div>}
-      <p className="text-xs text-muted-foreground">生成时只发送造型母版，身份图和形体基准仅在本机预览。全身母版保留头脚，半身母版不补画。{selection.settings ? '历史表单的生图厂商：' : '沿用合成台 2 的生图厂商：'}{provider?.name ?? 'OpenAI GPT Image'}。</p>
-      {selection.settings && <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-        <span>{selection.settings.model} · 质量 {selection.settings.quality}</span>
-        <Button type="button" variant="outline" size="sm" className="min-h-11" disabled={busy}
-          onClick={() => select({ ...selection, settings: undefined })}>改用合成台 2 当前配置</Button>
-      </div>}
+      <p className="text-xs text-muted-foreground">生成时只发送造型母版，身份图和形体基准仅供本机预览。全身母版保留头脚，半身母版不补画。</p>
+      <details className="space-y-2 rounded-lg border px-3 pb-2">
+        <summary className="min-h-11 cursor-pointer py-2.5 text-sm font-medium">
+          生成设置
+          <span className="ml-2 break-words text-xs font-normal text-muted-foreground">
+            {[model.label, TURNAROUND_SIZE, provider.id === 'gpt' ? quality : '', selection.settings ? '本台配置' : '沿用合成台 2'].filter(Boolean).join(' · ')}
+          </span>
+        </summary>
+        <fieldset disabled={busy || loading} className="grid min-w-0 grid-cols-2 gap-2 text-sm">
+          <label className="grid min-w-0 gap-1">生图厂商
+            <select className="min-h-11 min-w-0 rounded-lg border bg-background px-2" value={provider.id} onChange={e => {
+              const next = getAndroidProvider(e.currentTarget.value)
+              if (next) select({ ...selection, settings: { provider: next.id, model: next.models[0].value, quality } })
+            }}>{ANDROID_PROVIDERS.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}</select>
+          </label>
+          <label className="grid min-w-0 gap-1">生图模型
+            <select className="min-h-11 min-w-0 rounded-lg border bg-background px-2" value={model.value} onChange={e =>
+              select({ ...selection, settings: { provider: provider.id, model: e.currentTarget.value, quality } })}>
+              {provider.models.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+            </select>
+          </label>
+          {provider.id === 'gpt' && <label className="grid min-w-0 gap-1">质量
+            <select className="min-h-11 min-w-0 rounded-lg border bg-background px-2" value={quality} onChange={e =>
+              select({ ...selection, settings: { provider: provider.id, model: model.value, quality: e.currentTarget.value } })}>
+              {MODEL_QUALITIES.map(option => <option key={option}>{option}</option>)}
+            </select>
+          </label>}
+        </fieldset>
+        <p className="text-xs text-muted-foreground">三视图固定横版 {TURNAROUND_SIZE}。这里的设置不会改合成台 2。</p>
+        {selection.settings && <Button type="button" variant="outline" size="sm" className="min-h-11" disabled={busy || loading}
+          onClick={() => select({ ...selection, settings: undefined })}>改用合成台 2 当前配置</Button>}
+      </details>
       <fieldset disabled={busy || loading} className="space-y-1">
         <legend className="text-sm font-semibold">三视图提示词版本</legend>
         <div className="flex flex-wrap gap-2">
@@ -249,7 +300,9 @@ function Studio3Page() {
       {historyError ? <p role="alert" className="text-sm text-destructive">{historyError}</p>
         : !historyReady ? <p role="status" className="text-sm">正在读取本机历史…</p>
         : !history.length && <p className="text-sm text-muted-foreground">暂无生成记录。</p>}
-      {historyOpen && history.slice(0, historyLimit).map(item => <article key={item.id} className="flex min-w-0 items-start gap-3 rounded-lg border p-2">
+      {historyOpen && history.slice(0, historyLimit).map(item => <article key={item.id}
+        ref={revealId === item.id ? revealResultCard : undefined} tabIndex={revealId === item.id ? -1 : undefined}
+        className={`flex min-w-0 scroll-mt-36 items-start gap-3 rounded-lg border p-2 ${revealId === item.id ? 'ring-2 ring-primary' : ''}`}>
         <div className="w-28 min-w-0"><HistoryThumbnail id={item.id} onOpen={() => setPreviewId(item.id)} /></div>
         <div className="min-w-0 flex-1 space-y-1 break-words">
           <p className="break-words text-sm">{item.assetName} · V{item.version} · {studio3PromptLabel(item.snapshot?.promptVersion)} · {new Date(item.createdAt).toLocaleString()}</p>

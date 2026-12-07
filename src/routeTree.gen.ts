@@ -15,10 +15,13 @@ import { Route as GuideRouteImport } from './routes/guide'
 import { Route as PortraitsRouteImport } from './routes/portraits'
 import { Route as PosesRouteImport } from './routes/poses'
 import { Route as RemoteBackupsRouteImport } from './routes/remote-backups'
+import { Route as ResourcesRouteImport } from './routes/resources'
+import { Route as ResultsRouteImport } from './routes/results'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as StudioRouteImport } from './routes/studio'
 import { Route as Studio2RouteImport } from './routes/studio2'
 import { Route as Studio3RouteImport } from './routes/studio3'
+import { Route as WorkspaceHomeRouteImport } from './routes/workspace-home'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -50,6 +53,16 @@ const RemoteBackupsRoute = RemoteBackupsRouteImport.update({
   path: '/remote-backups',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ResourcesRoute = ResourcesRouteImport.update({
+  id: '/resources',
+  path: '/resources',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ResultsRoute = ResultsRouteImport.update({
+  id: '/results',
+  path: '/results',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SettingsRoute = SettingsRouteImport.update({
   id: '/settings',
   path: '/settings',
@@ -70,6 +83,11 @@ const Studio3Route = Studio3RouteImport.update({
   path: '/studio3',
   getParentRoute: () => rootRouteImport,
 } as any)
+const WorkspaceHomeRoute = WorkspaceHomeRouteImport.update({
+  id: '/workspace-home',
+  path: '/workspace-home',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -78,10 +96,13 @@ export interface FileRoutesByFullPath {
   '/portraits': typeof PortraitsRoute
   '/poses': typeof PosesRoute
   '/remote-backups': typeof RemoteBackupsRoute
+  '/resources': typeof ResourcesRoute
+  '/results': typeof ResultsRoute
   '/settings': typeof SettingsRoute
   '/studio': typeof StudioRoute
   '/studio2': typeof Studio2Route
   '/studio3': typeof Studio3Route
+  '/workspace-home': typeof WorkspaceHomeRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -90,10 +111,13 @@ export interface FileRoutesByTo {
   '/portraits': typeof PortraitsRoute
   '/poses': typeof PosesRoute
   '/remote-backups': typeof RemoteBackupsRoute
+  '/resources': typeof ResourcesRoute
+  '/results': typeof ResultsRoute
   '/settings': typeof SettingsRoute
   '/studio': typeof StudioRoute
   '/studio2': typeof Studio2Route
   '/studio3': typeof Studio3Route
+  '/workspace-home': typeof WorkspaceHomeRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -103,10 +127,13 @@ export interface FileRoutesById {
   '/portraits': typeof PortraitsRoute
   '/poses': typeof PosesRoute
   '/remote-backups': typeof RemoteBackupsRoute
+  '/resources': typeof ResourcesRoute
+  '/results': typeof ResultsRoute
   '/settings': typeof SettingsRoute
   '/studio': typeof StudioRoute
   '/studio2': typeof Studio2Route
   '/studio3': typeof Studio3Route
+  '/workspace-home': typeof WorkspaceHomeRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -117,10 +144,13 @@ export interface FileRouteTypes {
     | '/portraits'
     | '/poses'
     | '/remote-backups'
+    | '/resources'
+    | '/results'
     | '/settings'
     | '/studio'
     | '/studio2'
     | '/studio3'
+    | '/workspace-home'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -129,10 +159,13 @@ export interface FileRouteTypes {
     | '/portraits'
     | '/poses'
     | '/remote-backups'
+    | '/resources'
+    | '/results'
     | '/settings'
     | '/studio'
     | '/studio2'
     | '/studio3'
+    | '/workspace-home'
   id:
     | '__root__'
     | '/'
@@ -141,10 +174,13 @@ export interface FileRouteTypes {
     | '/portraits'
     | '/poses'
     | '/remote-backups'
+    | '/resources'
+    | '/results'
     | '/settings'
     | '/studio'
     | '/studio2'
     | '/studio3'
+    | '/workspace-home'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -154,10 +190,13 @@ export interface RootRouteChildren {
   PortraitsRoute: typeof PortraitsRoute
   PosesRoute: typeof PosesRoute
   RemoteBackupsRoute: typeof RemoteBackupsRoute
+  ResourcesRoute: typeof ResourcesRoute
+  ResultsRoute: typeof ResultsRoute
   SettingsRoute: typeof SettingsRoute
   StudioRoute: typeof StudioRoute
   Studio2Route: typeof Studio2Route
   Studio3Route: typeof Studio3Route
+  WorkspaceHomeRoute: typeof WorkspaceHomeRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -204,6 +243,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof RemoteBackupsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/resources': {
+      id: '/resources'
+      path: '/resources'
+      fullPath: '/resources'
+      preLoaderRoute: typeof ResourcesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/results': {
+      id: '/results'
+      path: '/results'
+      fullPath: '/results'
+      preLoaderRoute: typeof ResultsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/settings': {
       id: '/settings'
       path: '/settings'
@@ -232,6 +285,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof Studio3RouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/workspace-home': {
+      id: '/workspace-home'
+      path: '/workspace-home'
+      fullPath: '/workspace-home'
+      preLoaderRoute: typeof WorkspaceHomeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -242,10 +302,13 @@ const rootRouteChildren: RootRouteChildren = {
   PortraitsRoute: PortraitsRoute,
   PosesRoute: PosesRoute,
   RemoteBackupsRoute: RemoteBackupsRoute,
+  ResourcesRoute: ResourcesRoute,
+  ResultsRoute: ResultsRoute,
   SettingsRoute: SettingsRoute,
   StudioRoute: StudioRoute,
   Studio2Route: Studio2Route,
   Studio3Route: Studio3Route,
+  WorkspaceHomeRoute: WorkspaceHomeRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

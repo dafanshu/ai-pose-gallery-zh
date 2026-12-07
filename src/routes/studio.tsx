@@ -1,3 +1,4 @@
+import { resultSearchId, revealResultCard } from '@/lib/androidResults'
 import { StudioResultActions } from '@/components/studio/StudioResultActions'
 import { AndroidHistoryImagePicker } from '@/components/studio/AndroidHistoryImagePicker'
 import { AndroidGarmentEdit } from '@/components/studio/AndroidGarmentEdit'
@@ -105,6 +106,7 @@ import type {
 
 export const Route = createFileRoute('/studio')({
   staticData: { title: 'AI 合成台' },
+  validateSearch: (search: Record<string, unknown>): { result?: string } => ({ result: resultSearchId(search.result) }),
   component: StudioPage,
 })
 
@@ -118,6 +120,7 @@ function androidRestoreNotice(item: GenerationHistoryItem): string | null {
 const ANDROID_HISTORY_PAGE_SIZE = 6
 
 function StudioPage() {
+  const { result: targetResult } = Route.useSearch()
   const android = isAndroidStudio()
   const {
     hydrated, safeMode, activeTask, resumeGeneration, stopTracking,
@@ -178,6 +181,26 @@ function StudioPage() {
   }
   const [historyOpen, setHistoryOpen] = useState(false)
   const [historyPage, setHistoryPage] = useState(0)
+  const [revealId, setRevealId] = useState<string>()
+  const handledResult = useRef<string>(undefined)
+  useEffect(() => {
+    if (!targetResult) {
+      handledResult.current = undefined
+      setRevealId(undefined)
+      return
+    }
+    if (!android || !hydrated || handledResult.current === targetResult) return
+    handledResult.current = targetResult
+    const index = history.findIndex(item => item.id === targetResult)
+    if (index < 0) {
+      toast.error('这条本机记录已不可用。')
+      return
+    }
+    setHistoryPage(Math.floor(index / ANDROID_HISTORY_PAGE_SIZE))
+    setHistoryOpen(true)
+    setRevealId(targetResult)
+  }, [android, hydrated, targetResult, history])
+
   const captionSource = useRef(history)
   useEffect(() => { captionSource.current = history }, [history])
   useEffect(() => {
@@ -1241,8 +1264,8 @@ function StudioPage() {
             onChange={setBodyProfile} onPresetsChange={setBodyPresets} disabled={!hydrated} />)}
           {/* 2. 协议、模型与可折叠高级参数 */}
           <Section
-            title={android ? "模型与高级参数" : "2. 模型与参数"}
-            desc={android ? `${androidProvider?.name ?? providerMeta.shortName} · ${androidBadge}` : undefined}
+            title={android ? "生成设置" : "2. 模型与参数"}
+            desc={android ? [androidProvider?.name ?? providerMeta.shortName, providerCfg.model, ...(activeProvider === 'gpt' ? [apiConfig.gptParams.size, apiConfig.gptParams.quality] : [])].filter(Boolean).join(' · ') : undefined}
             bodyId={modelParamsId}
             collapsed={android && !androidModelParamsOpen}
             actions={android ? (
@@ -2041,7 +2064,9 @@ function StudioPage() {
           {historyRows.map(({ item: h, showImage, restoreNotice, missingReferences }) => (
             <div
               key={h.id}
-              className="group flex flex-col justify-between overflow-hidden rounded-2xl bg-background p-2"
+              ref={revealId === h.id ? revealResultCard : undefined}
+              tabIndex={revealId === h.id ? -1 : undefined}
+              className={`group flex scroll-mt-36 flex-col justify-between overflow-hidden rounded-2xl bg-background p-2 ${revealId === h.id ? 'ring-2 ring-primary' : ''}`}
             >
               <div className="relative aspect-3/4 overflow-hidden rounded-xl bg-muted">
                 <button type="button" disabled={!showImage} aria-label={`查看生成记录：${h.recipeSummary}`} onClick={() => zoomGeneratedImage(h.imageUrl, h)} className="block h-full w-full cursor-zoom-in focus-visible:outline-2 focus-visible:outline-ring">

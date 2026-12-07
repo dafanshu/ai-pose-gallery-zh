@@ -12,7 +12,7 @@ import {
 import type { AndroidGalleryItem } from '@/lib/androidGallery'
 import type { ReferenceSlot } from '@/lib/randomRecipe'
 
-type Draft = { name: string; tags: string; source?: string; candidate?: string; consent: boolean; entry?: CustomGalleryEntry }
+type Draft = { localImport?: boolean; name: string; tags: string; source?: string; candidate?: string; consent: boolean; entry?: CustomGalleryEntry }
 const empty = (): Draft => ({ name: '', tags: '', consent: false })
 
 export function AndroidCustomGallery({ slot, onSelect, onBusy }: {
@@ -67,7 +67,8 @@ export function AndroidCustomGallery({ slot, onSelect, onBusy }: {
     const photo = await androidStudio.pickImage()
     if ('cancelled' in photo) return
     const source = await stageStudio2Image(photo.dataUrl)
-    if (mounted.current) setDraft({ ...form, source: source.value, candidate: undefined, consent: false })
+    if (mounted.current) setDraft({ ...form, source: source.value, candidate: form.localImport ? source.value : undefined, consent: false,
+      name: form.localImport && !form.name ? (photo.name || '').replace(/\.[^.]+$/, '').slice(0, 60) : form.name })
   })
   const generate = (form: Draft) => run('正在制作素材，完成后可预览…', async () => {
     if (!form.source || (slot === 'portrait' && !form.consent)) return
@@ -81,7 +82,7 @@ export function AndroidCustomGallery({ slot, onSelect, onBusy }: {
       const next = await renameCustomGallery(form.entry, form.name, form.tags)
       if (mounted.current) setItems(rows => rows.map(row => row.id === next.id ? next : row))
     } else {
-      if (!form.candidate) return
+      if (!form.candidate || (form.localImport && slot === 'portrait' && !form.consent)) return
       const next = await saveCustomGallery(slot, form.name, form.tags, form.candidate)
       if (mounted.current) { setItems(rows => [next, ...rows]); setTag(''); setQuery(''); setPage(0) }
     }
@@ -93,21 +94,23 @@ export function AndroidCustomGallery({ slot, onSelect, onBusy }: {
     {message && <p role="status" className="text-sm">{message}</p>}
     {busy && <p role="status" className="text-sm text-muted-foreground">{busy}</p>}
     {draft ? <div className="space-y-3 rounded-xl border p-3">
-      <h3 className="font-medium">{draft.entry ? '编辑名称和标签' : `制作${label}素材`}</h3>
+      <h3 className="font-medium">{draft.entry ? '编辑名称和标签' : `${draft.localImport ? '导入' : '制作'}${label}素材`}</h3>
       {!draft.entry && <>
-        <p className="text-xs text-muted-foreground">制作会把你选的参考图发送给 OpenAI，并可能产生 API 费用。确认效果再保存到本机。</p>
-        <Button type="button" variant="outline" disabled={!!busy} onClick={() => void selectPhoto(draft)}>{draft.source ? '更换参考图' : '从相册选参考图'}</Button>
-        {(draft.source || draft.candidate) && <div className="grid grid-cols-2 gap-2">
-          {draft.source && <div className="text-xs"><img src={draft.source} alt="原始参考图" className="h-36 w-full rounded bg-muted object-contain" />原始参考</div>}
-          {draft.candidate && <div className="text-xs"><img src={draft.candidate} alt="制作预览" className="h-36 w-full rounded bg-muted object-contain" />制作预览</div>}
+        <p className="text-xs text-muted-foreground">{draft.localImport
+          ? '直接保存到本机「我的素材」，不调用生图，不修改相册原图。'
+          : '制作会把你选的参考图发送给 OpenAI，并可能产生 API 费用。确认效果再保存到本机。'}</p>
+        <Button type="button" variant="outline" disabled={!!busy} onClick={() => void selectPhoto(draft)}>{draft.source ? '更换图片' : draft.localImport ? '从相册选图' : '从相册选参考图'}</Button>
+        {draft.source && <div className={draft.localImport ? 'max-w-48' : 'grid grid-cols-2 gap-2'}>
+          <div className="text-xs"><img src={draft.source} alt="原始参考图" className="h-36 w-full rounded bg-muted object-contain" />{draft.localImport ? '待导入图片' : '原始参考'}</div>
+          {!draft.localImport && draft.candidate && <div className="text-xs"><img src={draft.candidate} alt="制作预览" className="h-36 w-full rounded bg-muted object-contain" />制作预览</div>}
         </div>}
         {slot === 'portrait' && draft.source && <label className="flex min-h-10 items-center gap-2 text-sm">
           <input type="checkbox" checked={draft.consent} disabled={!!busy} onChange={e => setDraft({ ...draft, consent: e.target.checked })} />
           我有权使用这张人脸参考图
         </label>}
-        <Button type="button" variant="secondary" disabled={!!busy || !draft.source || (slot === 'portrait' && !draft.consent)} onClick={() => void generate(draft)}>
+        {!draft.localImport && <Button type="button" variant="secondary" disabled={!!busy || !draft.source || (slot === 'portrait' && !draft.consent)} onClick={() => void generate(draft)}>
           {draft.candidate ? '重新制作' : '制作预览'}
-        </Button>
+        </Button>}
       </>}
       <label className="block space-y-1 text-sm">素材名称
         <Input maxLength={60} value={draft.name} disabled={!!busy} onChange={e => setDraft({ ...draft, name: e.target.value })} />
@@ -116,11 +119,18 @@ export function AndroidCustomGallery({ slot, onSelect, onBusy }: {
         <Input placeholder="例如：国风，通勤，侧面（用逗号分隔）" maxLength={320} value={draft.tags} disabled={!!busy} onChange={e => setDraft({ ...draft, tags: e.target.value })} />
       </label>
       <div className="flex flex-wrap gap-2">
-        <Button type="button" disabled={!!busy || !draft.name.trim() || (!draft.entry && !draft.candidate)} onClick={() => void save(draft)}>保存素材</Button>
+        <Button type="button" disabled={!!busy || !draft.name.trim() || (!draft.entry && (!draft.candidate || (draft.localImport && slot === 'portrait' && !draft.consent)))} onClick={() => void save(draft)}>保存素材</Button>
         <Button type="button" variant="outline" disabled={!!busy} onClick={() => { setDraft(undefined); setError('') }}>取消</Button>
       </div>
     </div> : <>
-      <Button type="button" variant="secondary" disabled={!!busy} onClick={() => { setError(''); setMessage(''); setRemove(undefined); setDraft(empty()) }}>从参考图制作{label}</Button>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" variant="secondary" disabled={!!busy} onClick={() => {
+          setError(''); setMessage(''); setRemove(undefined); setDraft({ ...empty(), localImport: true })
+        }}>直接导入图片</Button>
+        <Button type="button" variant="outline" disabled={!!busy} onClick={() => {
+          setError(''); setMessage(''); setRemove(undefined); setDraft(empty())
+        }}>从参考图制作{label}</Button>
+      </div>
       <Input type="search" aria-label="搜索我的素材" placeholder="按名称或自定义标签搜索" maxLength={120} value={query} disabled={!!busy} onChange={e => { setQuery(e.target.value); setPage(0) }} />
       {tags.length > 0 && <div className="flex flex-wrap gap-1.5" aria-label="我的标签">
         {['', ...tags].map(value => <Button key={value} type="button" size="sm" variant={tag === value ? 'default' : 'outline'} aria-pressed={tag === value} disabled={!!busy}

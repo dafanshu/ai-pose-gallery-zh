@@ -1,3 +1,4 @@
+import { resultSearchId, revealResultCard } from '@/lib/androidResults'
 import { StudioResultActions } from '@/components/studio/StudioResultActions'
 import { isAndroidLocalImage } from '@/lib/androidReferenceFavorites'
 import { AndroidHistoryImagePicker } from '@/components/studio/AndroidHistoryImagePicker'
@@ -28,7 +29,8 @@ import { useStudio } from '@/store/studioStore'
 
 export const Route = createFileRoute('/studio2')({
   staticData: { title: '合成台 2' },
-  validateSearch: (search: Record<string, unknown>) => ({
+  validateSearch: (search: Record<string, unknown>): { source?: string; result?: string } => ({
+    result: resultSearchId(search.result),
     source: typeof search.source === 'string' ? search.source.slice(0, 120) : undefined,
   }),
   component: Studio2Entry,
@@ -70,7 +72,7 @@ function Studio2Thumb({ image, label, onOpen }: { image: StoredImage; label: str
 
 function Studio2Page() {
   const { history, hydrated, bodyPresets, apiConfig } = useStudio()
-  const { source } = Route.useSearch()
+  const { source, result: targetResult } = Route.useSearch()
   const [historyPick, setHistoryPick] = useState<PickTarget | 'promote'>()
   const navigate = Route.useNavigate()
   const [state, setState] = useState<Studio2State>()
@@ -122,6 +124,27 @@ function Studio2Page() {
   const previewSrc = previewImage && previewLoaded?.id === previewImage.id ? previewLoaded.url : undefined
   const [lastRun, setLastRun] = useState('')
   const [historyLimit, setHistoryLimit] = useState(6)
+  const resultHistory = useRef<HTMLDetailsElement>(null)
+  const [revealId, setRevealId] = useState<string>()
+  const handledResult = useRef<string>(undefined)
+  useEffect(() => {
+    if (!targetResult) {
+      handledResult.current = undefined
+      setRevealId(undefined)
+      return
+    }
+    if (!state || handledResult.current === targetResult) return
+    handledResult.current = targetResult
+    const index = state.history.findIndex(item => item.id === targetResult)
+    if (index < 0) {
+      toast.error('这条本机记录已不可用。')
+      return
+    }
+    if (resultHistory.current) resultHistory.current.open = true
+    setHistoryLimit(n => Math.max(n, index + 1))
+    setRevealId(targetResult)
+  }, [state, targetResult])
+
   useBlocker({
     shouldBlockFn: ({ current, next }) => op.current && current.pathname !== next.pathname,
     enableBeforeUnload: () => op.current,
@@ -754,6 +777,26 @@ function Studio2Page() {
             <Button type="button" variant="ghost" onClick={() => updateDraft({ extras: draft.extras.filter(item => item.kind !== ref.kind) })}>移除附加图</Button>
           </div>)}
         </fieldset>
+
+      </details>
+    </section>
+    <section className={panel}>
+      <h2 id="studio2-request" className="scroll-mt-28 font-semibold">请求预览</h2>
+      <details className="space-y-2 rounded-lg border px-3 pb-2">
+        <summary className="min-h-11 cursor-pointer py-2.5 text-sm font-medium">
+          生成设置
+          <span className="ml-2 break-words text-xs font-normal text-muted-foreground">{[provider.name, provider.models.find(model => model.value === draft.model)?.label ?? draft.model, ...(provider.id === 'gpt' ? [draft.size, draft.quality] : [])].filter(Boolean).join(' · ')}</span>
+        </summary>
+        <fieldset disabled={busy} className="grid grid-cols-2 gap-2 text-sm">
+          <label className="grid gap-1">生图厂商<select className={field} value={provider.id}
+            onChange={e => selectProvider(e.currentTarget.value)}>
+            {ANDROID_PROVIDERS.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
+          </select></label>
+          <label className="grid gap-1">生图模型<select className={field} value={draft.model}
+            onChange={e => { updateDraft({ model: e.currentTarget.value }); setGenerationError('') }}>
+            {provider.models.map(model => <option key={model.value} value={model.value}>{model.label}</option>)}
+          </select></label>
+        </fieldset>
         {provider.id === 'gpt' && <fieldset disabled={busy} className="grid grid-cols-2 gap-2 text-sm">
           <legend className="text-xs text-muted-foreground">OpenAI 输出参数</legend>
           <label>尺寸<select className={field} value={draft.size} onChange={e => updateDraft({ size: e.currentTarget.value })}>
@@ -762,19 +805,6 @@ function Studio2Page() {
             {MODEL_QUALITIES.map(quality => <option key={quality}>{quality}</option>)}</select></label>
         </fieldset>}
       </details>
-    </section>
-    <section className={panel}>
-      <h2 id="studio2-request" className="scroll-mt-28 font-semibold">请求预览</h2>
-      <fieldset disabled={busy} className="grid grid-cols-2 gap-2 text-sm">
-        <label className="grid gap-1">生图厂商<select className={field} value={provider.id}
-          onChange={e => selectProvider(e.currentTarget.value)}>
-          {ANDROID_PROVIDERS.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
-        </select></label>
-        <label className="grid gap-1">生图模型<select className={field} value={draft.model}
-          onChange={e => { updateDraft({ model: e.currentTarget.value }); setGenerationError('') }}>
-          {provider.models.map(model => <option key={model.value} value={model.value}>{model.label}</option>)}
-        </select></label>
-      </fieldset>
       {planned.plan ? <details>
         <summary className="cursor-pointer text-sm font-medium">查看实际发送的图片和提示词</summary>
         <div className="mt-2 grid grid-cols-3 gap-2">{planned.plan.references.map(({ image, roles }, index) =>
@@ -785,10 +815,12 @@ function Studio2Page() {
       {planned.plan && <Button type="button" variant="outline" onClick={() => copyPrompt(planned.plan!.prompt)}>复制本次提示词</Button>}
       {lastRun && state.history[0]?.id === lastRun && <div className="w-28">{thumb(state.history[0].result, '最新结果', () => showHistory(lastRun))}</div>}
     </section>
-    <details className={panel}>
+    <details ref={resultHistory} className={panel}>
       <summary className="cursor-pointer font-semibold">合成台 2 的生成历史（{state.history.length}）</summary>
       {state.history.length === 0 && <p className="text-sm text-muted-foreground">暂无生成记录。</p>}
-      {state.history.slice(0, historyLimit).map(item => <article key={item.id} className="flex min-w-0 items-start gap-3 rounded-lg border p-2">
+      {state.history.slice(0, historyLimit).map(item => <article key={item.id}
+        ref={revealId === item.id ? revealResultCard : undefined} tabIndex={revealId === item.id ? -1 : undefined}
+        className={`flex min-w-0 scroll-mt-36 items-start gap-3 rounded-lg border p-2 ${revealId === item.id ? 'ring-2 ring-primary' : ''}`}>
         <div className="w-28">{thumb(item.result, '生成结果', () => showHistory(item.id))}</div>
         <div className="min-w-0 flex-1 space-y-1 break-words">
           <p className="text-sm">{item.assetName} · v{item.version.number} · {new Date(item.createdAt).toLocaleString()}</p>

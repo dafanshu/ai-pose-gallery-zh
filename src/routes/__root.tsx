@@ -1,6 +1,11 @@
+import { useEffect } from 'react'
+import { EllipsisIcon } from 'lucide-react'
+import { ANDROID_WORKSPACES, rememberAndroidWorkspace } from '@/lib/androidWorkspace'
+import { Button } from '@/components/ui/button'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { isAndroidStudio } from '@/lib/androidStudio'
 import type { QueryClient } from '@tanstack/react-query'
-import { createRootRouteWithContext, Link, Outlet } from '@tanstack/react-router'
+import { createRootRouteWithContext, Link, Outlet, useRouterState } from '@tanstack/react-router'
 import { AppHeader } from '@/components/layout/AppHeader'
 import { AppSidebar } from '@/components/layout/AppSidebar'
 import { RecipeDock } from '@/components/layout/RecipeDock'
@@ -12,22 +17,40 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
   component: RootLayout,
 })
 
+function AndroidTopBar() {
+  const pathname = useRouterState({ select: state => state.location.pathname })
+  const toolsActive = ['/workspace-home', '/resources', '/poses', '/remote-backups', '/settings'].includes(pathname)
+  useEffect(() => { rememberAndroidWorkspace(pathname, localStorage) }, [pathname])
+  const action = 'flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg text-sm whitespace-nowrap focus-visible:outline-2 focus-visible:outline-ring'
+  const active = { className: 'bg-primary/10 font-semibold text-primary' }
+  return <header className="sticky top-0 z-40 border-b bg-background/95 px-2 py-1 backdrop-blur sm:px-4">
+    <nav aria-label="主要页面" className="mx-auto flex max-w-5xl min-w-0 items-center gap-1">
+      <span className="mr-0.5 shrink-0 whitespace-nowrap text-sm font-semibold sm:mr-2">合成台</span>
+      {ANDROID_WORKSPACES.map(({ to, number, name }) => <Link key={to} to={to} aria-label={`合成台 ${number}：${name}`}
+        className={action + ' sm:px-3'} activeOptions={{ exact: true, includeSearch: false }} activeProps={active}>
+        <span className="sm:hidden">{number}</span><span className="hidden sm:inline">{name}</span>
+      </Link>)}
+      <Link to="/results" className={action + ' ml-auto px-2'} activeProps={active}>成果</Link>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button type="button" variant={toolsActive ? 'secondary' : 'ghost'} size="icon"
+            aria-label="更多页面" className="min-h-11 min-w-11 shrink-0"><EllipsisIcon aria-hidden="true" /></Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem asChild className="min-h-11"><Link to="/workspace-home">主页</Link></DropdownMenuItem>
+          <DropdownMenuItem asChild className="min-h-11"><Link to="/resources">资源库</Link></DropdownMenuItem>
+          <DropdownMenuItem asChild className="min-h-11"><Link to="/remote-backups">远端备份</Link></DropdownMenuItem>
+          <DropdownMenuItem asChild className="min-h-11"><Link to="/settings">设置</Link></DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </nav>
+  </header>
+}
+
 function RootLayout() {
   if (isAndroidStudio()) return <TooltipProvider>
     <div className="flex min-h-dvh min-w-0 flex-col bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
-      <header className="sticky top-0 z-40 border-b bg-background/95 px-4 py-3 backdrop-blur">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-x-3 gap-y-1">
-          <span className="text-sm font-semibold">角色合成 · 个人版</span>
-          <nav aria-label="主要页面" className="flex w-full flex-wrap items-center gap-1 sm:w-auto">
-            <Link to="/studio" className="flex min-h-11 items-center rounded-lg px-1 text-sm whitespace-nowrap sm:px-3" activeProps={{ className: 'bg-primary/10 font-semibold text-primary' }}>合成台</Link>
-            <Link to="/studio2" search={{ source: undefined }} className="flex min-h-11 items-center rounded-lg px-1 text-sm whitespace-nowrap sm:px-2" activeProps={{ className: 'bg-primary/10 font-semibold text-primary' }}>合成台 2</Link>
-            <Link to="/studio3" className="flex min-h-11 items-center rounded-lg px-1 text-sm whitespace-nowrap sm:px-2" activeProps={{ className: 'bg-primary/10 font-semibold text-primary' }}>合成台 3</Link>
-            <Link to="/poses" className="flex min-h-11 items-center rounded-lg px-1 text-sm whitespace-nowrap sm:px-2" activeProps={{ className: 'bg-primary/10 font-semibold text-primary' }}>姿势库</Link>
-            <Link to="/remote-backups" className="flex min-h-11 items-center rounded-lg px-1 text-sm whitespace-nowrap sm:px-2" activeProps={{ className: 'bg-primary/10 font-semibold text-primary' }}>远端备份</Link>
-            <Link to="/settings" className="flex min-h-11 items-center rounded-lg px-1 text-sm whitespace-nowrap sm:px-3" activeProps={{ className: 'bg-primary/10 font-semibold text-primary' }}>设置</Link>
-          </nav>
-        </div>
-      </header>
+      <AndroidTopBar />
       <main className="@container/main mx-auto flex w-full min-w-0 max-w-5xl flex-1 flex-col gap-4 px-4 pt-4 pb-8"><Outlet /></main>
     </div>
     <Toaster />
