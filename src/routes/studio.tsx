@@ -1,3 +1,4 @@
+import { AndroidHistoryImagePicker } from '@/components/studio/AndroidHistoryImagePicker'
 import { AndroidGarmentEdit } from '@/components/studio/AndroidGarmentEdit'
 import { AndroidOutfitText } from '@/components/studio/AndroidOutfitText'
 import { AndroidHistoryBackupButton } from '@/components/studio/AndroidHistoryBackupButton'
@@ -140,7 +141,7 @@ function StudioPage() {
     toggleRecipePoseDepth,
     addExtraImage,
     removeExtraImage,
-    updateExtraImageName, updateExtraImageRule, updateExtraImageCrop, updateExtraBodySource, updateExtraPoseSource, setWholeBodyReference,
+    addHistory, updateExtraImageName, updateExtraImageRule, updateExtraImageCrop, updateExtraBodySource, updateExtraPoseSource, setWholeBodyReference,
     updateApiConfig,
     updateProviderConfig,
     updateGptParams,
@@ -166,6 +167,8 @@ function StudioPage() {
     return () => activeForm() && routeEpoch.current === epoch
   }, [captureFormEdit])
   const [garmentBase, setGarmentBase] = useState<string>()
+  const [historyPick, setHistoryPick] = useState<ReferenceSlot | 'extra' | 'wholeBody'>()
+  const [reuseImage, setReuseImage] = useState<GenerationHistoryItem>()
   const [comparison, setComparison] = useState<{ result: GenerationHistoryItem; wholeBody: boolean } | null>(null)
   const setComparisonResult = (result: GenerationHistoryItem, wholeBody = false) => setComparison({ result, wholeBody })
   const canCompareWholeBody = (result: GenerationHistoryItem) => {
@@ -464,6 +467,23 @@ function StudioPage() {
     if (slot === 'costume') setCostume({ ...refs.costume, 分类: '本机图库', 标签: item.tags })
     if (slot === 'pose') setPose(androidPoseReference(item))
     setAndroidGallerySlot(null)
+  }
+  const putHistoryReference = (slot: ReferenceSlot | 'extra' | 'wholeBody', url: string, label: string) => {
+    if (!hydrated || isGenerating || activeTask || uploadingSlot !== null || !isAndroidLocalImage(url)) return false
+    const main = slot === 'portrait' || slot === 'costume' || slot === 'pose'
+    if (referenceCount >= androidReferenceLimit && !(main && recipe[slot]) && !(slot === 'costume' && outfitTextOnly)) {
+      toast.error('参考图已达上限，请先移除一张')
+      return false
+    }
+    if (!main) addExtraImage({ name: label, url }, slot === 'wholeBody')
+    else {
+      const refs = uploadedReferences(label, url, 0, 0, 0)
+      if (slot === 'portrait') setPortrait(refs.portrait)
+      if (slot === 'costume') setCostume(refs.costume)
+      if (slot === 'pose') setPose(refs.pose)
+    }
+    toast.success('已使用本机原图')
+    return true
   }
   const nativePickPending = useRef(false)
   const handleNativePick = async () => {
@@ -793,7 +813,7 @@ function StudioPage() {
               </div>
             )}
             {/* 3 个核心图库槽位：手机端单列舒展展示，平板/桌面端三列并排 */}
-            {android ? <AndroidReferenceSlots recipe={recipe} busy={uploadingSlot} count={referenceCount} limit={androidReferenceLimit} onPick={openAndroidGallery} onFavorites={setAndroidFavoritesSlot}
+            {android ? <AndroidReferenceSlots recipe={recipe} busy={uploadingSlot} count={referenceCount} limit={androidReferenceLimit} onPick={openAndroidGallery} onHistory={setHistoryPick} onFavorites={setAndroidFavoritesSlot}
               outfitControls={<div className="basis-full min-w-0 space-y-2">
                 <label className="grid gap-1 text-xs font-medium">服饰发送方式
                   <select aria-label="服饰发送方式" className="min-h-11 rounded-md border bg-background px-2"
@@ -1143,6 +1163,12 @@ function StudioPage() {
                 <Button variant="outline" className="min-h-11 w-full border-dashed" disabled={uploadingSlot !== null || referenceCount >= androidReferenceLimit} onClick={() => void handleNativePick()}>
                   {uploadingSlot === 'extra' ? <LoaderCircleIcon className="size-4 animate-spin" /> : <ImagePlusIcon className="size-4" />}从相册添加参考图
                 </Button>
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" variant="outline" className="min-h-11" disabled={!hydrated || uploadingSlot !== null || referenceCount >= androidReferenceLimit}
+                    onClick={() => setHistoryPick('extra')}>从生成历史选附加图</Button>
+                  <Button type="button" variant="outline" className="min-h-11" disabled={!hydrated || uploadingSlot !== null || referenceCount >= androidReferenceLimit}
+                    onClick={() => setHistoryPick('wholeBody')}>从生成历史选形体基准</Button>
+                </div>
                 <Button type="button" variant="outline" className="min-h-11 w-full" disabled={!hydrated || uploadingSlot !== null}
                   onClick={() => { setExtraFavoriteId(null); setAndroidFavoritesSlot('extra') }}>
                   <StarIcon className="size-4" />附加图片收藏
@@ -1887,6 +1913,10 @@ function StudioPage() {
               ) : null
             }
           >
+            {android && previewResult && displayPreviewUrl && !isGenerating && <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="outline" className="min-h-11" onClick={() => setReuseImage(previewResult)}>用作参考图</Button>
+              <Button asChild variant="outline" className="min-h-11"><Link to="/studio2" search={{ source: previewResult.id }}>存为母版</Link></Button>
+            </div>}
             {android && previewResult && !isGenerating && isCaptionImage(previewResult.imageUrl) &&
               <Button type="button" variant="outline" className="min-h-11" onClick={() => openCaptions(previewResult.id)}>为结果配文</Button>}
             {previewResult && !isGenerating && canCompareWholeBody(previewResult) && <Button type="button" className="min-h-11" variant="outline" onClick={() => setComparisonResult(previewResult, true)}>对比体型</Button>}
@@ -2061,6 +2091,7 @@ function StudioPage() {
                   <summary className="min-h-11 cursor-pointer py-3 text-xs font-medium">更多操作</summary>
                   <div className="grid gap-1.5 pb-2">
                     {showImage && <Button type="button" variant="outline" className="min-h-11" onClick={() => openCaptions(h.id)}>为这张图配文</Button>}
+                    {showImage && <Button type="button" variant="outline" className="min-h-11" onClick={() => setReuseImage(h)}>用作参考图</Button>}
                     {showImage && <Button asChild variant="outline" className="min-h-11"><Link to="/studio2" search={{ source: h.id }}>保存为人物母版</Link></Button>}
                     {showImage && !missingReferences && <Button type="button" variant="outline" className="min-h-11" onClick={() => setComparisonResult(h)}>对比参考</Button>}
                     <Button type="button" variant="ghost" className="min-h-11 text-destructive" onClick={() => removeHistoryItem(h.id)}>删除此记录</Button>
@@ -2095,8 +2126,25 @@ function StudioPage() {
         {generateButton}
       </section>}
 
+      {android && historyPick && <AndroidHistoryImagePicker includeStudio2 onClose={() => setHistoryPick(undefined)}
+        options={history.filter(item => isAndroidLocalImage(item.imageUrl)).map(item => ({
+          id: item.id, createdAt: item.createdAt, label: item.recipeSummary, preview: item.imageUrl, read: async () => item.imageUrl,
+        }))}
+        onPick={(url, item) => { if (putHistoryReference(historyPick, url, item.label)) setHistoryPick(undefined) }} />}
+      {android && reuseImage && <Dialog open onOpenChange={open => { if (!open) setReuseImage(undefined) }}>
+        <DialogContent aria-describedby={undefined}>
+          <DialogTitle>用作参考图</DialogTitle>
+          <div className="flex flex-wrap gap-2">
+            {([['portrait', '人像'], ['costume', '服饰'], ['pose', '姿势'], ['extra', '附加图'], ['wholeBody', '形体基准']] as const)
+              .map(([slot, label]) => <Button key={slot} type="button" variant="outline" onClick={() => {
+                if (putHistoryReference(slot, reuseImage.imageUrl, reuseImage.recipeSummary)) setReuseImage(undefined)
+              }}>{label}</Button>)}
+          </div>
+        </DialogContent>
+      </Dialog>}
       {garmentBase && <AndroidGarmentEdit base={garmentBase} model={apiConfig.providers.gpt.model}
         quality={apiConfig.gptParams.quality} initialOutfit={referencePlan?.outfitText ?? ''}
+        onSaved={(imageUrl, prompt) => addHistory({ imageUrl, prompt, provider: 'gpt', model: apiConfig.providers.gpt.model, recipeSummary: '原图局部换装' })}
         onClose={() => setGarmentBase(undefined)} />}
       <ReferenceComparisonDialog result={comparison?.result ?? null} wholeBody={comparison?.wholeBody} open={comparison !== null} onOpenChange={(open) => !open && setComparison(null)} />
       {/* 生成结果全屏放大灯箱 */}

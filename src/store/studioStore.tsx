@@ -1,3 +1,4 @@
+import { readAndroidHistory, writeAndroidHistory } from '@/lib/androidHistoryRecords'
 import { remoteBackupEntries, startRemoteBackupWorker, wakeRemoteBackups } from '@/lib/androidRemoteBackup'
 import { studioBackupMetadata } from '@/lib/remoteBackupMetadata'
 import { referenceFavoritesKey, type ReferenceFavorite } from '@/lib/androidReferenceFavorites'
@@ -106,7 +107,7 @@ interface StudioContextValue {
   togglePortrait: (item: PortraitItem) => void
   toggleCostume: (item: CostumeItem) => void
   togglePose: (item: PoseItem) => void
-  addExtraImage: (item: Omit<ExtraReferenceImage, 'id'>) => void
+  addExtraImage: (item: Omit<ExtraReferenceImage, 'id'>, asWholeBody?: boolean) => void
   removeExtraImage: (id: string) => void
   updateExtraImageName: (id: string, name: string) => void
   updateExtraImageCrop: (id: string, cropUrl?: string) => void
@@ -125,7 +126,7 @@ interface StudioContextValue {
   updateQwenParams: (patch: Partial<QwenParams>) => void
   updateDoubaoParams: (patch: Partial<DoubaoParams>) => void
   updateComfyUiParams: (patch: Partial<ComfyUiParams>) => void
-  addHistory: (item: Omit<GenerationHistoryItem, 'id' | 'createdAt'>) => void
+  addHistory: (item: Omit<GenerationHistoryItem, 'id' | 'createdAt'>) => Promise<void>
   removeHistoryItem: (id: string) => void
   restoreHistoryForm: (id: string) => 'full' | 'prompt-only'
   captureFormEdit: () => () => boolean
@@ -241,6 +242,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const activeTaskRef = useRef<ActiveTask | null>(null)
   const trackingRef = useRef<AbortController | null>(null)
   const historyRef = useRef(history)
+  const historyIsSplit = useRef(false)
   const importingRef = useRef(false)
   const historyWrites = useRef<Promise<void>>(Promise.resolve())
   const draftWrites = useRef<Promise<void>>(Promise.resolve())
@@ -256,10 +258,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     let active = true
     Promise.all([
       idbRead<RecipeState>(RECIPE_KEY),
-      idbRead<GenerationHistoryItem[]>(HISTORY_KEY),
+      isAndroidStudio() ? readAndroidHistory(HISTORY_KEY) : idbRead<GenerationHistoryItem[]>(HISTORY_KEY).then(rows => ({ rows, split: false })),
       idbRead<ActiveTask | null>(TASK_KEY),
       isAndroidStudio() ? idbRead<AndroidDraftSettings>(ANDROID_DRAFT_SETTINGS_KEY) : undefined,
-    ]).then(([savedRecipe, savedHistory, savedTask, savedDraft]) => {
+    ]).then(([savedRecipe, historyStorage, savedTask, savedDraft]) => {
       if (!active) return
       if (savedRecipe) {
         if (savedRecipe.pose?.useDepth !== undefined) {
@@ -278,6 +280,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           extraImages: Array.isArray(savedRecipe.extraImages) ? savedRecipe.extraImages : [],
         })
       }
+      historyIsSplit.current = historyStorage.split
+      const savedHistory = historyStorage.rows
       if (Array.isArray(savedHistory)) {
         historyRef.current = savedHistory
         setHistory(savedHistory)
@@ -432,7 +436,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     toast.success(remove ? '已移除姿势' : `已选姿势：${item.姿势名称}（${item.角度}${useDepth ? ' · 深度图' : ''}）`)
   }
 
-  const addExtraImage = (item: Omit<ExtraReferenceImage, 'id'>) => {
+  const addExtraImage = (item: Omit<ExtraReferenceImage, 'id'>, asWholeBody = false) => {
     const newImg: ExtraReferenceImage = {
       ...item,
       id: crypto.randomUUID(),
@@ -441,6 +445,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setRecipe((r) => ({
       ...r,
       extraImages: [...(r.extraImages || []), newImg],
+      ...(asWholeBody ? { wholeBodyReferenceId: newImg.id } : {}),
     }))
     toast.success('已添加附加参考图')
   }
@@ -603,7 +608,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     if (importingRef.current) return Promise.reject(new Error('正在导入备份，请稍后修改历史记录'))
     const write = historyWrites.current.catch(() => {}).then(async () => {
       const next = update(historyRef.current)
-      if (entries.length) await idbWriteMany([[HISTORY_KEY, next], ...entries])
+      if (isAndroidStudio()) {
+        await writeAndroidHistory(HISTORY_KEY, historyIsSplit.current ? historyRef.current : undefined, next, entries)
+        historyIsSplit.current = true
+      } else if (entries.length) await idbWriteMany([[HISTORY_KEY, next], ...entries])
       else await idbWrite(HISTORY_KEY, next)
       historyRef.current = next
       setHistory(next)
@@ -612,7 +620,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     return write
   }
   const addHistory = (item: Omit<GenerationHistoryItem, 'id' | 'createdAt'>) => {
-    void persistHistory((current) => [{ ...item, id: crypto.randomUUID(), createdAt: Date.now() }, ...current].slice(0, 30)).catch(() => toast.error('历史记录保存失败'))
+    return persistHistory((current) => [{ ...item, id: crypto.randomUUID(), createdAt: Date.now() }, ...current])
   }
   const removeHistoryItem = (id: string) => {
     void persistHistory((current) => current.filter((x) => x.id !== id)).then(() => toast.success('已删除该条记录')).catch(() => toast.error('删除失败'))
@@ -662,12 +670,16 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     try {
       await historyWrites.current
       await draftWrites.current.catch(() => {})
-      await idbWriteMany([
-        [RECIPE_KEY, nextRecipe], [HISTORY_KEY, nextHistory],
+      const entries: [string, unknown][] = [
+        [RECIPE_KEY, nextRecipe],
         ...(androidDraft ? [[ANDROID_DRAFT_SETTINGS_KEY, androidDraft] as [string, unknown]] : []),
         ...(favorites === undefined ? [] : ANDROID_FAVORITE_SLOTS.map((slot): [string, unknown] =>
           [referenceFavoritesKey(slot), favorites.filter(entry => entry.slot === slot)])),
-      ])
+      ]
+      if (isAndroidStudio()) {
+        await writeAndroidHistory(HISTORY_KEY, historyIsSplit.current ? historyRef.current : undefined, nextHistory, entries)
+        historyIsSplit.current = true
+      } else await idbWriteMany([[HISTORY_KEY, nextHistory], ...entries])
       formEpoch.current++
       historyRef.current = nextHistory
       setHistory(nextHistory)
@@ -724,7 +736,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     }
     const update = (current: GenerationHistoryItem[]) => {
       signal.throwIfAborted()
-      return [item, ...current.filter((x) => x.id !== id)].slice(0, 30)
+      return [item, ...current.filter((x) => x.id !== id)]
     }
     try { await persistHistory(update, entries) }
     catch (failure) {

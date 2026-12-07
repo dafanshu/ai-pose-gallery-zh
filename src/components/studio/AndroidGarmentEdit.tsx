@@ -8,9 +8,9 @@ import {
   compositeGarmentEdit, drawGarmentMask, loadGarmentImage, prepareGarmentEdit, type GarmentStroke,
 } from '@/lib/androidGarmentEdit'
 
-interface Props { base: string; model: string; quality: string; initialOutfit: string; onClose: () => void }
+interface Props { base: string; model: string; quality: string; initialOutfit: string; onSaved?: (imageUrl: string, prompt: string) => Promise<void>; onClose: () => void }
 
-export function AndroidGarmentEdit({ base, model, quality, initialOutfit, onClose }: Props) {
+export function AndroidGarmentEdit({ base, model, quality, initialOutfit, onSaved, onClose }: Props) {
   const [outfit, setOutfit] = useState(initialOutfit)
   const [source, setSource] = useState<HTMLImageElement>()
   const [strokes, setStrokes] = useState<GarmentStroke[]>([])
@@ -82,7 +82,11 @@ export function AndroidGarmentEdit({ base, model, quality, initialOutfit, onClos
         model, quality, size: width + 'x' + height, base: prepared.image, mask: prepared.mask, consent,
         prompt: '在原图不透明衣物的选区内完成指定换装。保持身体位置、比例、动作、手脚接触点、取景与画布不变。新衣服沿原身体自然贴合；输出完整画布，不移动或旋转人物。服饰要求：\n' + outfit.trim(),
       })
-      setResult(compositeGarmentEdit(source, await loadGarmentImage(response.dataUrl), prepared))
+      const edited = compositeGarmentEdit(source, await loadGarmentImage(response.dataUrl), prepared)
+      setResult(edited)
+      try { await onSaved?.(edited, outfit.trim()) } catch {
+        setError('图已生成，但未能保存到本机历史。请检查存储空间，再决定是否导出。')
+      }
       setSplit(50)
       setResultView(true)
     } catch (failure) {
@@ -118,6 +122,7 @@ export function AndroidGarmentEdit({ base, model, quality, initialOutfit, onClos
           {split > 0 && split < 100 && <span className="pointer-events-none absolute inset-y-0 border-l-2 border-white" style={{ left: split + '%' }} />}
         </>}
       </div>
+      {error && <p role="alert" className="select-text whitespace-pre-wrap break-words text-sm text-destructive">{error}</p>}
       {resultView && result ? <div className="space-y-2">
         <label className="flex items-center gap-2 text-sm">仅结果
           <input className="min-h-11 flex-1" aria-label="原图与换装结果对比" type="range" min={0} max={100} value={split} onChange={e => setSplit(Number(e.target.value))} />
@@ -136,8 +141,7 @@ export function AndroidGarmentEdit({ base, model, quality, initialOutfit, onClos
           <input type="checkbox" className="size-5 shrink-0" checked={consent} disabled={busy} onChange={e => setConsent(e.target.checked)} />
           我确认图片中的人物为本人、已授权使用或虚构人物
         </label>
-        <p className="text-xs text-muted-foreground">只在点击生成时向 OpenAI 发送底图、蒙版和款式文字，可能计费。不发送其他参考图，不覆盖底图。结果请手动保存到相册。</p>
-        {error && <p role="alert" className="select-text whitespace-pre-wrap break-words text-sm text-destructive">{error}</p>}
+        <p className="text-xs text-muted-foreground">只在点击生成时向 OpenAI 发送底图、蒙版和款式文字，可能计费。不发送其他参考图，不覆盖底图。结果保存在应用内生成历史，只有主动导出才写入相册。</p>
         <div className="flex flex-wrap gap-2">
           <Button type="button" disabled={!source || !strokes.length || !outfit.trim() || !consent || busy}
             onClick={() => void generate()}>{busy ? '生成并回贴中…' : '生成并回贴'}</Button>

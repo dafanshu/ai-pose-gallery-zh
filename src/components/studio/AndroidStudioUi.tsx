@@ -46,7 +46,7 @@ export function AndroidSaveImage({ dataUrl, name = 'character.png', compact = fa
     title={!canSave ? '仅支持保存本机 PNG 图片' : saved ? '曾保存到相册；可以再次保存' : undefined}
     onClick={() => void save()}>
     {saving ? <LoaderCircleIcon className="size-3.5 animate-spin" /> : saved ? <CheckIcon className="size-3.5" /> : <DownloadIcon className="size-3.5" />}
-    {saving ? '保存中' : !canSave ? '仅存 PNG' : saved ? '已保存 · 再存' : compact ? '存相册' : '保存到相册'}
+    {saving ? '保存中' : !canSave ? '仅存 PNG' : saved ? '已导出 · 再导出' : '导出到相册'}
   </Button>
 }
 
@@ -77,11 +77,11 @@ export function AndroidImageViewer({ imageUrl, open, onOpenChange, albumKey, seq
   </Dialog>
 }
 
-export function AndroidReferenceSlots({ recipe, busy, count, limit, onPick, onFavorites, onClear, onPreview, onPoseView, outfitControls }: {
+export function AndroidReferenceSlots({ recipe, busy, count, limit, onPick, onHistory, onFavorites, onClear, onPreview, onPoseView, outfitControls }: {
   recipe: RecipeState; busy: string | null; count: number; limit: number
   onPoseView?: () => void
   outfitControls?: ReactNode
-  onPick: (slot: ReferenceSlot) => void; onFavorites: (slot: ReferenceSlot) => void; onClear: (slot: ReferenceSlot) => void; onPreview: (url: string) => void
+  onPick: (slot: ReferenceSlot) => void; onHistory?: (slot: ReferenceSlot) => void; onFavorites: (slot: ReferenceSlot) => void; onClear: (slot: ReferenceSlot) => void; onPreview: (url: string) => void
 }) {
   const slots = [
     { slot: 'portrait', label: '人像', item: recipe.portrait, url: recipe.portrait?.原图 || recipe.portrait?.缩略图, name: recipe.portrait?.标题 },
@@ -99,6 +99,9 @@ export function AndroidReferenceSlots({ recipe, busy, count, limit, onPick, onFa
         <Button variant="outline" size="sm" className="mt-1 min-h-11 max-w-full px-2 text-xs" disabled={busy !== null || (!item && count >= limit && !(slot === 'costume' && recipe.outfitMode === 'style-only'))} onClick={() => onPick(slot)}>
           {busy === slot && <LoaderCircleIcon className="size-4 animate-spin" />}{item ? '更换图库素材' : '从图库选择'}
         </Button>
+        {onHistory && <Button type="button" size="sm" variant="outline" className="ml-1 mt-1 min-h-11 px-2 text-xs"
+          disabled={busy !== null || (!item && count >= limit && !(slot === 'costume' && recipe.outfitMode === 'style-only'))}
+          onClick={() => onHistory(slot)}>从生成历史选</Button>}
         <Button type="button" variant="outline" size="sm" aria-label={`${label}收藏`} className="ml-1 mt-1 min-h-11 px-2 text-xs"
           disabled={busy !== null} onClick={() => onFavorites(slot)}><StarIcon className="size-3.5" />收藏</Button>
         {slot === 'pose' && onPoseView && <Button variant="outline" size="sm" className="ml-1 mt-1 min-h-11 px-2 text-xs"

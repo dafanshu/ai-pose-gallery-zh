@@ -1,3 +1,5 @@
+import { isAndroidLocalImage } from '@/lib/androidReferenceFavorites'
+import { AndroidHistoryImagePicker } from '@/components/studio/AndroidHistoryImagePicker'
 import { AndroidHistoryBackupButton } from '@/components/studio/AndroidHistoryBackupButton'
 import { remoteBackupEntries, wakeRemoteBackups } from '@/lib/androidRemoteBackup'
 import { studio2BackupMetadata } from '@/lib/remoteBackupMetadata'
@@ -68,6 +70,7 @@ function Studio2Thumb({ image, label, onOpen }: { image: StoredImage; label: str
 function Studio2Page() {
   const { history, hydrated, bodyPresets, apiConfig } = useStudio()
   const { source } = Route.useSearch()
+  const [historyPick, setHistoryPick] = useState<PickTarget | 'promote'>()
   const navigate = Route.useNavigate()
   const [state, setState] = useState<Studio2State>()
   const latest = useRef<Studio2State>(undefined)
@@ -211,14 +214,14 @@ function Studio2Page() {
   })
   const autoSource = useRef('')
   useEffect(() => {
-    if (!state || !source || autoSource.current === source) return
+    if (!state || !hydrated || !source || autoSource.current === source) return
     autoSource.current = source
     const item = history.find(entry => entry.id === source)
     if (item) void promote(async () => item.imageUrl, item.snapshot?.recipe.bodyProfile, item.id)
     else setError('找不到所选历史图片，请从历史或相册重新选择')
     void navigate({ search: { source: undefined }, replace: true })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source, state, history])
+  }, [source, state, history, hydrated])
 
   const setReferencePhoto = async (target: PickTarget, dataUrl: string) => {
     const image = await stageStudio2Image(dataUrl)
@@ -512,6 +515,7 @@ function Studio2Page() {
         <Button type="button" variant="outline" onClick={() => void pick(key)}>
           {key === 'outfit' && outfitStyleOnly ? '从相册选对照图' : '从相册选参考图'}
         </Button>
+        <Button type="button" variant="outline" onClick={() => setHistoryPick(key)}>从生成历史选</Button>
         {draft[key] && <><div className="w-24">{thumb(draft[key], key === 'outfit' && outfitStyleOnly ? '换装时不发送' : key === 'pose' ? '姿势参考图' : '本次参考')}</div>
           <Button type="button" variant="ghost" onClick={() => {
             if (key === 'outfit') { setOutfitSuggestion(undefined); setOutfitExtractError('') }
@@ -590,16 +594,8 @@ function Studio2Page() {
               setGenerationError(''); setSketchForm({})
             }}>从线稿创建母版</Button>
           </div>
-          <details>
-            <summary className="cursor-pointer text-sm">从原合成台的近期历史创建</summary>
-            <div className="mt-2 grid gap-1">
-              {history.filter(item => /^data:image\/(png|jpeg);base64,/.test(item.imageUrl)).slice(0, 8).map(item =>
-                <Button key={item.id} type="button" variant="outline" disabled={busy}
-                  className="justify-start truncate" onClick={() => void promote(async () => item.imageUrl, item.snapshot?.recipe.bodyProfile, item.id)}>
-                  {new Date(item.createdAt).toLocaleDateString()} · {item.recipeSummary}
-                </Button>)}
-            </div>
-          </details>
+          <Button type="button" variant="outline" disabled={busy || !hydrated}
+            onClick={() => setHistoryPick('promote')}>从生成历史创建母版</Button>
         </details>
       </div>
       {sketchForm && !editor && <fieldset disabled={busy} className="space-y-3 rounded-lg border p-2">
@@ -679,8 +675,12 @@ function Studio2Page() {
         <div className="grid grid-cols-2 gap-2">{editor.sketchCandidate ? <img src={editor.sketchCandidate.master.value} alt="造型母版" className="w-full rounded-md" /> : editor.master && thumb(editor.master, '造型母版')}{editor.identity && editor.identity.id !== editor.sketchCandidate?.master.image.id && thumb(editor.identity, '身份参考')}</div>
         <p className="text-xs text-muted-foreground">造型母版是编辑底图。选了单独的身份图，脸和发型按身份图；同图则保留母版身份。母版衣物遮挡多时，可另选形体基准。</p>
         <div className="flex flex-wrap gap-2">
-          {!editor.sketchCandidate && <Button variant="outline" type="button" onClick={() => void pick('master')}>从相册选造型母版</Button>}
+          {!editor.sketchCandidate && <>
+            <Button variant="outline" type="button" onClick={() => void pick('master')}>从相册选造型母版</Button>
+            <Button variant="outline" type="button" onClick={() => setHistoryPick('master')}>从生成历史选造型母版</Button>
+          </>}
           <Button variant="outline" type="button" onClick={() => void pick('identity')}>从相册选身份图</Button>
+          <Button variant="outline" type="button" onClick={() => setHistoryPick('identity')}>从生成历史选身份图</Button>
           {galleryButton('portrait', 'identity', '从人像库选身份图')}
           {editor.master && <Button variant="outline" type="button" onClick={() => setEditor({ ...editor, identity: editor.master, confirmed: false })}>母版兼作身份图</Button>}
           {editor.sketchCandidate && <Button variant="outline" type="button" onClick={() =>
@@ -691,6 +691,7 @@ function Studio2Page() {
           <p className="text-xs text-muted-foreground">建议使用同一目标人物的自然全身站姿，手臂稍离身体，穿普通不透明、轮廓清楚且不压缩身体的衣服。只参考形体，其他属性仍由各自的图片决定。</p>
           <div className="flex flex-wrap items-start gap-2">
             <Button variant="outline" type="button" onClick={() => void pick('shape')}>从相册选形体基准图</Button>
+            <Button variant="outline" type="button" onClick={() => setHistoryPick('shape')}>从生成历史选形体基准图</Button>
             {editor.shape && <Button variant="ghost" type="button"
               onClick={() => setEditor({ ...editor, shape: undefined, reviewShape: false })}>移除形体基准图</Button>}
           </div>
@@ -741,6 +742,10 @@ function Studio2Page() {
               const target = draft.changes.includes(extra) ? extra : extraKinds.find(k => draft.changes.includes(k))
               if (target) void pick(target)
             }}>从相册选附加图</Button>
+            <Button type="button" variant="outline" className="self-end" onClick={() => {
+              const target = draft.changes.includes(extra) ? extra : extraKinds.find(k => draft.changes.includes(k))
+              if (target) setHistoryPick(target)
+            }}>从生成历史选附加图</Button>
           </div>}
           {draft.extras.map(ref => <div key={ref.kind} className="flex items-center gap-2">
             <div className="w-24">{thumb(ref.image, CHANGES[ref.kind])}</div>
@@ -835,6 +840,25 @@ function Studio2Page() {
       <Button type="button" className="min-h-11 w-full" disabled={busy || !!editor || !!sketchForm || !!visibleSuggestion || !planned.plan || keyStatus !== 'ready'}
         onClick={() => void generate()}>{busy ? '处理中…' : '生成图片'}</Button>
     </section>
+    {historyPick && <AndroidHistoryImagePicker onClose={() => setHistoryPick(undefined)}
+      options={[
+        ...history.filter(item => isAndroidLocalImage(item.imageUrl)).map(item => ({
+          id: item.id, createdAt: item.createdAt, label: item.recipeSummary, preview: item.imageUrl, read: async () => item.imageUrl,
+        })),
+        ...state.history.map(item => ({
+          id: 'studio2:' + item.id, createdAt: item.createdAt, label: '合成台 2 · ' + item.id.slice(0, 8),
+          read: () => readStudio2Image(item.result), readPreview: () => readStudio2Image(item.result, true),
+        })),
+      ].sort((a, b) => b.createdAt - a.createdAt)}
+      onPick={async (url, row) => {
+        const target = historyPick
+        if (target === 'promote') {
+          const regular = history.find(item => item.id === row.id)
+          const fromStudio2 = state.history.find(item => 'studio2:' + item.id === row.id)
+          await promote(async () => url, regular?.snapshot?.recipe.bodyProfile ?? fromStudio2?.version.body, regular?.id ?? fromStudio2?.id)
+        } else await run(() => setReferencePhoto(target, url))
+        if (active.current) setHistoryPick(undefined)
+      }} />}
     {gallery && <AndroidGalleryDialog compactManagement slot={gallery.slot} onClose={() => setGallery(undefined)} onSelect={item => {
       const target = gallery.target
       setGallery(undefined)
