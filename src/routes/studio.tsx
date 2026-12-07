@@ -13,7 +13,7 @@ import type { AndroidGalleryItem } from '@/lib/androidGallery'
 import { AndroidImageOptions, AndroidImageViewer, AndroidReferenceSlots, AndroidSaveImage, isAndroidLocalImage } from '@/components/studio/AndroidStudioUi'
 import { androidStudio, ANDROID_PROVIDERS, ANDROID_REFERENCE_LIMIT, getAndroidProvider, isAndroidStudio } from '@/lib/androidStudio'
 import { androidSampleReferences } from '@/lib/androidSample'
-import { comparisonReferences } from '@/lib/comparisonReferences'
+import { comparisonReferences, wholeBodyComparisonReference } from '@/lib/comparisonReferences'
 import { DoubaoModelPicker } from '@/components/studio/DoubaoModelPicker'
 import { isHarness } from '@/lib/runtime'
 import { ReferenceComparisonDialog } from '@/components/common/ReferenceComparisonDialog'
@@ -164,7 +164,12 @@ function StudioPage() {
     const activeForm = captureFormEdit(), epoch = routeEpoch.current
     return () => activeForm() && routeEpoch.current === epoch
   }, [captureFormEdit])
-  const [comparisonResult, setComparisonResult] = useState<GenerationHistoryItem | null>(null)
+  const [comparison, setComparison] = useState<{ result: GenerationHistoryItem; wholeBody: boolean } | null>(null)
+  const setComparisonResult = (result: GenerationHistoryItem, wholeBody = false) => setComparison({ result, wholeBody })
+  const canCompareWholeBody = (result: GenerationHistoryItem) => {
+    const reference = wholeBodyComparisonReference(result)
+    return Boolean(reference && (!android || (isAndroidLocalImage(result.imageUrl) && isAndroidLocalImage(reference.url))))
+  }
   const [historyOpen, setHistoryOpen] = useState(false)
   const [historyPage, setHistoryPage] = useState(0)
   const captionSource = useRef(history)
@@ -1020,16 +1025,21 @@ function StudioPage() {
                   {extraImages.map((img, idx) => {
                     const submitted = sentExtras.get(idx)
                     const selectedWholeBody = submitted?.wholeBody === true
+                    const attachmentUrl = android ? submitted?.url ?? img.cropUrl ?? img.url : img.url
+                    const attachmentViewable = Boolean(attachmentUrl) && (!android || isAndroidLocalImage(attachmentUrl))
                     return <div
                       key={img.id}
                       className="min-w-0 rounded-xl border border-border/60 bg-background p-1.5"
                     >
                       <div className="flex items-center gap-2">
-                      {!android || isAndroidLocalImage(img.url) ? <img
-                        src={android ? submitted?.url ?? img.cropUrl ?? img.url : img.url}
-                        alt={img.name}
-                        className="h-11 w-9 shrink-0 rounded-lg object-cover"
-                      /> : <span className="w-12 text-[10px] text-muted-foreground">图片不在本机</span>}
+                      {attachmentViewable ? <button
+                        type="button"
+                        aria-label={`预览附加图：${img.name || idx + 1}`}
+                        onClick={() => setZoomImageUrl(attachmentUrl)}
+                        className="flex size-11 shrink-0 cursor-zoom-in items-center justify-center rounded-lg focus-visible:outline-2 focus-visible:outline-ring"
+                      >
+                        <img src={attachmentUrl} alt="" className="h-11 w-9 rounded-lg object-cover" />
+                      </button> : <span className="w-12 text-[10px] text-muted-foreground">图片不在本机</span>}
                       <div className="min-w-0 flex-1">
                         <div className="text-[10px] text-muted-foreground">{android
                           ? submitted ? `附加参考 · 图${submitted.index}${selectedWholeBody ? ' · 整图体型基准' : img.cropUrl ? ' · 局部' : ''}${submitted.poseAuthorized ? ' · 姿势与取景' : ''}` : '附加参考 · 本次不发送' : `附图 #${idx + 1}`}</div>
@@ -1872,6 +1882,7 @@ function StudioPage() {
           >
             {android && previewResult && !isGenerating && isCaptionImage(previewResult.imageUrl) &&
               <Button type="button" variant="outline" className="min-h-11" onClick={() => openCaptions(previewResult.id)}>为结果配文</Button>}
+            {previewResult && !isGenerating && canCompareWholeBody(previewResult) && <Button type="button" className="min-h-11" variant="outline" onClick={() => setComparisonResult(previewResult, true)}>对比体型</Button>}
             {previewResult && !isGenerating && canComparePreview && <Button className="min-h-11" variant="outline" onClick={() => setComparisonResult(previewResult)}>对比参考</Button>}
             <div className={`relative flex items-center justify-center overflow-hidden rounded-2xl bg-background p-4 ${android && !displayPreviewUrl && !isGenerating && !generationError ? "min-h-28" : "min-h-[340px] sm:min-h-[460px]"}`}>
               {isGenerating ? (
@@ -2020,6 +2031,7 @@ function StudioPage() {
                 {!restoreNotice && missingReferences && <p className="text-[11px] text-muted-foreground">可还原表单，缺失参考图需从图库或附加参考图重选</p>}
                 {android && showImage && <AndroidHistoryBackupButton source="studio" id={h.id} className="min-h-11 w-full"
                   readOriginal={async () => h.imageUrl} build={version => studioBackupMetadata(h, version)} />}
+                {showImage && canCompareWholeBody(h) && <Button type="button" variant="outline" className="min-h-11 w-full" onClick={() => setComparisonResult(h, true)}>对比体型</Button>}
                 {!android && showImage && !missingReferences && <Button variant="outline" className="min-h-11 w-full" onClick={() => setComparisonResult(h)}>对比参考</Button>}
                 <div className={android ? 'grid grid-cols-1 gap-1.5' : 'grid grid-cols-2 gap-1.5'}>
                   <button
@@ -2076,7 +2088,7 @@ function StudioPage() {
         {generateButton}
       </section>}
 
-      <ReferenceComparisonDialog result={comparisonResult} open={comparisonResult !== null} onOpenChange={(open) => !open && setComparisonResult(null)} />
+      <ReferenceComparisonDialog result={comparison?.result ?? null} wholeBody={comparison?.wholeBody} open={comparison !== null} onOpenChange={(open) => !open && setComparison(null)} />
       {/* 生成结果全屏放大灯箱 */}
       {android ? <AndroidImageViewer albumKey={androidAlbumKey(zoomHistoryItem)}
         imageUrl={zoomHistoryItem?.imageUrl ?? zoomImageUrl ?? ''}

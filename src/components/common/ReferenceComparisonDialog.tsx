@@ -1,16 +1,16 @@
 import { useEffect, useEffectEvent, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from 'react'
-import { MinusIcon, PlusIcon, RotateCcwIcon, XIcon } from 'lucide-react'
+import { ChevronsLeftRightIcon, MinusIcon, PlusIcon, RotateCcwIcon, XIcon } from 'lucide-react'
 import { Dialog as DialogPrimitive } from 'radix-ui'
 import { Button } from '@/components/ui/button'
-import { comparisonReferences } from '@/lib/comparisonReferences'
+import { comparisonReferences, wholeBodyComparisonReference } from '@/lib/comparisonReferences'
 import type { GenerationHistoryItem } from '@/types/gallery'
 
-interface Props { result: GenerationHistoryItem | null; open: boolean; onOpenChange: (open: boolean) => void }
+interface Props { result: GenerationHistoryItem | null; wholeBody?: boolean; open: boolean; onOpenChange: (open: boolean) => void }
 interface View { zoom: number; x: number; y: number }
 interface Dimensions { width: number; height: number }
 const initialView: View = { zoom: 1, x: 0, y: 0 }
 
-export function ReferenceComparisonDialog({ result, open, onOpenChange }: Props) {
+export function ReferenceComparisonDialog({ result, wholeBody = false, open, onOpenChange }: Props) {
   const returnFocus = useRef<HTMLElement | null>(null)
   return <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
     <DialogPrimitive.Portal>
@@ -20,20 +20,21 @@ export function ReferenceComparisonDialog({ result, open, onOpenChange }: Props)
         onCloseAutoFocus={(event) => { if (returnFocus.current?.isConnected) { event.preventDefault(); returnFocus.current.focus() } }}
         className="fixed top-1/2 left-1/2 z-[101] flex h-[94dvh] w-[96vw] max-w-6xl -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-xl bg-background p-3 text-foreground shadow-xl outline-none sm:p-4">
         <div className="flex shrink-0 items-center gap-2">
-          <DialogPrimitive.Title className="mr-auto text-lg font-semibold">对比参考</DialogPrimitive.Title>
+          <DialogPrimitive.Title className="mr-auto text-lg font-semibold">{wholeBody ? '体型对比' : '对比参考'}</DialogPrimitive.Title>
           <DialogPrimitive.Close asChild><Button variant="ghost" className="min-h-11 min-w-11" aria-label="关闭参考对比"><XIcon className="size-4" /></Button></DialogPrimitive.Close>
         </div>
-        <DialogPrimitive.Description className="shrink-0 text-xs text-muted-foreground">参考来自这次生成保存的提交快照。两图共同缩放与移动，按原比例显示。</DialogPrimitive.Description>
-        {result && <ComparisonContent key={result.id} result={result} />}
+        <DialogPrimitive.Description className="shrink-0 text-xs text-muted-foreground">{wholeBody ? '左右拖动分隔线。两图不拉伸、不裁切；姿势或取景不同，轮廓不一定能对齐。' : '参考来自这次生成保存的提交快照。两图共同缩放与移动，按原比例显示。'}</DialogPrimitive.Description>
+        {result && <ComparisonContent key={`${result.id}:${wholeBody}`} result={result} wholeBody={wholeBody} />}
       </DialogPrimitive.Content>
     </DialogPrimitive.Portal>
   </DialogPrimitive.Root>
 }
 
-function ComparisonContent({ result }: { result: GenerationHistoryItem }) {
-  const refs = comparisonReferences(result)
+function ComparisonContent({ result, wholeBody }: { result: GenerationHistoryItem; wholeBody: boolean }) {
+  const bodyRef = wholeBody ? wholeBodyComparisonReference(result) : undefined
+  const refs = wholeBody ? (bodyRef ? [bodyRef] : []) : comparisonReferences(result)
   const [selected, setSelected] = useState(refs[0]?.id || '')
-  const [mode, setMode] = useState<'side' | 'slider'>('side')
+  const [mode, setMode] = useState<'side' | 'slider'>(wholeBody ? 'slider' : 'side')
   const [split, setSplit] = useState(50)
   const [requestedView, setView] = useState<View>(initialView)
   const [natural, setNatural] = useState<Record<string, Dimensions>>({})
@@ -73,7 +74,7 @@ function ComparisonContent({ result }: { result: GenerationHistoryItem }) {
   </div>
   const gestureProps = { view, update, zoomAt }
   return <>
-    {reference ? <div className="flex shrink-0 flex-wrap items-center gap-2">
+    {reference && !wholeBody && <div className="flex shrink-0 flex-wrap items-center gap-2">
       <label className="flex min-w-0 flex-1 items-center gap-2 text-sm">选择参考
         <select aria-label="选择本次生成的参考" value={reference.id} onChange={(e) => { setSelected(e.target.value); update(initialView) }} className="min-h-11 min-w-0 flex-1 rounded-md border bg-background px-2">
           {refs.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
@@ -83,15 +84,16 @@ function ComparisonContent({ result }: { result: GenerationHistoryItem }) {
         <Button variant={mode === 'side' ? 'default' : 'outline'} className="min-h-11" aria-pressed={mode === 'side'} onClick={() => setMode('side')}>并排</Button>
         <Button variant={mode === 'slider' ? 'default' : 'outline'} className="min-h-11" aria-pressed={mode === 'slider'} onClick={() => setMode('slider')}>滑杆</Button>
       </div>
-    </div> : <p role="status" className="shrink-0 rounded-lg bg-muted p-3 text-sm">{result.snapshot ? '这条提交快照没有可用的参考图。' : '这条旧记录没有生成快照，无法确定当时的参考图。'}仍可查看生成结果。</p>}
+    </div>}
+    {!reference && <p role="status" className="shrink-0 rounded-lg bg-muted p-3 text-sm">{result.snapshot ? '这条提交快照没有可用的参考图。' : '这条旧记录没有生成快照，无法确定当时的参考图。'}仍可查看生成结果。</p>}
     {controls}
     {reference && mode === 'slider' ? <ComparisonSurface {...gestureProps} onSize={(size) => paneSize('slider', size)} label="滑杆对比" className="min-h-0 flex-1">
       <ComparisonImage key={`result:${result.imageUrl}`} url={result.imageUrl} label="生成结果" transform={transform} onSize={(size) => imageSize(result.imageUrl, size)} />
       <div className="absolute inset-0 bg-muted" style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }}>
         <ComparisonImage key={reference.url} url={reference.url} label={reference.label} transform={transform} onSize={(size) => imageSize(reference.url, size)} />
       </div>
-      <div className="pointer-events-none absolute inset-y-0 w-0.5 bg-primary shadow" style={{ left: `${split}%` }} />
-      <div className="pointer-events-none absolute inset-x-2 top-2 flex justify-between text-xs"><span className="rounded bg-background/90 px-2 py-1">参考图</span><span className="rounded bg-background/90 px-2 py-1">生成结果</span></div>
+      <ComparisonHandle split={split} onSplit={setSplit} />
+      <div className="pointer-events-none absolute inset-x-2 top-2 flex justify-between text-xs"><span className="rounded bg-background/90 px-2 py-1">{wholeBody ? '整图体型参考' : '参考图'}</span><span className="rounded bg-background/90 px-2 py-1">生成结果</span></div>
     </ComparisonSurface> : <div className={`grid min-h-0 flex-1 gap-2 ${reference ? 'grid-rows-2 md:grid-cols-2 md:grid-rows-1' : 'grid-cols-1'}`}>
       {reference && <ComparisonSurface {...gestureProps} onSize={(size) => paneSize('reference', size)} label={reference.label}><ComparisonImage key={reference.url} url={reference.url} label={reference.label} transform={transform} onSize={(size) => imageSize(reference.url, size)} /><PaneLabel label={reference.label} /></ComparisonSurface>}
       <ComparisonSurface {...gestureProps} onSize={(size) => paneSize('result', size)} label="生成结果"><ComparisonImage key={result.imageUrl} url={result.imageUrl} label="生成结果" transform={transform} onSize={(size) => imageSize(result.imageUrl, size)} /><PaneLabel label="生成结果" /></ComparisonSurface>
@@ -99,6 +101,32 @@ function ComparisonContent({ result }: { result: GenerationHistoryItem }) {
     {reference && mode === 'slider' && <label className="flex shrink-0 items-center gap-3 text-sm">参考占比<input type="range" min={0} max={100} value={split} aria-label="参考图显示比例" aria-valuetext={`${split}% 参考图`} onChange={(e) => setSplit(Number(e.target.value))} className="h-11 min-w-0 flex-1 accent-primary" /><span className="w-10 tabular-nums">{split}%</span></label>}
     <p className="shrink-0 text-center text-xs text-muted-foreground">滚轮或双指共同缩放 · 放大后拖动 · 加减键缩放、方向键移动、0 键复位</p>
   </>
+}
+
+function ComparisonHandle({ split, onSplit }: { split: number; onSplit: (value: number) => void }) {
+  const drag = useRef<{ pointerId: number; origin: number; startX: number; width: number } | null>(null)
+  return <div aria-hidden="true" data-compare-handle className="absolute inset-y-0 flex w-11 -translate-x-1/2 touch-none cursor-ew-resize items-center justify-center"
+    style={{ left: `${split}%` }}
+    onPointerDown={(e) => {
+      if (e.button !== 0 || drag.current) return
+      e.stopPropagation()
+      const width = e.currentTarget.parentElement?.getBoundingClientRect().width
+      if (!width) return
+      drag.current = { pointerId: e.pointerId, origin: split, startX: e.clientX, width }
+      e.currentTarget.setPointerCapture(e.pointerId)
+    }}
+    onPointerMove={(e) => {
+      const start = drag.current
+      if (!start || start.pointerId !== e.pointerId) return
+      e.stopPropagation()
+      onSplit(Math.round(Math.max(0, Math.min(100, start.origin + (e.clientX - start.startX) / start.width * 100))))
+    }}
+    onLostPointerCapture={(e) => { if (drag.current?.pointerId === e.pointerId) drag.current = null }}>
+    <div className="pointer-events-none absolute inset-y-0 w-0.5 bg-white shadow-[0_0_4px_#000]" />
+    <div className="pointer-events-none z-10 flex size-10 items-center justify-center rounded-full border bg-background text-foreground shadow">
+      <ChevronsLeftRightIcon className="size-5" />
+    </div>
+  </div>
 }
 
 function PaneLabel({ label }: { label: string }) { return <span className="pointer-events-none absolute top-2 left-2 max-w-[calc(100%-1rem)] truncate rounded bg-background/90 px-2 py-1 text-xs">{label}</span> }

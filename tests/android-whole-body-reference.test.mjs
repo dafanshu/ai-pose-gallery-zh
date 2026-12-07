@@ -7,7 +7,7 @@ import { buildAndroidStudioPrompt } from '../src/services/aiGenerator.ts'
 import { uploadedReferences } from '../src/lib/recipeImages.ts'
 import { serializeAndroidBackup, parseAndroidBackup, androidBackupPreferences } from '../src/lib/androidBackup.ts'
 import { prepareHistoryRestore, snapshotGeneration } from '../src/lib/generationSnapshot.ts'
-import { comparisonReferences } from '../src/lib/comparisonReferences.ts'
+import { comparisonReferences, wholeBodyComparisonReference } from '../src/lib/comparisonReferences.ts'
 import { DEFAULT_API_CONFIG } from '../src/store/apiConfig.ts'
 
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aJm0AAAAASUVORK5CYII=','base64')
@@ -143,4 +143,17 @@ test('outfit mode and confirmed text survive history and local backup, but compa
   const decoded = parseAndroidBackup(new TextDecoder().decode(serializeAndroidBackup(b)))
   assert.equal(promptFor(decoded.recipe), prompt)
   assert.equal(decoded.history[0].snapshot.recipe.outfitStyle, '水洗蓝直筒裤')
+})
+
+test('body comparison requires a confirmed submitted whole-body image and never falls back to a crop', async () => {
+  const snapshot = await snapshotGeneration(recipe, config, promptFor(), null)
+  const row = { imageUrl: img('result'), snapshot }
+  assert.equal(wholeBodyComparisonReference({ imageUrl: row.imageUrl }), undefined)
+  assert.equal(wholeBodyComparisonReference(row), undefined)
+  assert.equal(wholeBodyComparisonReference({ ...row, snapshot: { ...snapshot, submittedExtraOffsets: [0] } }), undefined)
+  row.snapshot.submittedExtraOffsets = [1]
+  assert.deepEqual(wholeBodyComparisonReference(row), { id: 'extra:1', label: '整图体型参考', url: whole.url })
+  assert.equal(wholeBodyComparisonReference({ ...row, snapshot: { ...snapshot, recipe: { ...snapshot.recipe, wholeBodyReferenceId: 'missing' } } }), undefined)
+  const missingOriginal = { ...whole, url: '' }
+  assert.equal(wholeBodyComparisonReference({ ...row, snapshot: { ...snapshot, recipe: { ...snapshot.recipe, extraImages: [local, missingOriginal] } } }), undefined)
 })

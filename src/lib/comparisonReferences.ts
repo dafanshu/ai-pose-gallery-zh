@@ -4,6 +4,18 @@ import { poseImagePath, referenceImageUrl } from './recipeImages'
 
 export interface ComparisonReference { id: string; label: string; url: string }
 
+/** A body comparison must use the original image actually sent, not its crop or another slot. */
+export function wholeBodyComparisonReference(result: GenerationHistoryItem): ComparisonReference | undefined {
+  const snapshot = result.snapshot
+  const id = snapshot?.recipe.wholeBodyReferenceId
+  if (!id || !snapshot?.submittedExtraOffsets) return
+  const offset = snapshot.recipe.extraImages?.findIndex(image => image.id === id) ?? -1
+  if (offset < 0 || !snapshot.submittedExtraOffsets.includes(offset)) return
+  const image = snapshot.recipe.extraImages?.[offset]
+  if (!image?.url) return
+  return { id: `extra:${offset}`, label: '整图体型参考', url: referenceImageUrl(image.url) }
+}
+
 /** Only the submitted record supplies references; never consult the current editor. */
 export function comparisonReferences(result: GenerationHistoryItem): ComparisonReference[] {
   const snapshot = result.snapshot
