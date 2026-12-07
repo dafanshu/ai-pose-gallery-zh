@@ -1,3 +1,4 @@
+import { StudioResultActions } from '@/components/studio/StudioResultActions'
 import { createFileRoute, Link, useBlocker } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { AndroidImageViewer, AndroidSaveImage } from '@/components/studio/AndroidStudioUi'
@@ -231,7 +232,10 @@ function Studio3Page() {
         <h2 className="text-sm font-semibold">最近一次结果 · {latest.assetName} V{latest.version} · {studio3PromptLabel(latest.snapshot?.promptVersion)}</h2>
         {archiveTarget(archiveAssets, latest) && <Button type="button" variant="outline" className="min-h-11"
           disabled={busy || archiving} onClick={() => openArchive(latest)}>收录到角色档案</Button>}
-        <AndroidSaveImage key={latest.id} dataUrl={image.url ?? ''} name={`turnaround-${latest.createdAt}.png`} albumKey={`studio3:${latest.id}`} />
+        <StudioResultActions subject={latest.assetName}>{() => <>
+          <Button type="button" variant="outline" onClick={() => copyPrompt(latest.prompt)}>复制提示词</Button>
+          <AndroidSaveImage key={latest.id} dataUrl={image.url ?? ''} name={`turnaround-${latest.createdAt}.png`} albumKey={`studio3:${latest.id}`} />
+        </>}</StudioResultActions>
       </div>
       <button type="button" className="block w-full rounded border p-1" aria-label="放大查看三视图" onClick={() => setPreviewId(latest.id)}>
         {image.url ? <img className="mx-auto max-h-[65dvh] w-full object-contain" src={image.url} alt="角色三视图，从左到右为正面、左侧面、背面" />
@@ -245,36 +249,40 @@ function Studio3Page() {
       {historyError ? <p role="alert" className="text-sm text-destructive">{historyError}</p>
         : !historyReady ? <p role="status" className="text-sm">正在读取本机历史…</p>
         : !history.length && <p className="text-sm text-muted-foreground">暂无生成记录。</p>}
-      {historyOpen && history.slice(0, historyLimit).map(item => <article key={item.id} className="space-y-2 rounded-lg border p-2">
-        <p className="break-words text-sm">{item.assetName} · V{item.version} · {studio3PromptLabel(item.snapshot?.promptVersion)} · {new Date(item.createdAt).toLocaleString()}</p>
-        <p className="text-xs text-muted-foreground">{item.snapshot ? `${getAndroidProvider(item.snapshot.provider)?.name ?? item.snapshot.provider} · ${item.snapshot.model}` : '旧版结果 · 未记录模型'}</p>
-        <HistoryThumbnail id={item.id} onOpen={() => setPreviewId(item.id)} />
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="outline" disabled={busy || loading} onClick={() => restore(item)}>还原当时表单</Button>
-          {archiveTarget(archiveAssets, item) && <Button type="button" variant="outline" className="min-h-11"
-            disabled={busy || archiving} onClick={() => openArchive(item)}>收录到角色档案</Button>}
-          <AndroidHistoryBackupButton source="studio3" id={item.id} disabled={busy} readOriginal={async () => (await readStudio3HistoryImage(item.id)) ?? ''}
-            build={code => studio3BackupMetadata(item, code)} />
-          <Button type="button" variant="outline" onClick={() => copyPrompt(item.prompt)}>复制提示词</Button>
-          <AlertDialog>
-            <AlertDialogTrigger asChild><Button type="button" variant="outline" disabled={busy} className="min-h-11 text-destructive">删除</Button></AlertDialogTrigger>
-            <AlertDialogContent>
-              <AlertDialogHeader>
-                <AlertDialogTitle>删除这条生成记录？</AlertDialogTitle>
-                <AlertDialogDescription>只移除合成台 3 的本机记录，不影响人物母版、相册、已提交的备份任务或远端备份。</AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogCancel className="min-h-11">取消</AlertDialogCancel>
-                <AlertDialogAction variant="destructive" className="min-h-11" disabled={busy} onClick={() => void remove(item.id)}>确认删除</AlertDialogAction>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
+      {historyOpen && history.slice(0, historyLimit).map(item => <article key={item.id} className="flex min-w-0 items-start gap-3 rounded-lg border p-2">
+        <div className="w-28 min-w-0"><HistoryThumbnail id={item.id} onOpen={() => setPreviewId(item.id)} /></div>
+        <div className="min-w-0 flex-1 space-y-1 break-words">
+          <p className="break-words text-sm">{item.assetName} · V{item.version} · {studio3PromptLabel(item.snapshot?.promptVersion)} · {new Date(item.createdAt).toLocaleString()}</p>
+          <p className="text-xs text-muted-foreground">{item.snapshot ? `${getAndroidProvider(item.snapshot.provider)?.name ?? item.snapshot.provider} · ${item.snapshot.model}` : '旧版结果 · 未记录模型'}</p>
+          <StudioResultActions subject={item.assetName}>{close => <>
+            <Button type="button" variant="outline" disabled={busy || loading} onClick={() => close(() => restore(item))}>还原当时表单</Button>
+            {archiveTarget(archiveAssets, item) && <Button type="button" variant="outline" className="min-h-11"
+              disabled={busy || archiving} onClick={() => { close(); openArchive(item) }}>收录到角色档案</Button>}
+            <AndroidHistoryBackupButton source="studio3" id={item.id} disabled={busy} readOriginal={async () => (await readStudio3HistoryImage(item.id)) ?? ''}
+              build={code => studio3BackupMetadata(item, code)} />
+            <Button type="button" variant="outline" onClick={() => copyPrompt(item.prompt)}>复制提示词</Button>
+            <details className="text-xs">
+              <summary className="cursor-pointer">查看当时的表单和提示词</summary>
+              <p className="mt-2 text-muted-foreground">母版：{item.assetName} V{item.version}{item.snapshot ? ` · ${item.snapshot.model} · ${item.snapshot.size} · 质量 ${item.snapshot.quality}` : ' · 旧版未记录生成参数'}</p>
+              <pre className="mt-2 whitespace-pre-wrap break-words select-text">{item.prompt}</pre>
+            </details>
+            <div className="mt-1 grid border-t pt-2">
+              <AlertDialog>
+                <AlertDialogTrigger asChild><Button type="button" variant="outline" disabled={busy} className="min-h-11 text-destructive">删除</Button></AlertDialogTrigger>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>删除这条生成记录？</AlertDialogTitle>
+                    <AlertDialogDescription>只移除合成台 3 的本机记录，不影响人物母版、相册、已提交的备份任务或远端备份。</AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel className="min-h-11">取消</AlertDialogCancel>
+                    <AlertDialogAction variant="destructive" className="min-h-11" disabled={busy} onClick={() => { close(); void remove(item.id) }}>确认删除</AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+            </div>
+          </>}</StudioResultActions>
         </div>
-        <details className="text-xs">
-          <summary className="cursor-pointer">查看当时的表单和提示词</summary>
-          <p className="mt-2 text-muted-foreground">母版：{item.assetName} V{item.version}{item.snapshot ? ` · ${item.snapshot.model} · ${item.snapshot.size} · 质量 ${item.snapshot.quality}` : ' · 旧版未记录生成参数'}</p>
-          <pre className="mt-2 whitespace-pre-wrap break-words select-text">{item.prompt}</pre>
-        </details>
       </article>)}
       {historyOpen && history.length > historyLimit && <Button type="button" variant="outline" onClick={() => setHistoryLimit(count => count + 6)}>加载更多</Button>}
     </details>
@@ -308,7 +316,7 @@ function Studio3Page() {
     </AlertDialog>}
     {preview && <AndroidImageViewer imageUrl={previewImage.url ?? ''} open onOpenChange={open => { if (!open) setPreviewId(undefined) }}
       loadStatus={previewImage.failed ? '无法读取本机原图' : previewImage.url ? undefined : '正在读取本机原图…'}
-      albumKey={`studio3:${preview.id}`} sequence={{ index: previewIndex, count: results.length,
+      compactActions albumKey={`studio3:${preview.id}`} sequence={{ index: previewIndex, count: results.length,
         onStep: direction => { const next = results[previewIndex + direction]; if (next) setPreviewId(next.id) },
         onCopy: () => copyPrompt(preview.prompt) }} />}
     <details className="rounded-lg border p-3 text-sm">

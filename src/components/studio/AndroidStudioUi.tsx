@@ -1,3 +1,4 @@
+import { StudioResultActions } from '@/components/studio/StudioResultActions'
 import { type ReactNode, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { CheckIcon, DownloadIcon, ImagePlusIcon, LoaderCircleIcon, StarIcon, XIcon } from 'lucide-react'
 import { Dialog, DialogClose, DialogContent, DialogTitle } from '@/components/ui/dialog'
@@ -50,16 +51,22 @@ export function AndroidSaveImage({ dataUrl, name = 'character.png', compact = fa
   </Button>
 }
 
-export function AndroidImageViewer({ imageUrl, open, onOpenChange, albumKey, sequence, loadStatus }: {
+export function AndroidImageViewer({ imageUrl, open, onOpenChange, albumKey, sequence, loadStatus, compactActions, primaryAction }: {
   imageUrl: string; open: boolean; onOpenChange: (open: boolean) => void; albumKey?: string
   sequence?: { index: number; count: number; onStep: (direction: -1 | 1) => void; onCopy?: () => void; onContinue?: () => void; label?: string; groupLabel?: string }
   loadStatus?: string
+  compactActions?: boolean
+  primaryAction?: ReactNode
 }) {
   return <Dialog open={open} onOpenChange={onOpenChange}>
     <DialogContent aria-describedby={undefined} showCloseButton={false} className="flex h-[90dvh] w-[96vw] max-w-none flex-col gap-3 p-3 sm:max-w-6xl">
       <div className="flex flex-wrap items-center gap-2">
         <DialogTitle className="mr-auto">图片预览</DialogTitle>
-        <AndroidSaveImage key={albumKey} dataUrl={imageUrl} albumKey={albumKey} />
+        {primaryAction}
+        {compactActions ? <StudioResultActions subject={sequence?.label ?? '当前预览图片'}>{() => <>
+          {sequence?.onCopy && <Button type="button" variant="outline" onClick={sequence.onCopy}>复制提示词</Button>}
+          <AndroidSaveImage key={albumKey} dataUrl={imageUrl} albumKey={albumKey} />
+        </>}</StudioResultActions> : <AndroidSaveImage key={albumKey} dataUrl={imageUrl} albumKey={albumKey} />}
         <DialogClose asChild><Button variant="ghost" size="icon" className="min-h-11 min-w-11" aria-label="关闭图片预览"><XIcon className="size-4" /></Button></DialogClose>
       </div>
       {sequence && <div className="flex shrink-0 flex-wrap items-center justify-center gap-2" aria-label={sequence.groupLabel ?? "历史图片切换"}>
@@ -68,7 +75,7 @@ export function AndroidImageViewer({ imageUrl, open, onOpenChange, albumKey, seq
         <span className="text-sm tabular-nums" aria-live="polite">{sequence.label && sequence.label + ' · '}{sequence.index + 1} / {sequence.count}</span>
         <Button type="button" size="sm" variant="outline" className="min-h-11"
           disabled={sequence.index >= sequence.count - 1} onClick={() => sequence.onStep(1)}>下一张</Button>
-        {sequence.onCopy && <Button type="button" size="sm" variant="outline" className="min-h-11" onClick={sequence.onCopy}>复制提示词</Button>}
+        {!compactActions && sequence.onCopy && <Button type="button" size="sm" variant="outline" className="min-h-11" onClick={sequence.onCopy}>复制提示词</Button>}
         {sequence.onContinue && <Button type="button" size="sm" className="min-h-11" onClick={sequence.onContinue}>继续拍摄</Button>}
       </div>}
       {loadStatus ? <p role="status" className="flex flex-1 items-center justify-center text-sm text-muted-foreground">{loadStatus}</p>

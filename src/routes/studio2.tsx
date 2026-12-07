@@ -1,3 +1,4 @@
+import { StudioResultActions } from '@/components/studio/StudioResultActions'
 import { isAndroidLocalImage } from '@/lib/androidReferenceFavorites'
 import { AndroidHistoryImagePicker } from '@/components/studio/AndroidHistoryImagePicker'
 import { AndroidHistoryBackupButton } from '@/components/studio/AndroidHistoryBackupButton'
@@ -787,41 +788,45 @@ function Studio2Page() {
     <details className={panel}>
       <summary className="cursor-pointer font-semibold">合成台 2 的生成历史（{state.history.length}）</summary>
       {state.history.length === 0 && <p className="text-sm text-muted-foreground">暂无生成记录。</p>}
-      {state.history.slice(0, historyLimit).map(item => <article key={item.id} className="space-y-2 rounded-lg border p-2">
-        <p className="text-sm">{item.assetName} · v{item.version.number} · {new Date(item.createdAt).toLocaleString()}</p>
-        <p className="text-xs text-muted-foreground">{getAndroidProvider(item.draft.provider ?? 'gpt')?.name} · {item.draft.model}</p>
+      {state.history.slice(0, historyLimit).map(item => <article key={item.id} className="flex min-w-0 items-start gap-3 rounded-lg border p-2">
         <div className="w-28">{thumb(item.result, '生成结果', () => showHistory(item.id))}</div>
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" disabled={busy} variant="outline" onClick={() => { setOutfitSuggestion(undefined); setOutfitExtractError(''); saveDraft(restoreStudio2Draft(item)); window.scrollTo({ top: 0 }) }}>还原当时表单</Button>
-          <AndroidHistoryBackupButton source="studio2" id={item.id} disabled={busy}
-            readOriginal={() => readStudio2Image(item.result)} build={version => studio2BackupMetadata(item, version)} />
-          <Button type="button" variant="outline" onClick={() => copyPrompt(item.prompt)}>复制提示词</Button>
-          <Button type="button" disabled={busy} variant="outline" onClick={() => void promote(() => readStudio2Image(item.result), item.version.body, item.id)}>保存为人物母版</Button>
-          <Button type="button" disabled={busy} variant="outline" onClick={() => void run(async () => {
-            const base = await readStudio2Image(item.result)
-            if (active.current) setHeadBase(base)
-          })}>更换头部</Button>
-          <AlertDialog>
-            <AlertDialogTrigger asChild>
-              <Button type="button" variant="outline" disabled={busy} className="min-h-11 text-destructive">删除</Button>
-            </AlertDialogTrigger>
-            <AlertDialogContent>
-              <AlertDialogHeader>
-                <AlertDialogTitle>删除这条生成记录？</AlertDialogTitle>
-                <AlertDialogDescription>只从合成台 2 的本机历史移除这条记录，不影响人物母版、相册或远端备份。</AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogCancel className="min-h-11">取消</AlertDialogCancel>
-                <AlertDialogAction variant="destructive" className="min-h-11" disabled={busy} onClick={() => void deleteHistory(item.id)}>确认删除</AlertDialogAction>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
+        <div className="min-w-0 flex-1 space-y-1 break-words">
+          <p className="text-sm">{item.assetName} · v{item.version.number} · {new Date(item.createdAt).toLocaleString()}</p>
+          <p className="text-xs text-muted-foreground">{getAndroidProvider(item.draft.provider ?? 'gpt')?.name} · {item.draft.model}</p>
+          <StudioResultActions subject={item.assetName}>{close => <>
+            <Button type="button" disabled={busy} variant="outline" onClick={() => close(() => { setOutfitSuggestion(undefined); setOutfitExtractError(''); saveDraft(restoreStudio2Draft(item)); window.scrollTo({ top: 0 }) })}>还原当时表单</Button>
+            <AndroidHistoryBackupButton source="studio2" id={item.id} disabled={busy}
+              readOriginal={() => readStudio2Image(item.result)} build={version => studio2BackupMetadata(item, version)} />
+            <Button type="button" variant="outline" onClick={() => copyPrompt(item.prompt)}>复制提示词</Button>
+            <Button type="button" disabled={busy} variant="outline" onClick={() => { close(); void promote(() => readStudio2Image(item.result), item.version.body, item.id) }}>保存为人物母版</Button>
+            <Button type="button" disabled={busy} variant="outline" onClick={() => { close(); void run(async () => {
+              const base = await readStudio2Image(item.result)
+              if (active.current) setHeadBase(base)
+            }) }}>更换头部</Button>
+            <details className="text-xs"><summary className="cursor-pointer">查看当时的图片和提示词</summary>
+              <div className="mt-2 grid grid-cols-3 gap-1">{item.references.map(({ image, roles }, i) => thumb(image, `图${i + 1} · ${roles.map(role => STUDIO2_ROLE_LABELS[role]).join('、')}`))}</div>
+              <p className="mt-2 text-muted-foreground">这里保留当时实际发送的内容。还原表单后，再生成使用当前规则。</p>
+              <pre className="mt-2 whitespace-pre-wrap break-words">{item.prompt}</pre>
+            </details>
+            <div className="mt-1 grid border-t pt-2">
+              <AlertDialog>
+                <AlertDialogTrigger asChild>
+                  <Button type="button" variant="outline" disabled={busy} className="min-h-11 text-destructive">删除</Button>
+                </AlertDialogTrigger>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>删除这条生成记录？</AlertDialogTitle>
+                    <AlertDialogDescription>只从合成台 2 的本机历史移除这条记录，不影响人物母版、相册或远端备份。</AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel className="min-h-11">取消</AlertDialogCancel>
+                    <AlertDialogAction variant="destructive" className="min-h-11" disabled={busy} onClick={() => { close(); void deleteHistory(item.id) }}>确认删除</AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+            </div>
+          </>}</StudioResultActions>
         </div>
-        <details className="text-xs"><summary className="cursor-pointer">查看当时的图片和提示词</summary>
-          <div className="mt-2 grid grid-cols-3 gap-1">{item.references.map(({ image, roles }, i) => thumb(image, `图${i + 1} · ${roles.map(role => STUDIO2_ROLE_LABELS[role]).join('、')}`))}</div>
-          <p className="mt-2 text-muted-foreground">这里保留当时实际发送的内容。还原表单后，再生成使用当前规则。</p>
-          <pre className="mt-2 whitespace-pre-wrap break-words">{item.prompt}</pre>
-        </details>
       </article>)}
       {state.history.length > historyLimit && <Button type="button" variant="outline" onClick={() => setHistoryLimit(count => count + 6)}>加载更多</Button>}
     </details>
@@ -866,6 +871,7 @@ function Studio2Page() {
     }} />}
     {headBase && <AndroidHeadEdit base={headBase} model={toolGptModel(draft)} onClose={() => setHeadBase(undefined)} />}
     {preview && <AndroidImageViewer imageUrl={previewSrc ?? ''} open onOpenChange={open => { if (!open) setPreview(undefined) }}
+      compactActions={Boolean(previewRecord)}
       albumKey={androidAlbumKey(previewRecord)}
       loadStatus={!previewImage || previewSrc === '' ? '本机图片读取失败' : previewSrc === undefined ? '正在读取图片…' : undefined}
       sequence={previewRecord ? { index: previewIndex, count: state.history.length, onStep: stepHistory,

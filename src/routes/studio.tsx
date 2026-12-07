@@ -1,3 +1,4 @@
+import { StudioResultActions } from '@/components/studio/StudioResultActions'
 import { AndroidHistoryImagePicker } from '@/components/studio/AndroidHistoryImagePicker'
 import { AndroidGarmentEdit } from '@/components/studio/AndroidGarmentEdit'
 import { AndroidOutfitText } from '@/components/studio/AndroidOutfitText'
@@ -1903,7 +1904,7 @@ function StudioPage() {
             title="生成结果"
             className="@lg/section:grid-cols-1"
             actions={
-              displayPreviewUrl && !isGenerating ? (android ? <AndroidSaveImage dataUrl={displayPreviewUrl} albumKey={androidAlbumKey(previewResult)} /> :
+              displayPreviewUrl && !isGenerating && !android ? (
                 <Button variant="outline" size="sm" asChild>
                   <a href={previewUrl} download="image.png">
                     <DownloadIcon className="size-3.5" />
@@ -1913,14 +1914,8 @@ function StudioPage() {
               ) : null
             }
           >
-            {android && previewResult && displayPreviewUrl && !isGenerating && <div className="flex flex-wrap gap-2">
-              <Button type="button" variant="outline" className="min-h-11" onClick={() => setReuseImage(previewResult)}>用作参考图</Button>
-              <Button asChild variant="outline" className="min-h-11"><Link to="/studio2" search={{ source: previewResult.id }}>存为母版</Link></Button>
-            </div>}
-            {android && previewResult && !isGenerating && isCaptionImage(previewResult.imageUrl) &&
-              <Button type="button" variant="outline" className="min-h-11" onClick={() => openCaptions(previewResult.id)}>为结果配文</Button>}
-            {previewResult && !isGenerating && canCompareWholeBody(previewResult) && <Button type="button" className="min-h-11" variant="outline" onClick={() => setComparisonResult(previewResult, true)}>对比体型</Button>}
-            {previewResult && !isGenerating && canComparePreview && <Button className="min-h-11" variant="outline" onClick={() => setComparisonResult(previewResult)}>对比参考</Button>}
+            {!android && previewResult && !isGenerating && canCompareWholeBody(previewResult) && <Button type="button" className="min-h-11" variant="outline" onClick={() => setComparisonResult(previewResult, true)}>对比体型</Button>}
+            {!android && previewResult && !isGenerating && canComparePreview && <Button className="min-h-11" variant="outline" onClick={() => setComparisonResult(previewResult)}>对比参考</Button>}
             <div className={`relative flex items-center justify-center overflow-hidden rounded-2xl bg-background p-4 ${android && !displayPreviewUrl && !isGenerating && !generationError ? "min-h-28" : "min-h-[340px] sm:min-h-[460px]"}`}>
               {isGenerating ? (
                 <div className="flex flex-col items-center gap-3 text-center">
@@ -1975,6 +1970,19 @@ function StudioPage() {
                 </div>
               )}
             </div>
+            {android && displayPreviewUrl && !isGenerating && <div className="flex flex-wrap items-center gap-1.5">
+              {previewResult && <Button type="button" className="min-h-11" onClick={() => setReuseImage(previewResult)}>用作参考图</Button>}
+              {previewResult && canCompareWholeBody(previewResult) && <Button type="button" variant="outline" className="min-h-11" onClick={() => setComparisonResult(previewResult, true)}>对比体型</Button>}
+              <StudioResultActions subject={previewResult?.recipeSummary ?? '当前生成结果'}>{close => <>
+                {previewResult && <Button type="button" variant="outline" onClick={() => {
+                  void copyStudioPrompt(previewResult.prompt).then(() => toast.success('已复制提示词'), () => toast.error('无法写入剪贴板'))
+                }}>复制提示词</Button>}
+                {previewResult && <Button asChild variant="outline" className="min-h-11"><Link to="/studio2" search={{ source: previewResult.id }} onClick={() => close()}>存为母版</Link></Button>}
+                {previewResult && canComparePreview && <Button variant="outline" onClick={() => { close(); setComparisonResult(previewResult) }}>对比参考</Button>}
+                {previewResult && isCaptionImage(previewResult.imageUrl) && <Button type="button" variant="outline" onClick={() => { close(); openCaptions(previewResult.id) }}>为结果配文</Button>}
+                <AndroidSaveImage dataUrl={displayPreviewUrl} albumKey={androidAlbumKey(previewResult)} />
+              </>}</StudioResultActions>
+            </div>}
           </Section>
           {activeTask && <Section title="待确认任务" className="@lg/section:grid-cols-1">
             <p className="break-all text-xs">{activeTask.task ? `任务 ${activeTask.task.promptId}：刷新后查询原任务，不重复提交。` : '提交结果未知或提交前被中断，请核对后端队列；不会自动重试提交。'}</p>
@@ -2063,40 +2071,57 @@ function StudioPage() {
 
               <div className="mt-2 space-y-1.5 px-0.5">
                 <div className="truncate text-xs font-medium">{h.recipeSummary}</div>
-                {!h.snapshot && <p className="text-[11px] text-muted-foreground">旧记录仅能还原提示词</p>}
-                {restoreNotice && <p className="text-[11px] text-muted-foreground">{restoreNotice}</p>}
-                {!restoreNotice && missingReferences && <p className="text-[11px] text-muted-foreground">可还原表单，缺失参考图需从图库或附加参考图重选</p>}
-                {android && showImage && <AndroidHistoryBackupButton source="studio" id={h.id} className="min-h-11 w-full"
-                  readOriginal={async () => h.imageUrl} build={version => studioBackupMetadata(h, version)} />}
-                {showImage && canCompareWholeBody(h) && <Button type="button" variant="outline" className="min-h-11 w-full" onClick={() => setComparisonResult(h, true)}>对比体型</Button>}
-                {!android && showImage && !missingReferences && <Button variant="outline" className="min-h-11 w-full" onClick={() => setComparisonResult(h)}>对比参考</Button>}
-                <div className={android ? 'grid grid-cols-1 gap-1.5' : 'grid grid-cols-2 gap-1.5'}>
-                  <button
-                    type="button"
-                    onClick={() => handleHistoryRestore(h.id)}
+                {android ? <StudioResultActions subject={h.recipeSummary}>{close => <>
+                  {showImage && <Button type="button" onClick={() => { close(); setReuseImage(h) }}>用作参考图</Button>}
+                  {!h.snapshot && <p className="text-xs text-muted-foreground">旧记录仅能还原提示词</p>}
+                  {restoreNotice && <p className="text-xs text-muted-foreground">{restoreNotice}</p>}
+                  {!restoreNotice && missingReferences && <p className="text-xs text-muted-foreground">还原后，缺失的参考图需要重选。</p>}
+                  <Button type="button" variant="outline"
                     disabled={!hydrated || isGenerating || activeTask !== null || Boolean(restoreNotice)}
-                    className={`flex ${android ? 'min-h-11' : 'h-7'} items-center justify-center rounded-lg bg-muted text-[11px] font-medium whitespace-nowrap text-foreground transition hover:bg-muted/70 disabled:opacity-50`}
-                  >
-                    还原表单
-                  </button>
-                  {android ? <AndroidSaveImage compact dataUrl={h.imageUrl} name={`character-${h.id}.png`} albumKey={androidAlbumKey(h)} /> : <a
-                    href={h.imageUrl}
-                    download={`character-${h.id}.png`}
-                    className="flex h-7 items-center justify-center rounded-lg bg-primary/10 text-[11px] font-medium whitespace-nowrap text-primary transition hover:bg-primary/20"
-                  >
-                    下载
-                  </a>}
-                </div>
-                {android && <details className="rounded-lg border px-2">
-                  <summary className="min-h-11 cursor-pointer py-3 text-xs font-medium">更多操作</summary>
-                  <div className="grid gap-1.5 pb-2">
-                    {showImage && <Button type="button" variant="outline" className="min-h-11" onClick={() => openCaptions(h.id)}>为这张图配文</Button>}
-                    {showImage && <Button type="button" variant="outline" className="min-h-11" onClick={() => setReuseImage(h)}>用作参考图</Button>}
-                    {showImage && <Button asChild variant="outline" className="min-h-11"><Link to="/studio2" search={{ source: h.id }}>保存为人物母版</Link></Button>}
-                    {showImage && !missingReferences && <Button type="button" variant="outline" className="min-h-11" onClick={() => setComparisonResult(h)}>对比参考</Button>}
-                    <Button type="button" variant="ghost" className="min-h-11 text-destructive" onClick={() => removeHistoryItem(h.id)}>删除此记录</Button>
+                    onClick={() => close(() => handleHistoryRestore(h.id))}>还原表单</Button>
+                  <Button type="button" variant="outline" onClick={() => {
+                    void copyStudioPrompt(h.prompt).then(() => toast.success('已复制提示词'), () => toast.error('无法写入剪贴板'))
+                  }}>复制提示词</Button>
+                  {showImage && <>
+                    <Button asChild variant="outline" className="min-h-11"><Link to="/studio2" search={{ source: h.id }} onClick={() => close()}>存为母版</Link></Button>
+                    {canCompareWholeBody(h) && <Button type="button" variant="outline" onClick={() => { close(); setComparisonResult(h, true) }}>对比体型</Button>}
+                    {!missingReferences && <Button type="button" variant="outline" onClick={() => { close(); setComparisonResult(h) }}>对比参考</Button>}
+                    {isCaptionImage(h.imageUrl) && <Button type="button" variant="outline" onClick={() => { close(); openCaptions(h.id) }}>为这张图配文</Button>}
+                    <AndroidHistoryBackupButton source="studio" id={h.id} className="min-h-11 w-full"
+                      readOriginal={async () => h.imageUrl} build={version => studioBackupMetadata(h, version)} />
+                    <AndroidSaveImage compact dataUrl={h.imageUrl} name={`character-${h.id}.png`} albumKey={androidAlbumKey(h)} />
+                  </>}
+                  <div className="mt-1 grid border-t pt-2">
+                    <AlertDialog>
+                      <AlertDialogTrigger asChild>
+                        <Button type="button" variant="ghost" className="min-h-11 text-destructive">删除此记录</Button>
+                      </AlertDialogTrigger>
+                      <AlertDialogContent>
+                        <AlertDialogHeader>
+                          <AlertDialogTitle>删除这条生成记录？</AlertDialogTitle>
+                          <AlertDialogDescription>只删除这条本机历史，不影响相册、已存母版或远端备份。</AlertDialogDescription>
+                        </AlertDialogHeader>
+                        <AlertDialogFooter>
+                          <AlertDialogCancel className="min-h-11">取消</AlertDialogCancel>
+                          <AlertDialogAction variant="destructive" className="min-h-11" onClick={() => { close(); removeHistoryItem(h.id) }}>确认删除</AlertDialogAction>
+                        </AlertDialogFooter>
+                      </AlertDialogContent>
+                    </AlertDialog>
                   </div>
-                </details>}
+                </>}</StudioResultActions> : <>
+                  {!h.snapshot && <p className="text-[11px] text-muted-foreground">旧记录仅能还原提示词</p>}
+                  {restoreNotice && <p className="text-[11px] text-muted-foreground">{restoreNotice}</p>}
+                  {!restoreNotice && missingReferences && <p className="text-[11px] text-muted-foreground">可还原表单，缺失参考图需从图库或附加参考图重选</p>}
+                  {showImage && canCompareWholeBody(h) && <Button type="button" variant="outline" className="min-h-11 w-full" onClick={() => setComparisonResult(h, true)}>对比体型</Button>}
+                  {showImage && !missingReferences && <Button variant="outline" className="min-h-11 w-full" onClick={() => setComparisonResult(h)}>对比参考</Button>}
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button type="button" onClick={() => handleHistoryRestore(h.id)}
+                      disabled={!hydrated || isGenerating || activeTask !== null || Boolean(restoreNotice)}
+                      className="flex h-7 items-center justify-center rounded-lg bg-muted text-[11px] font-medium whitespace-nowrap text-foreground transition hover:bg-muted/70 disabled:opacity-50">还原表单</button>
+                    <a href={h.imageUrl} download={`character-${h.id}.png`}
+                      className="flex h-7 items-center justify-center rounded-lg bg-primary/10 text-[11px] font-medium whitespace-nowrap text-primary transition hover:bg-primary/20">下载</a>
+                  </div>
+                </>}
               </div>
             </div>
           ))}
@@ -2152,6 +2177,11 @@ function StudioPage() {
         imageUrl={zoomHistoryItem?.imageUrl ?? zoomImageUrl ?? ''}
         open={Boolean(zoomHistoryId || zoomImageUrl)} onOpenChange={open => { if (!open) setZoomImageUrl(null) }}
         loadStatus={zoomHistoryId && !zoomHistoryItem ? '本机图片读取失败' : undefined}
+        compactActions={Boolean(zoomHistoryItem)}
+        primaryAction={zoomHistoryItem && <Button type="button" className="min-h-11" onClick={() => {
+          setZoomImageUrl(null)
+          setReuseImage(zoomHistoryItem)
+        }}>用作参考图</Button>}
         sequence={zoomHistoryItem ? { index: zoomHistoryIndex, count: previewableHistory.length, onStep: stepZoomHistory,
           onCopy: () => void copyStudioPrompt(zoomHistoryItem.prompt).then(
             () => toast.success('已复制提示词'), () => toast.error('无法写入剪贴板，请从历史记录手动复制')),
