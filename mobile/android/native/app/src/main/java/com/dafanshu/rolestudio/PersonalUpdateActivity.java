@@ -68,7 +68,7 @@ public final class PersonalUpdateActivity extends Activity {
         title.setTextSize(24);
         content.addView(title);
         TextView info = new TextView(this);
-        info.setText("当前版本：" + currentVersion + "\n只在你选择检查或下载时连接 GitHub 的公开更新源。");
+        info.setText("当前版本：" + currentVersion + "\n只在你选择检查或下载时连接 Cloudflare 的公开更新源。");
         content.addView(info);
 
         check = button(content, "检查更新", this::check);
@@ -111,14 +111,14 @@ public final class PersonalUpdateActivity extends Activity {
         release = null;
         run("正在检查更新…", () -> {
             try {
-                var found = PersonalUpdateClient.check(currentVersion);
+                var found = PersonalUpdateClient.check();
                 deliver(() -> {
-                    release = found != null && found.version() > currentVersion ? found : null;
-                    render(found == null ? "更新源暂未发布安装包。" : release == null
+                    release = found.version() > currentVersion ? found : null;
+                    render(release == null
                         ? "当前没有更高版本。" : "发现新版 " + found.version() + "，约 " +
                         String.format(java.util.Locale.ROOT, "%.1f MB", found.size() / 1_000_000.0));
                 });
-            } catch (Exception failure) { deliver(() -> render(error(failure, "无法检查更新，请确认手机可以访问 GitHub。"))); }
+            } catch (Exception failure) { deliver(() -> render(error(failure, "无法检查更新，请确认手机可以访问 Cloudflare 更新源。"))); }
         });
     }
 

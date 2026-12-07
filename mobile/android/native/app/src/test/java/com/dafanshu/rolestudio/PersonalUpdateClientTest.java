@@ -2,7 +2,6 @@ package com.dafanshu.rolestudio;
 
 import static org.junit.Assert.*;
 import org.json.JSONObject;
-import org.json.JSONArray;
 import java.net.URI;
 import org.junit.Test;
 
@@ -12,32 +11,24 @@ public class PersonalUpdateClientTest {
             .put("versionCode", 1022).put("size", 3999999).put("sha256", "a".repeat(64));
     }
 
-    @Test public void githubRedirectsAreHttpsAndConstrainedToReleaseHosts() {
-        assertTrue(PersonalUpdateClient.trusted(URI.create("https://github.com/dafanshu/ai-pose-gallery-zh/releases/download/tag/update.json"), true));
-        assertTrue(PersonalUpdateClient.trusted(URI.create("https://release-assets.githubusercontent.com/a?sig=test"), true));
-        assertTrue(PersonalUpdateClient.trusted(URI.create("https://api.github.com/repos/a/b/releases"), false));
-        for (String url : new String[]{"http://github.com", "https://github.com.example.com", "https://u@github.com",
-            "https://github.com:444", "https://github.com/#x", "https://api.github.com"}) {
-            assertFalse(PersonalUpdateClient.trusted(URI.create(url), true));
+    @Test public void usesStaticManifestAndVersionedApkOnTheSameHost() {
+        var manifest = PersonalUpdateClient.manifestUri();
+        var apk = PersonalUpdateClient.apkUri(1069);
+        assertEquals("https://role-studio-download.1091246874.workers.dev/update.json", manifest.toString());
+        assertEquals(manifest.getHost(), apk.getHost());
+        assertEquals("/role-studio-personal-1069.apk", apk.getPath());
+        assertTrue(PersonalUpdateClient.trusted(manifest));
+        assertTrue(PersonalUpdateClient.trusted(apk));
+        assertThrows(IllegalArgumentException.class, () -> PersonalUpdateClient.apkUri(0));
+    }
+
+    @Test public void rejectsOtherHostsAndUnsafeUrlComponents() {
+        var host = PersonalUpdateClient.manifestUri().getHost();
+        for (String url : new String[]{"http://" + host, "https://" + host + ".example.com",
+            "https://u@" + host, "https://" + host + ":444", "https://" + host + "/#x",
+            "https://" + host + "/?x=1", "https://api.github.com"}) {
+            assertFalse(PersonalUpdateClient.trusted(URI.create(url)));
         }
-    }
-
-    private static JSONObject release(String tag, boolean draft, boolean preview, String... fileNames) throws Exception {
-        JSONArray assets = new JSONArray();
-        for (String name : fileNames) assets.put(new JSONObject().put("name",name).put("state","uploaded"));
-        return new JSONObject().put("tag_name", tag).put("draft", draft).put("prerelease", preview).put("assets", assets);
-    }
-
-    @Test public void selectsHighestCompleteAndroidVersionAndIgnoresHarnessDraftAndMissingAssets() throws Exception {
-        JSONArray entries = new JSONArray()
-            .put(release("harness-v0.1.1", false, true, "update.json"))
-            .put(release("role-studio-android-v1027", true, true, "update.json", "role-studio-personal-1027.apk"))
-            .put(release("role-studio-android-v1026", false, false, "update.json", "role-studio-personal-1026.apk"))
-            .put(release("role-studio-android-v1025", false, true, "update.json", "role-studio-personal-1024.apk"))
-            .put(release("role-studio-android-v1022", false, true, "update.json", "role-studio-personal-1022.apk"))
-            .put(release("role-studio-android-v1020", false, true, "update.json", "role-studio-personal-1020.apk"));
-        assertEquals(1022, PersonalUpdateClient.selectVersion(entries, 0));
-        assertEquals(1050, PersonalUpdateClient.selectVersion(entries, 1050));
     }
 
     @Test public void manifestRejectsWrongPackageVersionSizeAndDigest() throws Exception {

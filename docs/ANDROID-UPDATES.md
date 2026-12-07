@@ -1,9 +1,17 @@
 # 安卓公开更新
 
-已放弃 R2 私有下载方案。公开更新由 GitHub Releases 提供，不要求 Cloudflare、GitHub 登录或下载口令；手机需能访问 GitHub。只有指定仓库的安卓分支会自动发布。每个版本使用单独的预发布标签 `role-studio-android-v<versionCode>`，不改变 Harness 的 Release 或仓库的 Latest 标记。APK 与 `update.json` 是仅有的自定义发布附件，不发布图库、历史记录、API Key、签名私钥或签名配置。
+安卓包继续在 GitHub Actions 生成、签名并通过 GitHub Releases 发布。每个版本仍使用独立预发布标签 `role-studio-android-v<versionCode>`，不修改 Harness 发布或 Latest 标记。Cloudflare 只做公开静态分发，不放签名密钥、图库或历史记录，不需要 R2。
 
-原有 CI 先签名、检查固定证书指纹及应用 ID，然后才上传签名产物。发布任务使用独立的 GitHub 权限，不接触签名凭据；在两个附件都上传后公开版本。
+新版 App 的「厂商连接设置 → 检查更新」直接读取
+[Cloudflare 更新清单](https://role-studio-download.1091246874.workers.dev/update.json)，
+通过清单里的 `versionCode` 从同一地址下载对应的 APK，不请求 GitHub API。
+App 不跟随下载重定向，不安装不高于当前版本的包；仍检查大小、SHA-256、包名、版本和与当前安装匹配的签名。
+若手机装的还是旧版，先从 Cloudflare 或 GitHub 手动下载并覆盖安装首个接入 Cloudflare 的同签名版本，不要卸载。安装由 Android 系统确认。
 
-旧版（包括私有更新试验版 1021）要先手动覆盖安装首个公开更新版本，无需卸载或本地签名。之后在「厂商连接设置 → 检查更新」，点「检查更新 → 下载并安装」，首次可能需要对角色工作台开放「安装未知应用」权限。安装始终由系统界面确认，不后台自动安装。
+## 启用自动同步
 
-Android 只链接固定 GitHub 仓库及 GitHub 下载域名，只接受标签与清单一致且比当前安装版本高的 APK。下载安装前检查大小、SHA-256、包名、版本和与当前安装匹配的签名。安装过程保留应用数据，不改变模型服务商设置。
+1. 在 Cloudflare 为已存在的 `role-studio-download` Worker 建立部署令牌。按[官方权限说明](https://developers.cloudflare.com/workers/authorization/)只授予该 Worker 的 Editor 权限；若界面只能按产品授权，使用限制于该账户的 Workers Editor 权限。不要使用 Global API Key。
+2. 到 GitHub 仓库 **Settings → Secrets and variables → Actions**：在 **Secrets** 保存 `ROLE_STUDIO_CLOUDFLARE_API_TOKEN`，在 **Variables** 保存 `ROLE_STUDIO_CLOUDFLARE_ACCOUNT_ID`（Cloudflare 的 32 位账户 ID，不是 workers.dev 子域名）。不要把令牌放进聊天、源码或变量。
+3. 下一次正常发布由现有工作流同步 APK 和清单；两项未配置时保留 GitHub 发布，但不自动更新 Cloudflare。确认工作流显示 Cloudflare update verified，再用手机从 Cloudflare 覆盖安装。下一次发布更高版本后，在 App 内验证检查、下载并交给系统安装器。
+
+镜像成功时继续保留此前清单对应的 APK，避免刚检查到旧清单的手机立即失去下载地址。镜像失败时 GitHub 已发布的包仍可手动下载；修正配置后可重跑该工作流，不会覆盖已有的 GitHub 发布附件或把 Cloudflare 回退到更早版本。

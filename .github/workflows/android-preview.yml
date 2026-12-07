@@ -269,3 +269,69 @@ jobs:
             grep -Fxq 'update.json' <<<"$assets"
             echo "Release $tag already published and left unchanged."
           fi
+      - name: Mirror the signed APK and update manifest to Cloudflare
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.ROLE_STUDIO_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.ROLE_STUDIO_CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: 'false'
+        run: |
+          set -euo pipefail
+          if [[ -z "${CLOUDFLARE_API_TOKEN:-}" && -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]]; then
+            echo "::warning::Cloudflare mirror not configured; the GitHub release is available."
+            exit 0
+          fi
+          test -n "${CLOUDFLARE_API_TOKEN:-}"
+          [[ "${CLOUDFLARE_ACCOUNT_ID:-}" =~ ^[0-9a-fA-F]{32}$ ]]
+          base=https://role-studio-download.1091246874.workers.dev
+          version=$((1000 + GITHUB_RUN_NUMBER))
+          filename="role-studio-personal-$version.apk"
+          scratch=$(mktemp -d "$RUNNER_TEMP/role-studio-mirror.XXXXXXXX")
+          trap 'rm -rf -- "$scratch"' EXIT
+          mkdir "$scratch/public"
+          test "$(stat -c '%s' "android-personal/$filename")" -le 26214400
+          cp "android-personal/$filename" android-personal/update.json "$scratch/public/"
+          fetch() {
+            curl --fail --silent --show-error --connect-timeout 10 --max-time 120 --max-filesize "$1" \
+              --header 'Cache-Control: no-cache' --output "$2" "$base/$3"
+          }
+          fetch 8192 "$scratch/previous.json" update.json
+          previous=$(jq -er '.versionCode | select(type == "number" and . == floor and . > 0 and . <= 2100000000)' "$scratch/previous.json")
+          if ((previous > version)); then
+            echo "Cloudflare already serves newer version $previous; not downgrading it."
+            exit 0
+          fi
+          if ((previous < version)); then
+            previous_filename="role-studio-personal-$previous.apk"
+            previous_hash=$(jq -er '.sha256 | select(type == "string" and test("^[a-f0-9]{64}$"))' "$scratch/previous.json")
+            fetch 26214400 "$scratch/public/$previous_filename" "$previous_filename"
+            printf '%s  %s\n' "$previous_hash" "$scratch/public/$previous_filename" | sha256sum -c -
+          else
+            # Workflow reruns never replace an existing public artifact.
+            cmp "$scratch/previous.json" "$scratch/public/update.json"
+          fi
+          cat > "$scratch/wrangler.json" <<'JSON'
+          {"name":"role-studio-download","compatibility_date":"2026-12-07","workers_dev":true,"assets":{"directory":"./public"}}
+          JSON
+          cat > "$scratch/public/_headers" <<'HEADERS'
+          /update.json
+            Cache-Control: no-store
+          /role-studio-personal-*.apk
+            Content-Type: application/vnd.android.package-archive
+            Content-Disposition: attachment
+          HEADERS
+          if ((previous < version)); then
+            (cd "$scratch" && npx --yes wrangler@4.171.0 deploy --config wrangler.json)
+          fi
+          # Allow the new deployment to propagate before treating the mirror as ready.
+          for attempt in 1 2 3 4 5; do
+            if fetch 8192 "$scratch/served.json" update.json && cmp -s "$scratch/served.json" "$scratch/public/update.json"; then
+              fetch 26214400 "$scratch/served.apk" "$filename"
+              cmp "$scratch/served.apk" "$scratch/public/$filename"
+              echo "Cloudflare update $version verified."
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::Cloudflare still does not serve the expected update manifest."
+          exit 1

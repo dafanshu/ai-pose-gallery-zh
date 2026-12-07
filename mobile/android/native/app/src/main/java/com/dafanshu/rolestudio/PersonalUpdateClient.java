@@ -7,21 +7,13 @@ import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.util.Locale;
-import java.util.Set;
-import java.util.regex.Pattern;
 import javax.net.ssl.HttpsURLConnection;
-import org.json.JSONArray;
 import org.json.JSONObject;
 
 final class PersonalUpdateClient {
     static final String PACKAGE_NAME = "com.dafanshu.rolestudio";
-    private static final String REPO = "dafanshu/ai-pose-gallery-zh";
-    private static final String API = "https://api.github.com/repos/" + REPO + "/releases?per_page=30&page=";
-    private static final String ASSETS = "https://github.com/" + REPO + "/releases/download/";
-    private static final String TAG_PREFIX = "role-studio-android-v";
-    private static final Pattern TAG = Pattern.compile(TAG_PREFIX + "([1-9][0-9]{0,9})");
-    private static final Set<String> DOWNLOAD_HOSTS = Set.of("github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com");
+    private static final String UPDATE_HOST = "role-studio-download.1091246874.workers.dev";
+    private static final URI UPDATE_BASE = URI.create("https://" + UPDATE_HOST + "/");
     static final int MAX_VERSION = 2_100_000_000;
     static final int MAX_APK_BYTES = 64 * 1024 * 1024;
     record Release(int version, int size, String sha256) {}
@@ -38,38 +30,16 @@ final class PersonalUpdateClient {
         return new Release(version, size, sha);
     }
 
-    static int selectVersion(JSONArray entries, int best) {
-        for (int i = 0; i < entries.length(); ++i) {
-            JSONObject entry = entries.optJSONObject(i);
-            if (entry == null || !Boolean.FALSE.equals(entry.opt("draft")) || !Boolean.TRUE.equals(entry.opt("prerelease"))) continue;
-            var match = TAG.matcher(entry.optString("tag_name"));
-            if (!match.matches()) continue;
-            long number = Long.parseLong(match.group(1));
-            if (number <= best || number > MAX_VERSION) continue;
-            JSONArray assets = entry.optJSONArray("assets");
-            if (assets == null) continue;
-            boolean manifest = false, apk = false;
-            for (int j = 0; j < assets.length(); ++j) {
-                JSONObject asset = assets.optJSONObject(j);
-                if (asset == null || !"uploaded".equals(asset.optString("state"))) continue;
-                String name = asset.optString("name");
-                manifest |= "update.json".equals(name);
-                apk |= apkName((int) number).equals(name);
-            }
-            if (manifest && apk) best = (int) number;
-        }
-        return best;
+    static URI manifestUri() { return UPDATE_BASE.resolve("update.json"); }
+    static URI apkUri(int version) {
+        if (version < 1 || version > MAX_VERSION) throw new IllegalArgumentException("版本号无效");
+        return UPDATE_BASE.resolve("role-studio-personal-" + version + ".apk");
     }
 
-    private static String apkName(int version) { return "role-studio-personal-" + version + ".apk"; }
-    private static URI asset(int version, String file) { return URI.create(ASSETS + TAG_PREFIX + version + "/" + file); }
-
-    static boolean trusted(URI uri, boolean download) {
-        String host = uri.getHost();
-        if (!"https".equals(uri.getScheme()) || host == null || uri.getUserInfo() != null
-                || (uri.getPort() != -1 && uri.getPort() != 443) || uri.getRawFragment() != null) return false;
-        host = host.toLowerCase(Locale.ROOT);
-        return download ? DOWNLOAD_HOSTS.contains(host) : "api.github.com".equals(host);
+    static boolean trusted(URI uri) {
+        return "https".equals(uri.getScheme()) && UPDATE_HOST.equalsIgnoreCase(uri.getHost())
+                && uri.getUserInfo() == null && (uri.getPort() == -1 || uri.getPort() == 443)
+                && uri.getRawQuery() == null && uri.getRawFragment() == null;
     }
 
     static String hex(byte[] value) {
@@ -79,39 +49,29 @@ final class PersonalUpdateClient {
         return result.toString();
     }
 
-    private static HttpsURLConnection open(URI uri, boolean download) throws IOException {
-        for (int redirect = 0; redirect <= 4; ++redirect) {
-            if (!trusted(uri, download)) throw new IOException("已拦截不受信任的更新地址");
-            var conn = (HttpsURLConnection) uri.toURL().openConnection();
-            conn.setInstanceFollowRedirects(false);
-            conn.setConnectTimeout(12_000);
-            conn.setReadTimeout(20_000);
-            conn.setUseCaches(false);
-            conn.setRequestProperty("User-Agent", "RoleStudio-Android-Updater");
-            if (!download) conn.setRequestProperty("Accept", "application/vnd.github+json");
-            try {
-                int code = conn.getResponseCode();
-                if (code == 200) return conn;
-                if (download && (code == 301 || code == 302 || code == 303 || code == 307 || code == 308)) {
-                    String location = conn.getHeaderField("Location");
-                    if (location == null || location.length() > 8192) throw new IOException("更新下载地址无效");
-                    uri = uri.resolve(location);
-                    conn.disconnect();
-                    continue;
-                }
-                if (code == 403 || code == 429) throw new IOException("更新服务请求受限，请稍后重试");
-                if (code == 404) throw new IOException("更新文件暂不可用");
-                throw new IOException("更新服务暂不可用");
-            } catch (IOException | RuntimeException failure) {
-                conn.disconnect();
-                throw failure;
-            }
+    private static HttpsURLConnection open(URI uri) throws IOException {
+        if (!trusted(uri)) throw new IOException("已拦截不受信任的更新地址");
+        var conn = (HttpsURLConnection) uri.toURL().openConnection();
+        conn.setInstanceFollowRedirects(false);
+        conn.setConnectTimeout(12_000);
+        conn.setReadTimeout(20_000);
+        conn.setUseCaches(false);
+        conn.setRequestProperty("User-Agent", "RoleStudio-Android-Updater");
+        try {
+            int code = conn.getResponseCode();
+            if (code == 200) return conn;
+            if (code >= 300 && code < 400) throw new IOException("更新地址不应跳转");
+            if (code == 403 || code == 429) throw new IOException("更新服务请求受限，请稍后重试");
+            if (code == 404) throw new IOException("更新文件暂不可用");
+            throw new IOException("更新服务暂不可用（HTTP " + code + "）");
+        } catch (IOException | RuntimeException failure) {
+            conn.disconnect();
+            throw failure;
         }
-        throw new IOException("更新下载跳转次数过多");
     }
 
-    private static String read(URI uri, boolean download, int max) throws IOException {
-        var conn = open(uri, download);
+    private static String read(URI uri, int max) throws IOException {
+        var conn = open(uri);
         try (var in = conn.getInputStream(); var out = new ByteArrayOutputStream()) {
             byte[] buf = new byte[4096];
             int n;
@@ -123,23 +83,12 @@ final class PersonalUpdateClient {
         } finally { conn.disconnect(); }
     }
 
-    static Release check(long currentVersion) throws Exception {
-        int version = 0;
-        // Do not use /releases/latest: Harness has its own releases in this same repository.
-        for (int page = 1; page <= 3; ++page) {
-            var releases = new JSONArray(read(URI.create(API + page), false, 2 * 1024 * 1024));
-            version = selectVersion(releases, version);
-            if (releases.length() < 30) break;
-        }
-        if (version == 0) return null;
-        if (version <= currentVersion) return new Release(version, 0, "");
-        var release = parse(read(asset(version, "update.json"), true, 8192));
-        if (release.version != version) throw new IOException("版本清单与发布标签不一致");
-        return release;
+    static Release check() throws Exception {
+        return parse(read(manifestUri(), 8192));
     }
 
     static void download(Release release, File file) throws Exception {
-        var conn = open(asset(release.version, apkName(release.version)), true);
+        var conn = open(apkUri(release.version));
         long deadline = android.os.SystemClock.elapsedRealtime() + 180_000;
         var digest = MessageDigest.getInstance("SHA-256");
         try {
