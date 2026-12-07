@@ -14,11 +14,12 @@ import { AndroidHeadEdit } from '@/components/studio/AndroidHeadEdit'
 import { AndroidGalleryDialog } from '@/components/studio/AndroidGalleryDialog'
 import { AndroidImageViewer, AndroidSaveImage } from '@/components/studio/AndroidStudioUi'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { ANDROID_IMAGE_MODELS, ANDROID_PROVIDERS, androidStudio, describeOutfitStyle, getAndroidProvider, isAndroidStudio, OUTFIT_STYLE_LABELS, type AndroidProvider, type OutfitStyleFields } from '@/lib/androidStudio'
-import { CHANGES, MODEL_QUALITIES, MODEL_SIZES, STUDIO2_POSE_FACINGS, STUDIO2_ROLE_LABELS, emptyStudio2, makeCharacterVersion, planFixedEdit, planPhotoLineArt, planSketchMaster,
+import { CHANGES, MODEL_QUALITIES, MODEL_SIZES, STUDIO2_POSE_FACINGS, STUDIO2_ROLE_LABELS, appendHistoryMaster, emptyStudio2, makeCharacterVersion, planFixedEdit, planPhotoLineArt, planSketchMaster,
   readStudio2, readStudio2Image, studio2OutfitPoseConflict, restoreStudio2Draft, stagePhotoLineArt, stageSketchMasterResult, stageStudio2Image, writeStudio2, writeStudio2Draft,
   type Change, type ExtraKind, type SketchMasterSources, type StoredImage, type Studio2Draft, type Studio2State } from '@/lib/androidFixedCharacter'
 import { androidAlbumKey } from '@/lib/androidAlbumMarks'
@@ -74,6 +75,9 @@ function Studio2Page() {
   const { history, hydrated, bodyPresets, apiConfig } = useStudio()
   const { source, result: targetResult } = Route.useSearch()
   const [historyPick, setHistoryPick] = useState<PickTarget | 'promote'>()
+  const [sourcePicker, setSourcePicker] = useState<{ target: PickTarget; label: string;
+    library?: 'portrait' | 'costume' | 'pose'; remove?: () => void }>()
+  const nextSourceAction = useRef<(() => void) | undefined>(undefined)
   const navigate = Route.useNavigate()
   const [state, setState] = useState<Studio2State>()
   const latest = useRef<Studio2State>(undefined)
@@ -101,6 +105,8 @@ function Studio2Page() {
   const [extractingOutfit, setExtractingOutfit] = useState(false)
   const [versionPickerOpen, setVersionPickerOpen] = useState(false)
   const [editor, setEditor] = useState<Editor>()
+  const [historyMaster, setHistoryMaster] = useState<{ id: string; url: string; assetId: string; body?: BodyProfile }>()
+  const [historyMasterError, setHistoryMasterError] = useState('')
   const [sketchForm, setSketchForm] = useState<SketchForm>()
   const [lineArtPending, setLineArtPending] = useState(false)
   const [headBase, setHeadBase] = useState<string>()
@@ -238,14 +244,44 @@ function Studio2Page() {
   })
   const autoSource = useRef('')
   useEffect(() => {
-    if (!state || !hydrated || !source || autoSource.current === source) return
+    if (!source) { autoSource.current = ''; return }
+    if (!state || !hydrated || autoSource.current === source) return
     autoSource.current = source
     const item = history.find(entry => entry.id === source)
-    if (item) void promote(async () => item.imageUrl, item.snapshot?.recipe.bodyProfile, item.id)
-    else setError('找不到所选历史图片，请从历史或相册重新选择')
-    void navigate({ search: { source: undefined }, replace: true })
+    if (item && isAndroidLocalImage(item.imageUrl)) {
+      const current = state.assets.find(row => row.id === state.draft.assetId && row.versions.length)
+      setHistoryMaster({ id: item.id, url: item.imageUrl, body: item.snapshot?.recipe.bodyProfile, assetId: current?.id ?? '' })
+      setHistoryMasterError('')
+    } else setError('找不到所选历史图片，请从历史或相册重新选择')
+    void navigate({ search: previous => ({ ...previous, source: undefined }), replace: true })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [source, state, history, hydrated])
+
+  const saveHistoryMaster = () => {
+    const selected = historyMaster
+    if (!selected) return
+    if (!selected.assetId) {
+      setHistoryMaster(undefined)
+      void promote(async () => selected.url, selected.body, selected.id)
+      return
+    }
+    void run(async () => {
+      setHistoryMasterError('')
+      try {
+        const photo = await stageStudio2Image(selected.url)
+        const next = appendHistoryMaster(latest.current!, selected.assetId, photo.image, selected.id, selected.body)
+        await persist(next, [photo])
+        if (active.current) {
+          setHistoryMaster(undefined)
+          setLastRun('')
+          window.scrollTo({ top: 0 })
+          toast.success(`已保存新母版 V${next.draft.version}`)
+        }
+      } catch (failure) {
+        if (active.current) setHistoryMasterError(failure instanceof Error ? failure.message : '未能保存新版本，请检查本机存储后重试')
+      }
+    })
+  }
 
   const setReferencePhoto = async (target: PickTarget, dataUrl: string) => {
     const image = await stageStudio2Image(dataUrl)
@@ -473,8 +509,8 @@ function Studio2Page() {
   })
 
   const editText = (key: Change, value: string) => updateDraft({ descriptions: { ...draft.descriptions, [key]: value } })
-  const galleryButton = (slot: 'portrait' | 'costume' | 'pose', target: PickTarget, label: string, primary = false) =>
-    <Button type="button" disabled={busy} variant={primary ? 'secondary' : 'outline'} onClick={() => setGallery({ slot, target })}>{label}</Button>
+  const galleryButton = (slot: 'portrait' | 'costume' | 'pose', target: PickTarget, label: string) =>
+    <Button type="button" disabled={busy} variant="outline"  onClick={() => setGallery({ slot, target })}>{label}</Button>
   const thumb = (image: StoredImage, label: string, onOpen = show) => <Studio2Thumb key={image.id + label} image={image} label={label} onOpen={onOpen} />
   const editSummary: string[] = [...coreChanges, ...secondaryChanges].filter(key => draft.changes.includes(key)).map(shotLabel)
   if (draft.modestCoverage === true) editSummary.push('必要衣物遮盖')
@@ -532,21 +568,25 @@ function Studio2Page() {
       {key === 'outfit' && draft.changes.includes('pose') && (outfitPoseConflict
         ? <p className="text-sm text-destructive">{outfitPoseConflict}</p>
         : <p className="text-xs text-muted-foreground">同时换动作时，这里只写服饰。动作在「姿势」一栏指定，不要在这里要求保留母版原动作。</p>)}
-      {(key === 'outfit' || key === 'pose') && <div className="flex flex-wrap items-start gap-2">
-        {galleryButton(key === 'outfit' ? 'costume' : 'pose', key, key === 'outfit'
-          ? (outfitStyleOnly ? '选择服饰对照图' : '从服饰库选') : '从姿势库选', true)}
-        {key === 'outfit' && !outfitStyleOnly && <p className="basis-full text-xs text-muted-foreground">想减少服饰模特对体型的影响，优先选同款平铺图或不带人物的服饰图。</p>}
-        <Button type="button" variant="outline" onClick={() => void pick(key)}>
-          {key === 'outfit' && outfitStyleOnly ? '从相册选对照图' : '从相册选参考图'}
-        </Button>
-        <Button type="button" variant="outline" onClick={() => setHistoryPick(key)}>从生成历史选</Button>
-        {draft[key] && <><div className="w-24">{thumb(draft[key], key === 'outfit' && outfitStyleOnly ? '换装时不发送' : key === 'pose' ? '姿势参考图' : '本次参考')}</div>
-          <Button type="button" variant="ghost" onClick={() => {
+      {(key === 'outfit' || key === 'pose') && <div className="flex flex-wrap items-center gap-2">
+        {draft[key] && <div className="w-20">{thumb(draft[key], key === 'outfit' && outfitStyleOnly ? '换装时不发送' : key === 'pose' ? '姿势参考图' : '本次参考')}</div>}
+        <Button type="button" variant="secondary" onClick={() => setSourcePicker({
+          target: key, library: key === 'outfit' ? 'costume' : 'pose',
+          label: key === 'outfit' ? (outfitStyleOnly ? '服饰对照图' : '服饰参考图') : '姿势参考图',
+          remove: draft[key] ? () => {
             if (key === 'outfit') { setOutfitSuggestion(undefined); setOutfitExtractError('') }
             updateDraft({ [key]: undefined, ...(key === 'pose' ? { followPoseFraming: false } : {}) })
-          }}>移除参考</Button></>}
+          } : undefined,
+        })}>{draft[key] ? '更换' : '选择'}{key === 'outfit' ? (outfitStyleOnly ? '服饰对照图' : '服饰图') : '姿势图'}</Button>
+        {key === 'outfit' && !outfitStyleOnly && <p className="basis-full text-xs text-muted-foreground">优先用平铺服饰图，减少服饰模特对体型的影响。</p>}
       </div>}
-      {key === 'pose' && <div className="space-y-2">
+      {key === 'pose' && <>
+        <Textarea aria-label="姿势目标" value={draft.descriptions.pose ?? ''} placeholder="可用文字描述，或补充姿势参考"
+          maxLength={1000} onChange={e => editText('pose', e.currentTarget.value)} />
+        <details className="space-y-2 rounded-lg border px-2 pb-1">
+          <summary className="min-h-11 cursor-pointer py-3 text-xs">
+            朝向与取景 · {STUDIO2_POSE_FACINGS[draft.poseFacing ?? 'auto']} · {draft.pose && draft.followPoseFraming ? '跟随姿势图' : '沿用母版'}
+          </summary>
         <label className="grid gap-1 text-sm">人物朝向
           <select className={field} value={draft.poseFacing ?? 'auto'} onChange={e => {
             const facing = e.currentTarget.value
@@ -556,8 +596,6 @@ function Studio2Page() {
           </select>
         </label>
         <p className="text-xs text-muted-foreground">只控制人物相对镜头的朝向，不改变机位、裁切或母版体型。</p>
-        <Textarea aria-label="姿势目标" value={draft.descriptions.pose ?? ''} placeholder="可用文字描述，或补充姿势参考"
-          maxLength={1000} onChange={e => editText('pose', e.currentTarget.value)} />
         {draft.pose && <label className="flex min-h-9 items-center gap-2 text-sm">
           <input type="checkbox" checked={draft.followPoseFraming === true}
             onChange={e => updateDraft({ followPoseFraming: e.currentTarget.checked })} />
@@ -567,10 +605,37 @@ function Studio2Page() {
           ? '保留姿势图的机位、景别及裁切，半身不补全。'
           : '仅换动作，保留母版机位、景别和裁切。'}</p>
         <p className="text-xs text-muted-foreground">参考图未展示、但新视角会看到的衣面会按当前款式保守补全，不额外露肤，不扩大取景。</p>
-      </div>}
+        </details>
+      </>}
     </>}
   </div>
   return <>
+    {historyMaster && <Dialog open onOpenChange={open => { if (!open && !op.current) setHistoryMaster(undefined) }}>
+      <DialogContent showCloseButton={false} className="max-h-[85dvh] gap-4 overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>将历史图存为母版</DialogTitle>
+          <DialogDescription>保存为所选角色的新版本；原有版本不会被覆盖。</DialogDescription>
+        </DialogHeader>
+        <img src={historyMaster.url} alt="所选历史图" className="mx-auto max-h-[32dvh] w-full rounded-md object-contain" />
+        <label className="grid gap-1 text-sm">保存到角色
+          <select className={field} disabled={busy} value={historyMaster.assetId}
+            onChange={event => { setHistoryMaster({ ...historyMaster, assetId: event.currentTarget.value }); setHistoryMasterError('') }}>
+            <option value="">新建角色…</option>
+            {state.assets.filter(row => row.versions.length).map(row => <option key={row.id} value={row.id}>
+              {row.name}{row.id === draft.assetId ? '（当前角色）' : ''}
+            </option>)}
+          </select>
+        </label>
+        {historyMaster.assetId && <p className="text-xs text-muted-foreground">新图作为造型母版。若所选角色已单独设置身份或形体参考，则沿用该参考。</p>}
+        {historyMasterError && <p role="alert" className="text-destructive">{historyMasterError}</p>}
+        <DialogFooter>
+          <Button type="button" variant="outline" className="min-h-11" disabled={busy} onClick={() => setHistoryMaster(undefined)}>取消</Button>
+          <Button type="button" className="min-h-11" disabled={busy} onClick={saveHistoryMaster}>
+            {busy ? '正在保存…' : historyMaster.assetId ? '保存新版本' : '继续新建角色'}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>}
     <header className="space-y-1">
       <h1 className="text-xl font-semibold">合成台 2</h1>
       <p className="text-sm text-muted-foreground">用同一人物母版，换姿势、服饰和背景。</p>
@@ -699,13 +764,10 @@ function Studio2Page() {
         <div className="grid grid-cols-2 gap-2">{editor.sketchCandidate ? <img src={editor.sketchCandidate.master.value} alt="造型母版" className="w-full rounded-md" /> : editor.master && thumb(editor.master, '造型母版')}{editor.identity && editor.identity.id !== editor.sketchCandidate?.master.image.id && thumb(editor.identity, '身份参考')}</div>
         <p className="text-xs text-muted-foreground">造型母版是编辑底图。选了单独的身份图，脸和发型按身份图；同图则保留母版身份。母版衣物遮挡多时，可另选形体基准。</p>
         <div className="flex flex-wrap gap-2">
-          {!editor.sketchCandidate && <>
-            <Button variant="outline" type="button" onClick={() => void pick('master')}>从相册选造型母版</Button>
-            <Button variant="outline" type="button" onClick={() => setHistoryPick('master')}>从生成历史选造型母版</Button>
-          </>}
-          <Button variant="outline" type="button" onClick={() => void pick('identity')}>从相册选身份图</Button>
-          <Button variant="outline" type="button" onClick={() => setHistoryPick('identity')}>从生成历史选身份图</Button>
-          {galleryButton('portrait', 'identity', '从人像库选身份图')}
+          {!editor.sketchCandidate && <Button variant="outline" type="button"
+            onClick={() => setSourcePicker({ target: 'master', label: '造型母版' })}>选择造型母版</Button>}
+          <Button variant="outline" type="button"
+            onClick={() => setSourcePicker({ target: 'identity', label: '身份图', library: 'portrait' })}>选择身份图</Button>
           {editor.master && <Button variant="outline" type="button" onClick={() => setEditor({ ...editor, identity: editor.master, confirmed: false })}>母版兼作身份图</Button>}
           {editor.sketchCandidate && <Button variant="outline" type="button" onClick={() =>
             setEditor({ ...editor, identity: editor.sketchCandidate?.sources.portrait, confirmed: false })}>后续沿用库里的人像参考</Button>}
@@ -714,10 +776,9 @@ function Studio2Page() {
           <p className="text-sm font-medium">形体基准（可选）</p>
           <p className="text-xs text-muted-foreground">建议使用同一目标人物的自然全身站姿，手臂稍离身体，穿普通不透明、轮廓清楚且不压缩身体的衣服。只参考形体，其他属性仍由各自的图片决定。</p>
           <div className="flex flex-wrap items-start gap-2">
-            <Button variant="outline" type="button" onClick={() => void pick('shape')}>从相册选形体基准图</Button>
-            <Button variant="outline" type="button" onClick={() => setHistoryPick('shape')}>从生成历史选形体基准图</Button>
-            {editor.shape && <Button variant="ghost" type="button"
-              onClick={() => setEditor({ ...editor, shape: undefined, reviewShape: false })}>移除形体基准图</Button>}
+            <Button variant="outline" type="button" onClick={() => setSourcePicker({ target: 'shape', label: '形体基准图',
+              remove: editor.shape ? () => setEditor({ ...editor, shape: undefined, reviewShape: false }) : undefined,
+            })}>{editor.shape ? '更换' : '选择'}形体基准图</Button>
           </div>
           {editor.shape && <>
             <div className="w-28">{thumb(editor.shape, '待确认形体基准')}</div>
@@ -740,23 +801,24 @@ function Studio2Page() {
       <p className="text-xs text-muted-foreground">只启用这张图要改的项目，其余沿用母版。</p>
       <fieldset disabled={busy} className="space-y-3">
         {coreChanges.map(renderChange)}
-        <div className="space-y-1 rounded-lg border p-3">
-          <label className="flex min-h-11 items-center gap-2 text-sm font-medium">
-            <input type="checkbox" className="size-4 shrink-0" checked={draft.modestCoverage === true}
-              onChange={e => updateDraft({ modestCoverage: e.currentTarget.checked })} />
-            脱敏（衣物遮盖）
-          </label>
-          <p className="text-xs text-muted-foreground">勾选后，要求用不透明衣物补齐画面内的必要遮盖。不勾选则沿用原规则。</p>
-        </div>
       </fieldset>
       <details className="space-y-3 rounded-lg border px-3 py-1">
         <summary className="min-h-11 cursor-pointer py-3 text-sm">
-          更多拍摄选项{secondaryChanges.some(key => draft.changes.includes(key)) && <span className="ml-2 text-primary">
-            已启用：{secondaryChanges.filter(key => draft.changes.includes(key)).map(shotLabel).join('、')}
+          更多拍摄选项{(secondaryChanges.some(key => draft.changes.includes(key)) || draft.modestCoverage) && <span className="ml-2 text-primary">
+            已启用：{[...secondaryChanges.filter(key => draft.changes.includes(key)).map(shotLabel), ...(draft.modestCoverage ? ['衣物遮盖'] : [])].join('、')}
           </span>}
         </summary>
         <fieldset disabled={busy} className="space-y-3">
           {secondaryChanges.map(renderChange)}
+          <div className="space-y-1 rounded-lg border p-3">
+            <label className="flex min-h-11 items-center gap-2 text-sm font-medium">
+              <input type="checkbox" className="size-4 shrink-0" checked={draft.modestCoverage === true}
+                onChange={e => updateDraft({ modestCoverage: e.currentTarget.checked })} />
+              脱敏（衣物遮盖）
+            </label>
+            <p className="text-xs text-muted-foreground">勾选后，要求用不透明衣物补齐画面内的必要遮盖。不勾选则沿用原规则。</p>
+          </div>
+
           {extraKinds.some(kind => draft.changes.includes(kind)) && <div className="flex flex-wrap gap-2">
             <label className="grid gap-1 text-sm">附加图职责<select className={field} value={draft.changes.includes(extra) ? extra : extraKinds.find(k => draft.changes.includes(k))}
               onChange={e => setExtra(e.currentTarget.value as ExtraKind)}>
@@ -764,12 +826,8 @@ function Studio2Page() {
             </select></label>
             <Button type="button" variant="outline" className="self-end" onClick={() => {
               const target = draft.changes.includes(extra) ? extra : extraKinds.find(k => draft.changes.includes(k))
-              if (target) void pick(target)
-            }}>从相册选附加图</Button>
-            <Button type="button" variant="outline" className="self-end" onClick={() => {
-              const target = draft.changes.includes(extra) ? extra : extraKinds.find(k => draft.changes.includes(k))
-              if (target) setHistoryPick(target)
-            }}>从生成历史选附加图</Button>
+              if (target) setSourcePicker({ target, label: CHANGES[target] + '附加图' })
+            }}>选择附加图</Button>
           </div>}
           {draft.extras.map(ref => <div key={ref.kind} className="flex items-center gap-2">
             <div className="w-24">{thumb(ref.image, CHANGES[ref.kind])}</div>
@@ -809,10 +867,10 @@ function Studio2Page() {
         <summary className="cursor-pointer text-sm font-medium">查看实际发送的图片和提示词</summary>
         <div className="mt-2 grid grid-cols-3 gap-2">{planned.plan.references.map(({ image, roles }, index) =>
           thumb(image, `图${index + 1} · ${roles.map(role => STUDIO2_ROLE_LABELS[role]).join('、')}`))}</div>
+        <Button type="button" variant="outline" className="mt-2 min-h-11" onClick={() => copyPrompt(planned.plan!.prompt)}>复制本次提示词</Button>
         <pre className="mt-2 whitespace-pre-wrap break-words text-xs">{planned.plan.prompt}</pre>
       </details> : <p className="text-sm text-muted-foreground">配置完成后可查看实际请求。</p>}
       <p className="text-xs text-muted-foreground">点击生成仅将上方列出的参考图和提示词发送给 {provider.name}，可能产生费用。</p>
-      {planned.plan && <Button type="button" variant="outline" onClick={() => copyPrompt(planned.plan!.prompt)}>复制本次提示词</Button>}
       {lastRun && state.history[0]?.id === lastRun && <div className="w-28">{thumb(state.history[0].result, '最新结果', () => showHistory(lastRun))}</div>}
     </section>
     <details ref={resultHistory} className={panel}>
@@ -877,6 +935,40 @@ function Studio2Page() {
       <Button type="button" className="min-h-11 w-full" disabled={busy || !!editor || !!sketchForm || !!visibleSuggestion || !planned.plan || keyStatus !== 'ready'}
         onClick={() => void generate()}>{busy ? '处理中…' : '生成图片'}</Button>
     </section>
+    {sourcePicker && <Dialog open onOpenChange={open => { if (!open) setSourcePicker(undefined) }}>
+      <DialogContent showCloseButton={false} className="max-h-[85dvh] gap-4 overflow-y-auto" onCloseAutoFocus={event => {
+        const action = nextSourceAction.current
+        nextSourceAction.current = undefined
+        if (action) {
+          event.preventDefault()
+          window.requestAnimationFrame(() => { if (active.current) action() })
+        }
+      }}>
+        <DialogHeader>
+          <DialogTitle>选择{sourcePicker.label}</DialogTitle>
+          <DialogDescription>选择图片来源，不会自动发送图片。</DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-2 [&>button]:min-h-11">
+          {sourcePicker.library && <Button type="button" onClick={() => {
+            nextSourceAction.current = () => setGallery({ slot: sourcePicker.library!, target: sourcePicker.target })
+            setSourcePicker(undefined)
+          }}>从{({ portrait: '人像库', costume: '服饰库', pose: '姿势库' })[sourcePicker.library]}选</Button>}
+          <Button type="button" variant="outline" onClick={() => {
+            nextSourceAction.current = () => { void pick(sourcePicker.target) }
+            setSourcePicker(undefined)
+          }}>从相册选</Button>
+          <Button type="button" variant="outline" onClick={() => {
+            nextSourceAction.current = () => setHistoryPick(sourcePicker.target)
+            setSourcePicker(undefined)
+          }}>从生成历史选</Button>
+          {sourcePicker.remove && <Button type="button" variant="ghost" onClick={() => {
+            sourcePicker.remove?.()
+            setSourcePicker(undefined)
+          }}>移除当前图片</Button>}
+          <Button type="button" variant="ghost" onClick={() => setSourcePicker(undefined)}>取消</Button>
+        </div>
+      </DialogContent>
+    </Dialog>}
     {historyPick && <AndroidHistoryImagePicker onClose={() => setHistoryPick(undefined)}
       options={[
         ...history.filter(item => isAndroidLocalImage(item.imageUrl)).map(item => ({

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { emptyStudio2, makeCharacterVersion, planFixedEdit, restoreStudio2Draft } from '../src/lib/androidFixedCharacter.ts'
+import { appendHistoryMaster, emptyStudio2, makeCharacterVersion, planFixedEdit, restoreStudio2Draft } from '../src/lib/androidFixedCharacter.ts'
 import { defaultBodyProfile } from '../src/lib/bodyProfile.ts'
 
 const ref = (id, bytes = 50) => ({ id, bytes })
@@ -415,4 +415,35 @@ test('the selected provider can reject oversized requests without silently dropp
   assert.throws(() => planFixedEdit({ ...d, outfit: ref('outfit', 5 << 20), pose: ref('pose', 5 << 20) },
     { ...version, master: ref('master', 5 << 20), identity: ref('master', 5 << 20) }), /合计最多 14 MiB/)
   assert.throws(() => planFixedEdit({ ...d, descriptions: { pose: '走'.repeat(4000) } }, version), /最多支持 4000 个提示词字符/)
+})
+
+test('history master appends to the selected character and activates its version without changing the other draft fields', () => {
+  const identity = ref('separate-identity')
+  const shape = ref('separate-shape')
+  const other = { id: 'other', name: 'Other', description: 'keep', versions: [{ ...version, identity, shape, number: 4 }] }
+  const current = { id: 'current', name: 'Current', description: '', versions: [version] }
+  const state = { ...emptyStudio2('gpt-image-2'), assets: [current, other], draft: draft({ assetId: current.id, version: 1, pose: ref('pose') }) }
+  const next = appendHistoryMaster(state, other.id, ref('history-photo'), 'record')
+  assert.deepEqual(next.draft, { ...state.draft, assetId: other.id, version: 5 })
+  assert.equal(next.assets[0], current)
+  assert.equal(next.assets[1].versions[0], other.versions[0])
+  assert.equal(next.assets[1].description, 'keep')
+  assert.deepEqual(next.assets[1].versions[1].identity, identity)
+  assert.deepEqual(next.assets[1].versions[1].shape, shape)
+  assert.equal(next.assets[1].versions[1].master.id, 'history-photo')
+  assert.equal(next.assets[1].versions[1].sourceHistoryId, 'record')
+  assert.equal(state.assets[1].versions.length, 1)
+  assert.throws(() => appendHistoryMaster(state, 'deleted', ref('photo'), 'record'), /已不可用/)
+})
+
+test('history master inherits standalone references from the currently selected version, not a newer version', () => {
+  const nextMaster = ref('new-master')
+  const newer = { ...version, number: 2, identity: ref('newer-identity') }
+  const current = { id: 'current', name: 'Current', description: '', versions: [{ ...version, shape: master }, newer] }
+  const state = { ...emptyStudio2('gpt-image-2'), assets: [current], draft: draft({ assetId: current.id, version: 1 }) }
+  const next = appendHistoryMaster(state, current.id, nextMaster, 'record')
+  const result = next.assets[0].versions[2]
+  assert.equal(result.number, 3)
+  assert.deepEqual(result.identity, nextMaster)
+  assert.equal(result.shape, undefined)
 })
