@@ -46,6 +46,7 @@ export function describeOutfitStyle(fields: OutfitStyleFields): string {
 }
 export type AndroidPhoto = { dataUrl: string; name: string } | { cancelled: true }
 type HeadEditRequest = { model: string; prompt: string; size: string; base: string; identity: string; mask: string; consent: boolean }
+type GarmentEditRequest = Omit<HeadEditRequest, 'identity'> & { quality: string }
 type GenerationRequest = { provider: AndroidProvider; model: string; prompt: string; images: string[]; size: string; quality: string }
 export type RemoteBackupStatus = { configured: boolean; enabled: boolean; appVersionCode: number; origin?: string; binding?: string }
 export type RemoteBackupItem = { backupId: string; source: BackupSource; createdAt: string; model: string; result: { mimeType: string; sizeBytes: number; sha256: string } }
@@ -73,6 +74,7 @@ interface RoleStudioBridge extends AndroidGalleryBridge, AndroidBackupBridge, Ga
   pickImage(): Promise<AndroidPhoto>
   extractOutfitStyle(input: { image: string; cachedOnly?: boolean }): Promise<{ fields?: OutfitStyleFields; cached: boolean }>
   generate(input: GenerationRequest): Promise<{ dataUrl: string }>
+  editGarment(input: GarmentEditRequest): Promise<{ dataUrl: string }>
   editHead(input: HeadEditRequest): Promise<{ dataUrl: string }>
   saveImage(input: { dataUrl: string; name: string }): Promise<void>
 }
@@ -117,6 +119,7 @@ export const androidStudio: RoleStudioBridge = {
   cancelBackup: async (input) => bridge().cancelBackup(input),
   extractOutfitStyle: async input => bridge().extractOutfitStyle(input),
   generate: async (input) => bridge().generate(input),
+  editGarment: async input => bridge().editGarment(input),
   editHead: async (input: HeadEditRequest) => bridge().editHead(input),
   saveImage: async (input) => bridge().saveImage(input),
 }

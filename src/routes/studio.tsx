@@ -1,3 +1,4 @@
+import { AndroidGarmentEdit } from '@/components/studio/AndroidGarmentEdit'
 import { AndroidOutfitText } from '@/components/studio/AndroidOutfitText'
 import { AndroidHistoryBackupButton } from '@/components/studio/AndroidHistoryBackupButton'
 import { studioBackupMetadata } from '@/lib/remoteBackupMetadata'
@@ -164,6 +165,7 @@ function StudioPage() {
     const activeForm = captureFormEdit(), epoch = routeEpoch.current
     return () => activeForm() && routeEpoch.current === epoch
   }, [captureFormEdit])
+  const [garmentBase, setGarmentBase] = useState<string>()
   const [comparison, setComparison] = useState<{ result: GenerationHistoryItem; wholeBody: boolean } | null>(null)
   const setComparisonResult = (result: GenerationHistoryItem, wholeBody = false) => setComparison({ result, wholeBody })
   const canCompareWholeBody = (result: GenerationHistoryItem) => {
@@ -1201,8 +1203,13 @@ function StudioPage() {
             <p className="text-xs text-muted-foreground">{referencePlan?.missingWholeBody
               ? '体型基准已丢失。请在附加参考图中重选，或切回形体表单。'
               : '头身比、躯干与腿长、软组织体量和腰胯比例都由体型图提供。形体表单和局部覆盖暂不参与，原设置不会删除。'}</p>
-            <Button type="button" variant="outline" size="sm" disabled={!hydrated}
-              onClick={() => setWholeBodyReference()}>返回独立形体参数</Button>
+            <div className="flex flex-wrap gap-2">
+              {referencePlan?.wholeBody && isAndroidLocalImage(referencePlan.wholeBody.url) &&
+                <Button type="button" variant="outline" size="sm" className="min-h-11" disabled={!hydrated || isGenerating}
+                  onClick={() => setGarmentBase(referencePlan.wholeBody?.url)}>用原图局部换装</Button>}
+              <Button type="button" variant="outline" size="sm" disabled={!hydrated}
+                onClick={() => setWholeBodyReference()}>返回独立形体参数</Button>
+            </div>
           </section> : <AndroidBodyProfile value={recipe.bodyProfile} sources={localBodySources} presets={bodyPresets}
             onChange={setBodyProfile} onPresetsChange={setBodyPresets} disabled={!hydrated} />)}
           {/* 2. 协议、模型与可折叠高级参数 */}
@@ -2088,6 +2095,9 @@ function StudioPage() {
         {generateButton}
       </section>}
 
+      {garmentBase && <AndroidGarmentEdit base={garmentBase} model={apiConfig.providers.gpt.model}
+        quality={apiConfig.gptParams.quality} initialOutfit={referencePlan?.outfitText ?? ''}
+        onClose={() => setGarmentBase(undefined)} />}
       <ReferenceComparisonDialog result={comparison?.result ?? null} wholeBody={comparison?.wholeBody} open={comparison !== null} onOpenChange={(open) => !open && setComparison(null)} />
       {/* 生成结果全屏放大灯箱 */}
       {android ? <AndroidImageViewer albumKey={androidAlbumKey(zoomHistoryItem)}
