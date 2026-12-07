@@ -95,3 +95,52 @@ test('partially visible shape does not define stature or the output crop', () =>
   assert.doesNotMatch(textOnly, /图4/)
   assert.doesNotMatch(promptFor({ ...full, wholeBodyReferenceId: undefined }), /缺失骨段视为未知/)
 })
+
+test('text outfit replaces the image, renumbers pose and shape, and blocks clothing-only extras', () => {
+  const costume = { ...recipe.costume, 预览图: img('only the outfit slot'), 服装名称: '不应发出的本地服饰名称' }
+  const outfitText = '水洗蓝直筒裤，浅色明线'
+  const textRecipe = { ...recipe, costume, outfitMode: 'style-only', outfitStyle: outfitText,
+    extraImages: [...recipe.extraImages, { id:'outfit-extra', name:'冲突图', url:img('other outfit'), useFeatures:'服装' }] }
+  const plan = androidReferencePlan(textRecipe)
+  assert.equal(plan.costume, null)
+  assert.equal(plan.pose.index, 2)
+  assert.equal(plan.wholeBody.index, 3)
+  assert.deepEqual(androidGenerationRequest(textRecipe, config, promptFor(textRecipe)).images, [img('slots'), img('slots'), whole.url])
+  assert.match(promptFor(textRecipe), /图2（姿势槽）.*动作、镜头与构图/)
+  assert.match(promptFor(textRecipe), /按已确认的款式描述穿搭：水洗蓝直筒裤/)
+  assert.match(promptFor(textRecipe), /体量和比例分别保持.*躯干厚度、臀胯宽度及大腿厚度/)
+  assert.doesNotMatch(promptFor(textRecipe), /图4|不应发出的本地服饰名称|只提取图/)
+  assert.match(androidReferenceSummary(textRecipe).join('|'), /服饰：只发文字/)
+  const imageRecipe = { ...textRecipe, outfitMode: 'image' }
+  assert.deepEqual(androidGenerationRequest(imageRecipe, config, promptFor(imageRecipe)).images, [img('slots'), costume.预览图, img('slots'), whole.url])
+  assert.doesNotMatch(promptFor(imageRecipe), /水洗蓝直筒裤/)
+})
+
+test('text-only outfit needs confirmation text and at least one actual image; manual text needs no outfit image', () => {
+  const manual = { portrait: recipe.portrait, costume: null, pose: null, outfitMode: 'style-only', outfitStyle: '棉质白衬衫' }
+  assert.deepEqual(androidGenerationRequest(manual, config, promptFor(manual)).images, [img('slots')])
+  assert.match(promptFor(manual), /棉质白衬衫/)
+  const blank = { ...recipe, outfitMode: 'style-only', outfitStyle: ' ' }
+  assert.match(promptFor(blank), /填写或采用/)
+  assert.throws(() => androidGenerationRequest(blank, config, promptFor(blank)), /填写或采用/)
+  const noImages = { ...manual, portrait: null, costume: recipe.costume }
+  assert.match(promptFor(noImages), /至少一张可发送的参考图/)
+  assert.throws(() => androidGenerationRequest(noImages, config, promptFor(noImages)), /至少一张可发送的参考图/)
+})
+
+test('outfit mode and confirmed text survive history and local backup, but comparison does not show the unsent outfit image', async () => {
+  const textRecipe = { ...recipe, outfitMode: 'style-only', outfitStyle: '水洗蓝直筒裤' }
+  const prompt = promptFor(textRecipe)
+  const snapshot = await snapshotGeneration(textRecipe, config, prompt, null)
+  snapshot.submittedExtraOffsets = [1]
+  const row = { provider:'gpt', prompt, id:'text-outfit', createdAt:1, model:'gpt-image-1', imageUrl:img('result'), recipeSummary:'fixture', snapshot }
+  assert.deepEqual(comparisonReferences(row).map(item => item.id), ['portrait', 'pose', 'extra:1'])
+  const restored = prepareHistoryRestore(row)
+  assert.equal(restored.kind, 'full')
+  assert.equal(restored.snapshot.recipe.outfitMode, 'style-only')
+  assert.equal(restored.snapshot.recipe.outfitStyle, '水洗蓝直筒裤')
+  const b = { recipe:textRecipe, history:[row], customPrompt:null, poseDepthMode:false, preferences:androidBackupPreferences(config) }
+  const decoded = parseAndroidBackup(new TextDecoder().decode(serializeAndroidBackup(b)))
+  assert.equal(promptFor(decoded.recipe), prompt)
+  assert.equal(decoded.history[0].snapshot.recipe.outfitStyle, '水洗蓝直筒裤')
+})

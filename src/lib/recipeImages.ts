@@ -47,6 +47,8 @@ export function uploadedReferences(name: string, url: string, width: number, hei
 export function recipeBackup(recipe: RecipeState): RecipeState {
   return {
     ...(recipe.bodyProfile && { bodyProfile: recipe.bodyProfile }),
+    ...(recipe.outfitMode && { outfitMode: recipe.outfitMode }),
+    ...(recipe.outfitStyle !== undefined && { outfitStyle: recipe.outfitStyle }),
     portrait: recipe.portrait?.source === 'upload' ? null : recipe.portrait,
     costume: recipe.costume?.source === 'upload' ? null : recipe.costume,
     pose: recipe.pose?.source === 'upload' ? null : recipe.pose,

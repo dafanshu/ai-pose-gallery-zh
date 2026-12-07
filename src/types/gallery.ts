@@ -89,6 +89,8 @@ export interface RecipeState {
   bodyProfile?: BodyProfile
   portrait: PortraitItem | null
   costume: CostumeItem | null
+  outfitMode?: 'image' | 'style-only'
+  outfitStyle?: string
   pose: PoseItem | null
   workflowImages?: Record<string, ExtraReferenceImage>
   workflowImagesIdentity?: string

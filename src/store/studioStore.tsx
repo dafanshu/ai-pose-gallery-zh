@@ -99,6 +99,8 @@ interface StudioContextValue {
   startGeneration: (overridePrompt?: string) => Promise<void>
   refreshStitchPreview: () => Promise<void>
   setPortrait: (item: PortraitItem | null) => void
+  setOutfitMode: (mode: NonNullable<RecipeState['outfitMode']>) => void
+  setOutfitStyle: (text: string) => void
   setCostume: (item: CostumeItem | null) => void
   setPose: (item: PoseItem | null) => void
   togglePortrait: (item: PortraitItem) => void
@@ -145,6 +147,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         wholeBodyReferenceId: typeof parsed.wholeBodyReferenceId === 'string' ? parsed.wholeBodyReferenceId : undefined,
         portrait: parsed.portrait ?? null,
         costume: parsed.costume ?? null,
+        outfitMode: parsed.outfitMode === 'style-only' ? 'style-only' : undefined,
+        outfitStyle: typeof parsed.outfitStyle === 'string' ? parsed.outfitStyle.slice(0, 1000) : undefined,
         pose: parsed.pose ?? null,
         extraImages: Array.isArray(parsed.extraImages) ? parsed.extraImages : [],
       }
@@ -266,6 +270,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           wholeBodyReferenceId: typeof savedRecipe.wholeBodyReferenceId === 'string' ? savedRecipe.wholeBodyReferenceId : undefined,
           portrait: savedRecipe.portrait ?? null,
           costume: savedRecipe.costume ?? null,
+          outfitMode: savedRecipe.outfitMode === 'style-only' ? 'style-only' : undefined,
+          outfitStyle: typeof savedRecipe.outfitStyle === 'string' ? savedRecipe.outfitStyle.slice(0, 1000) : undefined,
           pose: savedRecipe.pose ?? null,
           workflowImages: savedRecipe.workflowImages ?? {},
           workflowImagesIdentity: savedRecipe.workflowImagesIdentity,
@@ -390,7 +396,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   }
 
   const setPortrait = (portrait: PortraitItem | null) => setRecipe((r) => ({ ...r, portrait }))
-  const setCostume = (costume: CostumeItem | null) => setRecipe((r) => ({ ...r, costume }))
+  const setOutfitMode = (outfitMode: NonNullable<RecipeState['outfitMode']>) => setRecipe(r => ({ ...r, outfitMode }))
+  const setOutfitStyle = (outfitStyle: string) => setRecipe(r => ({ ...r, outfitStyle: outfitStyle.slice(0, 1000) }))
+  const setCostume = (costume: CostumeItem | null) => setRecipe(r => ({ ...r, costume, outfitStyle: undefined }))
   const setPose = (pose: PoseItem | null) => setRecipe((r) => ({ ...r, pose }))
 
   const setPoseDepthMode = (val: boolean) => {
@@ -414,7 +422,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   }
   const toggleCostume = (item: CostumeItem) => {
     const remove = recipe.costume?.id === item.id && (recipe.costume.selectedView || 'front') === (item.selectedView || 'front')
-    setRecipe((r) => ({ ...r, costume: remove ? null : item }))
+    setRecipe((r) => ({ ...r, costume: remove ? null : item, outfitStyle: undefined }))
     toast.success(remove ? '已移除服装' : `已选服装：${item.服装名称}`)
   }
   const togglePose = (item: PoseItem) => {
@@ -516,6 +524,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       portrait: portraitPool.length
         ? portraitPool[Math.floor(Math.random() * portraitPool.length)]
         : prev.portrait,
+      ...(costumePool.length && { outfitStyle: undefined }),
       costume: costumePool.length
         ? costumePool[Math.floor(Math.random() * costumePool.length)]
         : prev.costume,
@@ -541,7 +550,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       toast.info(scope === 'similar' ? '没有其他同类素材，可切到“全部”再试' : '没有其他可用素材')
       return
     }
-    setRecipe((previous) => ({ ...previous, [slot]: next[slot] }))
+    setRecipe((previous) => ({ ...previous, [slot]: next[slot], ...(slot === 'costume' && { outfitStyle: undefined }) }))
     toast.success(`已更换${{ portrait: '人像', costume: '服装', pose: '姿势' }[slot]}，其他参考保持不变`)
   }
 
@@ -844,6 +853,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         refreshStitchPreview,
         setPortrait,
         setCostume,
+        setOutfitMode,
+        setOutfitStyle,
         setPose,
         togglePortrait,
         toggleCostume,

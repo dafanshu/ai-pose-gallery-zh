@@ -153,14 +153,15 @@ export function androidFormConfig(config: ApiConfig): ApiConfig {
 export function androidReferenceImages(recipe: RecipeState): string[] {
   const plan = androidReferencePlan(recipe)
   if (plan.missingWholeBody) throw new Error('整图体型基准已丢失，请重选附加图或返回形体表单')
+  if (plan.outfitText === '') throw new Error('请先填写或采用服饰款式描述')
   const refs = [
     recipe.portrait && (recipe.portrait.原图 || recipe.portrait.缩略图),
-    recipe.costume && (recipe.costume.预览图 || recipe.costume.原图 || recipe.costume.缩略图),
+    plan.costume !== null && recipe.costume && (recipe.costume.预览图 || recipe.costume.原图 || recipe.costume.缩略图),
     recipe.pose && poseImagePath(recipe.pose),
     ...plan.sent.map(({ url }) => url),
   ].filter((value): value is string => Boolean(value))
   if (refs.length < 1 || refs.length > ANDROID_REFERENCE_LIMIT) {
-    throw new Error('请选择 1–6 张本地参考图')
+    throw new Error(!refs.length && plan.outfitText !== null ? '请另外选择至少一张可发送的参考图，例如人像、姿势或整图体型基准。' : '请选择 1–6 张本地参考图')
   }
   if (refs.some(value => !localRaster.test(value))) {
     throw new Error('历史参考图未存入备份或不是本地图片。请从图库重选，或重新添加附加参考图后再生成。')

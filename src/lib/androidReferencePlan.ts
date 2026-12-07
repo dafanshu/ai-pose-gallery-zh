@@ -42,7 +42,9 @@ export function androidReferencePlan(recipe: RecipeState) {
   const wholeOffset = recipe.wholeBodyReferenceId ? extras.findIndex(item => item.id === recipe.wholeBodyReferenceId) : -1
   const missingWholeBody = Boolean(recipe.wholeBodyReferenceId && wholeOffset < 0)
   const portrait = recipe.portrait ? 1 : null
-  const costume = recipe.costume ? 1 + Number(portrait !== null) : null
+  const outfitText = recipe.outfitMode === 'style-only' ? (recipe.outfitStyle ?? '').trim() : null
+  const hasOutfit = outfitText !== null || Boolean(recipe.costume)
+  const costume = outfitText === null && recipe.costume ? 1 + Number(portrait !== null) : null
   const mainSlots = Number(portrait !== null) + Number(costume !== null)
   const mainPose = recipe.pose ? 1 + mainSlots : null
   const extraPoseOffset = mainPose === null ? extras.findIndex((item, offset) => offset !== wholeOffset && item.useAsPose === true && !excludesPose(item)) : -1
@@ -58,13 +60,13 @@ export function androidReferencePlan(recipe: RecipeState) {
     const ordinary = labels(item.useFeatures)
     const use = ordinary.filter(part => {
       const key = normalizeLabel(part)
-      return !BODY_LABEL.test(key) && !POSE_LABEL.test(key) && !excluded.has(key) && !(recipe.costume && OUTFIT_LABEL.test(key))
+      return !BODY_LABEL.test(key) && !POSE_LABEL.test(key) && !excluded.has(key) && !(hasOutfit && OUTFIT_LABEL.test(key))
     })
     const poseAuthorized = offset === extraPoseOffset
     const bodyAuthorized = bodyOwners.has(offset)
     // Preserve the legacy bare-reference behavior only for ordinary cards with
     // no competing main (or explicitly selected) role.
-    const generic = !recipe.costume && mainPose === null && extraPoseOffset === -1 &&
+    const generic = !hasOutfit && mainPose === null && extraPoseOffset === -1 &&
       item.useAsPose !== true && !ordinary.length && !bodyAuthorized && (!recipe.wholeBodyReferenceId || !item.bodyOverrides?.length)
     if (!use.length && !bodyAuthorized && !poseAuthorized && !generic) return []
     return [{ item, offset, use, avoid, bodyAuthorized, poseAuthorized, wholeBody: false, url: item.cropUrl ?? item.url }]
@@ -74,7 +76,7 @@ export function androidReferencePlan(recipe: RecipeState) {
   const extraPose = sent.find(entry => entry.poseAuthorized)
   const pose = mainPose !== null ? { index: mainPose, kind: 'main' as const }
     : extraPose ? { index: extraPose.index, kind: 'extra' as const } : null
-  return { sent, sources, pose, portrait, costume, wholeBody, missingWholeBody, useBodyForm, imageCount: first - 1 + sent.length }
+  return { sent, sources, pose, portrait, costume, outfitText, wholeBody, missingWholeBody, useBodyForm, imageCount: first - 1 + sent.length }
 }
 
 /** Uses the same slot order and filtered extras as the actual request. */
@@ -84,6 +86,7 @@ export function androidReferenceSummary(recipe: RecipeState, plan = androidRefer
   if (portrait !== null) rows.push(`身份：图${portrait}`)
   if (pose) rows.push(`动作、镜头与景别：图${pose.index}`)
   if (costume !== null) rows.push(`服饰：图${costume}`)
+  if (plan.outfitText !== null) rows.push(plan.outfitText ? '服饰：只发文字，不发送服饰槽图片' : '服饰：请先填写或采用款式描述')
   if (plan.wholeBody) rows.push(`整图保体型：图${plan.wholeBody.index}（用整图，停用形体表单与局部覆盖）`)
   if (plan.missingWholeBody) rows.push('整图体型基准已丢失，请重选附加图或返回形体表单')
   if (plan.useBodyForm && plan.imageCount > 0) {

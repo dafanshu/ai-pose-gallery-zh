@@ -1,3 +1,4 @@
+import { AndroidOutfitText } from '@/components/studio/AndroidOutfitText'
 import { AndroidHistoryBackupButton } from '@/components/studio/AndroidHistoryBackupButton'
 import { studioBackupMetadata } from '@/lib/remoteBackupMetadata'
 import { AndroidReferenceFavoritesDialog } from '@/components/studio/AndroidReferenceFavoritesDialog'
@@ -132,6 +133,8 @@ function StudioPage() {
     startGeneration,
     setPortrait,
     setCostume,
+    setOutfitMode,
+    setOutfitStyle,
     setPose,
     toggleRecipePoseDepth,
     addExtraImage,
@@ -425,9 +428,11 @@ function StudioPage() {
 
   const extraImages = recipe.extraImages || []
   const extraCrop = android && extraCropId ? extraImages.find(item => item.id === extraCropId) : undefined
-  const referenceCount = [recipe.portrait, recipe.costume, recipe.pose].filter(Boolean).length + extraImages.length
+  const outfitTextOnly = android && recipe.outfitMode === 'style-only'
+  const outfitSource = recipe.costume?.预览图 || recipe.costume?.原图 || recipe.costume?.缩略图
+  const referenceCount = [recipe.portrait, !outfitTextOnly && recipe.costume, recipe.pose].filter(Boolean).length + extraImages.length
   const referencePlan = android ? androidReferencePlan(recipe) : undefined
-  const sentReferenceCount = referenceCount - extraImages.length + (referencePlan?.sent.length ?? 0)
+  const sentReferenceCount = referencePlan?.imageCount ?? referenceCount
   const localBodySources = referencePlan?.sources
   const wholeBodyMode = android && Boolean(recipe.wholeBodyReferenceId)
   const sentExtras = new Map(referencePlan?.sent.map(entry => [entry.offset, entry]))
@@ -438,13 +443,13 @@ function StudioPage() {
   const [androidPoseFocus, setAndroidPoseFocus] = useState<ReturnType<typeof androidSelectedPoseGroup>>(null)
   const selectedPoseGroup = androidSelectedPoseGroup(recipe.pose?.id)
   const openAndroidGallery = (slot: ReferenceSlot) => {
-    if (uploadingSlot !== null || (referenceCount >= androidReferenceLimit && !recipe[slot])) return
+    if (uploadingSlot !== null || (referenceCount >= androidReferenceLimit && !recipe[slot] && !(slot === 'costume' && outfitTextOnly))) return
     setAndroidPoseFocus(null)
     setAndroidGallerySlot(slot)
   }
   const selectAndroidGallery = (item: AndroidGalleryItem) => {
     const slot = androidGallerySlot
-    if (!slot || item.slot !== slot || (referenceCount >= androidReferenceLimit && !recipe[slot])) return
+    if (!slot || item.slot !== slot || (referenceCount >= androidReferenceLimit && !recipe[slot] && !(slot === 'costume' && outfitTextOnly))) return
     // Materialize the selected local image as a normal reference so it survives pack replacement
     // and feeds the existing recipe, generation and history path without fetching any URL.
     const refs = uploadedReferences(item.name, item.dataUrl, 0, 0, 0)
@@ -621,6 +626,10 @@ function StudioPage() {
   }
 
   const handleGenerate = () => {
+    if (referencePlan?.outfitText === '') {
+      toast.error('请先填写或采用服饰款式描述')
+      return
+    }
     if (activeProvider === 'comfyui') {
       const cp = apiConfig.comfyuiParams
       const workflowImages = recipe.workflowImagesIdentity === workflowIdentity(cp.workflowJson) ? recipe.workflowImages || {} : {}
@@ -778,6 +787,19 @@ function StudioPage() {
             )}
             {/* 3 个核心图库槽位：手机端单列舒展展示，平板/桌面端三列并排 */}
             {android ? <AndroidReferenceSlots recipe={recipe} busy={uploadingSlot} count={referenceCount} limit={androidReferenceLimit} onPick={openAndroidGallery} onFavorites={setAndroidFavoritesSlot}
+              outfitControls={<div className="basis-full min-w-0 space-y-2">
+                <label className="grid gap-1 text-xs font-medium">服饰发送方式
+                  <select aria-label="服饰发送方式" className="min-h-11 rounded-md border bg-background px-2"
+                    value={outfitTextOnly ? 'style-only' : 'image'} disabled={isGenerating}
+                    onChange={event => setOutfitMode(event.currentTarget.value === 'style-only' ? 'style-only' : 'image')}>
+                    <option value="image">发送服饰图</option>
+                    <option value="style-only">只取款式（仅文字）</option>
+                  </select>
+                </label>
+                {outfitTextOnly && <AndroidOutfitText key={`${restoreVersion}:${recipe.costume?.id ?? ''}:${recipe.costume?.selectedView ?? ''}`}
+                  source={isAndroidLocalImage(outfitSource) ? outfitSource : ''} value={recipe.outfitStyle ?? ''} disabled={isGenerating}
+                  onChange={setOutfitStyle} />}
+              </div>}
               onPoseView={selectedPoseGroup ? () => {
                 setAndroidPoseFocus(selectedPoseGroup)
                 setAndroidGallerySlot('pose')
@@ -2073,7 +2095,7 @@ function StudioPage() {
         current={!hydrated ? null : androidFavoritesSlot === 'extra'
           ? currentFavoriteExtra ? { slot: 'extra', item: currentFavoriteExtra } : null
           : referenceFavorite(androidFavoritesSlot, recipe)}
-        canUse={hydrated && uploadingSlot === null && ((androidFavoritesSlot !== 'extra' && Boolean(recipe[androidFavoritesSlot])) || referenceCount < androidReferenceLimit)}
+        canUse={hydrated && uploadingSlot === null && ((androidFavoritesSlot !== 'extra' && Boolean(recipe[androidFavoritesSlot])) || (androidFavoritesSlot === 'costume' && outfitTextOnly) || referenceCount < androidReferenceLimit)}
         safeMode={safeMode}
         onClose={() => setAndroidFavoritesSlot(null)}
         onGallery={androidFavoritesSlot !== 'extra' ? () => {
@@ -2086,7 +2108,7 @@ function StudioPage() {
         } : undefined}
         onSelect={(entry) => {
           if (entry.slot !== androidFavoritesSlot || !hydrated || uploadingSlot !== null) return
-          if (referenceCount >= androidReferenceLimit && (entry.slot === 'extra' || !recipe[entry.slot])) return
+          if (referenceCount >= androidReferenceLimit && (entry.slot === 'extra' || !recipe[entry.slot]) && !(entry.slot === 'costume' && outfitTextOnly)) return
           if (entry.slot === 'extra') {
             if (extraImages.some(item => sameFavorite({ slot: 'extra', item }, entry))) {
               toast.info('这张附加图及其设置已在当前配方中')
@@ -2193,7 +2215,7 @@ function AndroidPromptInput({ draft, fallback, recipe, stylePreset, disabled }: 
   const custom = useSyncExternalStore(draft.subscribe, draft.read)
   const plan = androidReferencePlan(recipe)
   const hasExtras = Boolean(recipe.extraImages?.length)
-  const supplementalOnly = plan.useBodyForm || Boolean(recipe.wholeBodyReferenceId || recipe.pose) || hasExtras
+  const supplementalOnly = plan.useBodyForm || Boolean(recipe.wholeBodyReferenceId || recipe.pose) || hasExtras || plan.outfitText !== null
   const applied = androidReferenceSummary(recipe, plan)
   return <>
     {supplementalOnly && <p className="text-xs text-muted-foreground">这里编辑补充创作要求。下方是按当前表单重新组装的完整提示词。已选姿势时，动作、镜头和构图以姿势槽为准。{plan.wholeBody ? '可确认的形体以整图体型基准为准；全身取景所需的缺失部位按自然比例补足。' : plan.useBodyForm && '身材以基础形体和明确勾选的附图局部覆盖为准。'}</p>}

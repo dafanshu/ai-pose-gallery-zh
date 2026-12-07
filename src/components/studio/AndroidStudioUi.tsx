@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { type ReactNode, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { CheckIcon, DownloadIcon, ImagePlusIcon, LoaderCircleIcon, StarIcon, XIcon } from 'lucide-react'
 import { Dialog, DialogClose, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import { ZoomViewport } from '@/components/common/ZoomViewport'
@@ -77,9 +77,10 @@ export function AndroidImageViewer({ imageUrl, open, onOpenChange, albumKey, seq
   </Dialog>
 }
 
-export function AndroidReferenceSlots({ recipe, busy, count, limit, onPick, onFavorites, onClear, onPreview, onPoseView }: {
+export function AndroidReferenceSlots({ recipe, busy, count, limit, onPick, onFavorites, onClear, onPreview, onPoseView, outfitControls }: {
   recipe: RecipeState; busy: string | null; count: number; limit: number
   onPoseView?: () => void
+  outfitControls?: ReactNode
   onPick: (slot: ReferenceSlot) => void; onFavorites: (slot: ReferenceSlot) => void; onClear: (slot: ReferenceSlot) => void; onPreview: (url: string) => void
 }) {
   const slots = [
@@ -95,7 +96,7 @@ export function AndroidReferenceSlots({ recipe, busy, count, limit, onPick, onFa
         <div className="text-sm font-medium">{label}</div>
         <p className="truncate text-xs text-muted-foreground">{item ? name : '可选，从本机图库选取'}{slot === 'pose' && recipe.pose?.角度 ? ' · ' + recipe.pose.角度 : ''}</p>
         {item && !isAndroidLocalImage(url) && <p className="text-xs text-amber-700 dark:text-amber-400">图片不在本机，请从图库重新选择</p>}
-        <Button variant="outline" size="sm" className="mt-1 min-h-11 max-w-full px-2 text-xs" disabled={busy !== null || (!item && count >= limit)} onClick={() => onPick(slot)}>
+        <Button variant="outline" size="sm" className="mt-1 min-h-11 max-w-full px-2 text-xs" disabled={busy !== null || (!item && count >= limit && !(slot === 'costume' && recipe.outfitMode === 'style-only'))} onClick={() => onPick(slot)}>
           {busy === slot && <LoaderCircleIcon className="size-4 animate-spin" />}{item ? '更换图库素材' : '从图库选择'}
         </Button>
         <Button type="button" variant="outline" size="sm" aria-label={`${label}收藏`} className="ml-1 mt-1 min-h-11 px-2 text-xs"
@@ -104,6 +105,7 @@ export function AndroidReferenceSlots({ recipe, busy, count, limit, onPick, onFa
           disabled={busy !== null} onClick={onPoseView}>切换视角</Button>}
       </div>
       {item && <Button variant="ghost" size="icon" className="min-h-11 min-w-11" aria-label={`移除${label}参考图`} onClick={() => onClear(slot)}><XIcon className="size-4" /></Button>}
+      {slot === 'costume' && outfitControls}
     </div>)}
   </div>
 }
