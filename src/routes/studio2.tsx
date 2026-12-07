@@ -8,18 +8,18 @@ import { studio2BackupMetadata } from '@/lib/remoteBackupMetadata'
 import { createFileRoute, Link, useBlocker } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AndroidCharacterArchive } from '@/components/studio/AndroidCharacterArchive'
-import { AndroidCharacterVersionPicker } from '@/components/studio/AndroidCharacterVersionPicker'
+import { AndroidCharacterVersionPicker, type CharacterVersionSelection } from '@/components/studio/AndroidCharacterVersionPicker'
 import { AndroidBodyProfile } from '@/components/studio/AndroidBodyProfile'
 import { AndroidHeadEdit } from '@/components/studio/AndroidHeadEdit'
 import { AndroidGalleryDialog } from '@/components/studio/AndroidGalleryDialog'
 import { AndroidImageViewer, AndroidSaveImage } from '@/components/studio/AndroidStudioUi'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { ANDROID_IMAGE_MODELS, ANDROID_PROVIDERS, androidStudio, describeOutfitStyle, getAndroidProvider, isAndroidStudio, OUTFIT_STYLE_LABELS, type AndroidProvider, type OutfitStyleFields } from '@/lib/androidStudio'
-import { CHANGES, MODEL_QUALITIES, MODEL_SIZES, STUDIO2_POSE_FACINGS, STUDIO2_ROLE_LABELS, appendHistoryMaster, emptyStudio2, makeCharacterVersion, planFixedEdit, planPhotoLineArt, planSketchMaster,
+import { CHANGES, MODEL_QUALITIES, MODEL_SIZES, STUDIO2_POSE_FACINGS, STUDIO2_ROLE_LABELS, emptyStudio2, historyMasterVersionDefaults, makeCharacterVersion, planFixedEdit, planPhotoLineArt, planSketchMaster,
   readStudio2, readStudio2Image, studio2OutfitPoseConflict, restoreStudio2Draft, stagePhotoLineArt, stageSketchMasterResult, stageStudio2Image, writeStudio2, writeStudio2Draft,
   type Change, type ExtraKind, type SketchMasterSources, type StoredImage, type Studio2Draft, type Studio2State } from '@/lib/androidFixedCharacter'
 import { androidAlbumKey } from '@/lib/androidAlbumMarks'
@@ -52,7 +52,7 @@ type SketchForm = Partial<Record<SketchSlot, StoredImage>> & {
 }
 type PickTarget = SketchSlot | 'master' | 'identity' | 'shape' | 'outfit' | 'pose' | ExtraKind
 type Editor = { assetId?: string; name: string; description: string; master?: StoredImage; identity?: StoredImage; shape?: StoredImage;
-  confirmed: boolean; reviewShape?: boolean; reviewBody: boolean; body: BodyProfile; sourceHistoryId?: string; sketchCandidate?: SketchCandidate }
+  confirmed: boolean; reviewShape?: boolean; reviewBody: boolean; body: BodyProfile; sourceHistoryId?: string; sketchCandidate?: SketchCandidate; imported?: { baseVersion: number; photo: PendingPhoto; body?: BodyProfile } }
 
 function Studio2Entry() {
   return isAndroidStudio() ? <Studio2Page /> : <Link to="/studio">返回合成台</Link>
@@ -105,29 +105,34 @@ function Studio2Page() {
   const [extractingOutfit, setExtractingOutfit] = useState(false)
   const [versionPickerOpen, setVersionPickerOpen] = useState(false)
   const [editor, setEditor] = useState<Editor>()
-  const [historyMaster, setHistoryMaster] = useState<{ id: string; url: string; assetId: string; body?: BodyProfile }>()
-  const [historyMasterError, setHistoryMasterError] = useState('')
+  const [importTargetOpen, setImportTargetOpen] = useState(false)
+  const editorPanel = useRef<HTMLFieldSetElement>(null)
+  const showingEditor = Boolean(editor)
+  useEffect(() => {
+    if (showingEditor) editorPanel.current?.scrollIntoView({ block: 'start' })
+  }, [showingEditor])
   const [sketchForm, setSketchForm] = useState<SketchForm>()
   const [lineArtPending, setLineArtPending] = useState(false)
   const [headBase, setHeadBase] = useState<string>()
   const [presets, setPresets] = useState<BodyPreset[]>()
   const [extra, setExtra] = useState<ExtraKind>('background')
   const [gallery, setGallery] = useState<{ slot: 'portrait' | 'costume' | 'pose'; target: PickTarget }>()
-  const [preview, setPreview] = useState<{ image: StoredImage } | { historyId: string }>()
+  const [preview, setPreview] = useState<{ image: StoredImage; localUrl?: string } | { historyId: string }>()
   const previewIndex = preview && 'historyId' in preview ? state?.history.findIndex(item => item.id === preview.historyId) ?? -1 : -1
   const previewRecord = previewIndex >= 0 ? state?.history[previewIndex] : undefined
   const previewImage = preview && 'image' in preview ? preview.image : previewRecord?.result
   const [previewLoaded, setPreviewLoaded] = useState<{ id: string; url: string }>()
+  const localPreview = preview && 'image' in preview ? preview.localUrl : undefined
   useEffect(() => {
-    if (!previewImage) return
+    if (!previewImage || localPreview) return
     let activeLoad = true
     void readStudio2Image(previewImage).then(
       url => { if (activeLoad) setPreviewLoaded({ id: previewImage.id, url }) },
       () => { if (activeLoad) setPreviewLoaded({ id: previewImage.id, url: '' }) },
     )
     return () => { activeLoad = false }
-  }, [previewImage])
-  const previewSrc = previewImage && previewLoaded?.id === previewImage.id ? previewLoaded.url : undefined
+  }, [previewImage, localPreview])
+  const previewSrc = localPreview ?? (previewImage && previewLoaded?.id === previewImage.id ? previewLoaded.url : undefined)
   const [lastRun, setLastRun] = useState('')
   const [historyLimit, setHistoryLimit] = useState(6)
   const resultHistory = useRef<HTMLDetailsElement>(null)
@@ -242,45 +247,37 @@ function Studio2Page() {
       confirmed: false, reviewBody: false, body: body ?? defaultBodyProfile(false) })
     window.scrollTo({ top: 0 })
   })
+  const importedEditor = (photo: PendingPhoto, sourceHistoryId: string | undefined, body: BodyProfile | undefined,
+    selection?: CharacterVersionSelection, master = photo.image): Editor => {
+    const target = latest.current?.assets.find(row => row.id === selection?.assetId)
+    const base = target?.versions.find(row => row.number === selection?.version)
+    const defaults = historyMasterVersionDefaults(master, base, body)
+    return { ...defaults, assetId: base ? target?.id : undefined, name: base ? target?.name ?? '' : '',
+      description: base ? target?.description ?? '' : '', sourceHistoryId,
+      confirmed: false, reviewBody: false, imported: { baseVersion: base?.number ?? 0, photo, body } }
+  }
   const autoSource = useRef('')
   useEffect(() => {
     if (!source) { autoSource.current = ''; return }
     if (!state || !hydrated || autoSource.current === source) return
     autoSource.current = source
     const item = history.find(entry => entry.id === source)
-    if (item && isAndroidLocalImage(item.imageUrl)) {
-      const current = state.assets.find(row => row.id === state.draft.assetId && row.versions.length)
-      setHistoryMaster({ id: item.id, url: item.imageUrl, body: item.snapshot?.recipe.bodyProfile, assetId: current?.id ?? '' })
-      setHistoryMasterError('')
-    } else setError('找不到所选历史图片，请从历史或相册重新选择')
+    if (item && isAndroidLocalImage(item.imageUrl)) void run(async () => {
+      const photo = await stageStudio2Image(item.imageUrl)
+      if (!active.current) return
+      const { assetId, version } = latest.current!.draft
+      setSketchForm(undefined)
+      setPresets(bodyPresets)
+      setEditor(importedEditor(photo, item.id, item.snapshot?.recipe.bodyProfile, { assetId, version }))
+    })
+    else setError('找不到所选历史图片，请从历史或相册重新选择')
     void navigate({ search: previous => ({ ...previous, source: undefined }), replace: true })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [source, state, history, hydrated])
-
-  const saveHistoryMaster = () => {
-    const selected = historyMaster
-    if (!selected) return
-    if (!selected.assetId) {
-      setHistoryMaster(undefined)
-      void promote(async () => selected.url, selected.body, selected.id)
-      return
-    }
-    void run(async () => {
-      setHistoryMasterError('')
-      try {
-        const photo = await stageStudio2Image(selected.url)
-        const next = appendHistoryMaster(latest.current!, selected.assetId, photo.image, selected.id, selected.body)
-        await persist(next, [photo])
-        if (active.current) {
-          setHistoryMaster(undefined)
-          setLastRun('')
-          window.scrollTo({ top: 0 })
-          toast.success(`已保存新母版 V${next.draft.version}`)
-        }
-      } catch (failure) {
-        if (active.current) setHistoryMasterError(failure instanceof Error ? failure.message : '未能保存新版本，请检查本机存储后重试')
-      }
-    })
+  const pickImportTarget = (selection?: CharacterVersionSelection) => {
+    if (!editor?.imported) return
+    setEditor(importedEditor(editor.imported.photo, editor.sourceHistoryId, editor.sourceHistoryId ? editor.imported.body : undefined, selection, editor.master))
+    setImportTargetOpen(false)
   }
 
   const setReferencePhoto = async (target: PickTarget, dataUrl: string) => {
@@ -361,9 +358,12 @@ function Studio2Page() {
     if (editor.shape && !editor.reviewShape) throw Error('请确认形体基准图是同一目标人物，且能看清身体轮廓')
     const prior = latest.current!
     const existing = prior.assets.find(asset => asset.id === editor.assetId)
+    if (editor.assetId && !existing) throw Error('所选角色已不可用，请重新选择')
     const candidate = editor.sketchCandidate
-    const photos = candidate ? [candidate.original, candidate.master].filter((photo, index, all) =>
-      all.findIndex(item => item.image.id === photo.image.id) === index) : []
+    const stagedImport = editor.imported?.photo
+    const photos = (candidate ? [candidate.original, candidate.master] : stagedImport
+      && [editor.master.id, editor.identity.id, editor.shape?.id].includes(stagedImport.image.id) ? [stagedImport] : [])
+      .filter((photo, index, all) => all.findIndex(item => item.image.id === photo.image.id) === index)
     const inputs = [editor.master, editor.identity, ...(editor.shape ? [editor.shape] : []),
       ...(candidate ? [candidate.sources.sketch, candidate.sources.portrait, candidate.sources.outfit] : [])]
     await Promise.all(inputs.filter(image => !photos.some(photo => photo.image.id === image.id)).map(image => readStudio2Image(image)))
@@ -512,6 +512,15 @@ function Studio2Page() {
   const galleryButton = (slot: 'portrait' | 'costume' | 'pose', target: PickTarget, label: string) =>
     <Button type="button" disabled={busy} variant="outline"  onClick={() => setGallery({ slot, target })}>{label}</Button>
   const thumb = (image: StoredImage, label: string, onOpen = show) => <Studio2Thumb key={image.id + label} image={image} label={label} onOpen={onOpen} />
+  const editorReference = (image: StoredImage, label: string) => {
+    const pending = editor?.imported?.photo
+    if (pending?.image.id !== image.id) return thumb(image, label)
+    return <button type="button" className="grid min-w-0 gap-1 rounded-lg border p-1 text-xs"
+      onClick={() => setPreview({ image, localUrl: pending.value })}>
+      <img src={pending.thumb} alt={label} className="aspect-square w-full rounded-md object-contain" />
+      <span>{label}</span>
+    </button>
+  }
   const editSummary: string[] = [...coreChanges, ...secondaryChanges].filter(key => draft.changes.includes(key)).map(shotLabel)
   if (draft.modestCoverage === true) editSummary.push('必要衣物遮盖')
   const followsPoseFraming = planned.plan?.references.some(ref => ref.roles.includes('pose')) && draft.followPoseFraming === true
@@ -610,37 +619,64 @@ function Studio2Page() {
     </>}
   </div>
   return <>
-    {historyMaster && <Dialog open onOpenChange={open => { if (!open && !op.current) setHistoryMaster(undefined) }}>
-      <DialogContent showCloseButton={false} className="max-h-[85dvh] gap-4 overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>将历史图存为母版</DialogTitle>
-          <DialogDescription>保存为所选角色的新版本；原有版本不会被覆盖。</DialogDescription>
-        </DialogHeader>
-        <img src={historyMaster.url} alt="所选历史图" className="mx-auto max-h-[32dvh] w-full rounded-md object-contain" />
-        <label className="grid gap-1 text-sm">保存到角色
-          <select className={field} disabled={busy} value={historyMaster.assetId}
-            onChange={event => { setHistoryMaster({ ...historyMaster, assetId: event.currentTarget.value }); setHistoryMasterError('') }}>
-            <option value="">新建角色…</option>
-            {state.assets.filter(row => row.versions.length).map(row => <option key={row.id} value={row.id}>
-              {row.name}{row.id === draft.assetId ? '（当前角色）' : ''}
-            </option>)}
-          </select>
-        </label>
-        {historyMaster.assetId && <p className="text-xs text-muted-foreground">新图作为造型母版。若所选角色已单独设置身份或形体参考，则沿用该参考。</p>}
-        {historyMasterError && <p role="alert" className="text-destructive">{historyMasterError}</p>}
-        <DialogFooter>
-          <Button type="button" variant="outline" className="min-h-11" disabled={busy} onClick={() => setHistoryMaster(undefined)}>取消</Button>
-          <Button type="button" className="min-h-11" disabled={busy} onClick={saveHistoryMaster}>
-            {busy ? '正在保存…' : historyMaster.assetId ? '保存新版本' : '继续新建角色'}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>}
     <header className="space-y-1">
       <h1 className="text-xl font-semibold">合成台 2</h1>
       <p className="text-sm text-muted-foreground">用同一人物母版，换姿势、服饰和背景。</p>
     </header>
     {error && <p role="alert" className="rounded-lg border border-destructive/50 p-2 text-sm text-destructive">{error}</p>}
+    {editor && <section className={panel} aria-label="母版编辑">
+      {editor && <fieldset ref={editorPanel} disabled={busy} className="scroll-mt-24 space-y-3 rounded-lg border p-2">
+        <legend className="px-1 text-sm font-semibold">{editor.assetId ? '确认新版本' : '确认新人物母版'}</legend>
+        {editor.imported && <div className="space-y-2 rounded-lg border p-2">
+          <p className="text-sm">历史图已带入。{editor.assetId ? `保存到「${state.assets.find(row => row.id === editor.assetId)?.name}」的新版本（基于 V${editor.imported.baseVersion}）` : '保存为新角色'}。</p>
+          {state.assets.some(row => row.versions.length) && <Button variant="outline" type="button" className="min-h-11"
+            onClick={() => setImportTargetOpen(true)}>更改保存对象</Button>}
+          {importTargetOpen && <AndroidCharacterVersionPicker assets={state.assets}
+            selected={{ assetId: editor.assetId ?? '', version: editor.imported.baseVersion }}
+            onClose={() => setImportTargetOpen(false)} onSelect={pickImportTarget} onClear={() => pickImportTarget()}
+            purpose="save-new-version" />}
+        </div>}
+        <label className="grid gap-1 text-sm">人物名称<Input value={editor.name} maxLength={60} onChange={e => setEditor({ ...editor, name: e.currentTarget.value })} /></label>
+        <label className="grid gap-1 text-sm">本地描述<Input value={editor.description} maxLength={160} onChange={e => setEditor({ ...editor, description: e.currentTarget.value })} /></label>
+        <div className="grid grid-cols-2 gap-2">
+          {editor.sketchCandidate ? <img src={editor.sketchCandidate.master.value} alt="造型母版" className="w-full rounded-md" />
+            : editor.master && editorReference(editor.master, '造型母版')}
+          {editor.identity && editor.identity.id !== editor.sketchCandidate?.master.image.id && editorReference(editor.identity, '身份参考')}
+        </div>
+        <p className="text-xs text-muted-foreground">造型母版是编辑底图。选了单独的身份图，脸和发型按身份图；同图则保留母版身份。母版衣物遮挡多时，可另选形体基准。</p>
+        <div className="flex flex-wrap gap-2">
+          {!editor.sketchCandidate && <Button variant="outline" type="button"
+            onClick={() => setSourcePicker({ target: 'master', label: '造型母版' })}>选择造型母版</Button>}
+          <Button variant="outline" type="button"
+            onClick={() => setSourcePicker({ target: 'identity', label: '身份图', library: 'portrait' })}>选择身份图</Button>
+          {editor.master && <Button variant="outline" type="button" onClick={() => setEditor({ ...editor, identity: editor.master, confirmed: false })}>母版兼作身份图</Button>}
+          {editor.sketchCandidate && <Button variant="outline" type="button" onClick={() =>
+            setEditor({ ...editor, identity: editor.sketchCandidate?.sources.portrait, confirmed: false })}>后续沿用库里的人像参考</Button>}
+        </div>
+        <div className="space-y-2 rounded-lg border p-2">
+          <p className="text-sm font-medium">形体基准（可选）</p>
+          <p className="text-xs text-muted-foreground">建议使用同一目标人物的自然全身站姿，手臂稍离身体，穿普通不透明、轮廓清楚且不压缩身体的衣服。只参考形体，其他属性仍由各自的图片决定。</p>
+          <div className="flex flex-wrap items-start gap-2">
+            <Button variant="outline" type="button" onClick={() => setSourcePicker({ target: 'shape', label: '形体基准图',
+              remove: editor.shape ? () => setEditor({ ...editor, shape: undefined, reviewShape: false }) : undefined,
+            })}>{editor.shape ? '更换' : '选择'}形体基准图</Button>
+          </div>
+          {editor.shape && <>
+            <div className="w-28">{editorReference(editor.shape, '待确认形体基准')}</div>
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={editor.reviewShape === true}
+              onChange={e => setEditor({ ...editor, reviewShape: e.currentTarget.checked })} />我确认这张图是同一目标人物，身体轮廓清楚</label>
+          </>}
+        </div>
+        <AndroidBodyProfile value={editor.body} presets={presets ?? bodyPresets} onPresetsChange={setPresets}
+          onChange={body => setEditor({ ...editor, body, reviewBody: false })} disabled={busy} />
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={editor.confirmed}
+          onChange={e => setEditor({ ...editor, confirmed: e.currentTarget.checked })} />我确认身份图及母版可作为该版本基准</label>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={editor.reviewBody}
+          onChange={e => setEditor({ ...editor, reviewBody: e.currentTarget.checked })} />我已检查形体快照（仅本地保留，不发送）</label>
+        <div className="flex gap-2"><Button type="button" onClick={() => void saveAsset()}>确认并保存</Button>
+          <Button type="button" variant="outline" onClick={() => { setEditor(undefined); setImportTargetOpen(false); setError('') }}>取消</Button></div>
+      </fieldset>}
+    </section>}
     <section className={panel}>
       <h2 className="font-semibold">当前角色</h2>
       <div className="flex items-center gap-3">
@@ -757,44 +793,7 @@ function Studio2Page() {
           <details><summary className="text-sm">本次提示词</summary><pre className="whitespace-pre-wrap break-words text-xs">{sketchForm.candidate.sources.prompt}</pre></details>
         </div>}
       </fieldset>}
-      {editor && <fieldset disabled={busy} className="space-y-3 rounded-lg border p-2">
-        <legend className="px-1 text-sm font-semibold">{editor.assetId ? '确认新版本' : '确认新人物母版'}</legend>
-        <label className="grid gap-1 text-sm">人物名称<Input value={editor.name} maxLength={60} onChange={e => setEditor({ ...editor, name: e.currentTarget.value })} /></label>
-        <label className="grid gap-1 text-sm">本地描述<Input value={editor.description} maxLength={160} onChange={e => setEditor({ ...editor, description: e.currentTarget.value })} /></label>
-        <div className="grid grid-cols-2 gap-2">{editor.sketchCandidate ? <img src={editor.sketchCandidate.master.value} alt="造型母版" className="w-full rounded-md" /> : editor.master && thumb(editor.master, '造型母版')}{editor.identity && editor.identity.id !== editor.sketchCandidate?.master.image.id && thumb(editor.identity, '身份参考')}</div>
-        <p className="text-xs text-muted-foreground">造型母版是编辑底图。选了单独的身份图，脸和发型按身份图；同图则保留母版身份。母版衣物遮挡多时，可另选形体基准。</p>
-        <div className="flex flex-wrap gap-2">
-          {!editor.sketchCandidate && <Button variant="outline" type="button"
-            onClick={() => setSourcePicker({ target: 'master', label: '造型母版' })}>选择造型母版</Button>}
-          <Button variant="outline" type="button"
-            onClick={() => setSourcePicker({ target: 'identity', label: '身份图', library: 'portrait' })}>选择身份图</Button>
-          {editor.master && <Button variant="outline" type="button" onClick={() => setEditor({ ...editor, identity: editor.master, confirmed: false })}>母版兼作身份图</Button>}
-          {editor.sketchCandidate && <Button variant="outline" type="button" onClick={() =>
-            setEditor({ ...editor, identity: editor.sketchCandidate?.sources.portrait, confirmed: false })}>后续沿用库里的人像参考</Button>}
-        </div>
-        <div className="space-y-2 rounded-lg border p-2">
-          <p className="text-sm font-medium">形体基准（可选）</p>
-          <p className="text-xs text-muted-foreground">建议使用同一目标人物的自然全身站姿，手臂稍离身体，穿普通不透明、轮廓清楚且不压缩身体的衣服。只参考形体，其他属性仍由各自的图片决定。</p>
-          <div className="flex flex-wrap items-start gap-2">
-            <Button variant="outline" type="button" onClick={() => setSourcePicker({ target: 'shape', label: '形体基准图',
-              remove: editor.shape ? () => setEditor({ ...editor, shape: undefined, reviewShape: false }) : undefined,
-            })}>{editor.shape ? '更换' : '选择'}形体基准图</Button>
-          </div>
-          {editor.shape && <>
-            <div className="w-28">{thumb(editor.shape, '待确认形体基准')}</div>
-            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={editor.reviewShape === true}
-              onChange={e => setEditor({ ...editor, reviewShape: e.currentTarget.checked })} />我确认这张图是同一目标人物，身体轮廓清楚</label>
-          </>}
-        </div>
-        <AndroidBodyProfile value={editor.body} presets={presets ?? bodyPresets} onPresetsChange={setPresets}
-          onChange={body => setEditor({ ...editor, body, reviewBody: false })} disabled={busy} />
-        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={editor.confirmed}
-          onChange={e => setEditor({ ...editor, confirmed: e.currentTarget.checked })} />我确认身份图及母版可作为该版本基准</label>
-        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={editor.reviewBody}
-          onChange={e => setEditor({ ...editor, reviewBody: e.currentTarget.checked })} />我已检查形体快照（仅本地保留，不发送）</label>
-        <div className="flex gap-2"><Button type="button" onClick={() => void saveAsset()}>确认并保存</Button>
-          <Button type="button" variant="outline" onClick={() => setEditor(undefined)}>取消</Button></div>
-      </fieldset>}
+
     </section>
     <section className={panel}>
       <h2 className="font-semibold">本次修改</h2>

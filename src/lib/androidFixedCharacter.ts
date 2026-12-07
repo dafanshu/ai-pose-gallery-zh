@@ -1,5 +1,5 @@
 import { ANDROID_IMAGE_MODELS, getAndroidProvider, type AndroidProvider } from './androidStudio'
-import { normalizeBodyProfile, type BodyProfile } from './bodyProfile'
+import { defaultBodyProfile, normalizeBodyProfile, type BodyProfile } from './bodyProfile'
 import { idbRead, idbWrite, idbWriteMany } from './idbStorage'
 
 export type StoredImage = { id: string; bytes: number }
@@ -75,19 +75,13 @@ export function makeCharacterVersion(input: Omit<CharacterVersion, 'number' | 'c
   }
 }
 
-/** Append a history image to one existing character without rewriting older versions. */
-export function appendHistoryMaster(state: Studio2State, assetId: string, master: StoredImage, sourceHistoryId: string, body?: BodyProfile) {
-  const asset = state.assets.find(row => row.id === assetId)
-  const base = asset?.versions.find(row => asset.id === state.draft.assetId && row.number === state.draft.version)
-    ?? asset?.versions.at(-1)
-  if (!asset || !base) throw Error('所选角色已不可用，请重新选择')
-  const identity = base.identity.id !== base.master.id ? base.identity : master
-  const shape = base.shape?.id !== base.master.id ? base.shape : undefined
-  const version = makeCharacterVersion({ master, identity, shape, body: body ?? base.body, sourceHistoryId }, asset)
+/** Preset the normal version editor with a new master, keeping only standalone references. */
+export function historyMasterVersionDefaults(master: StoredImage, base?: CharacterVersion, body?: BodyProfile) {
   return {
-    ...state,
-    assets: state.assets.map(row => row.id === assetId ? { ...asset, versions: [...asset.versions, version] } : row),
-    draft: { ...state.draft, assetId, version: version.number },
+    master,
+    identity: base?.identity && base.identity.id !== base.master.id ? base.identity : master,
+    shape: base?.shape && base.shape.id !== base.master.id ? base.shape : undefined,
+    body: normalizeBodyProfile(body ?? base?.body) ?? defaultBodyProfile(false),
   }
 }
 

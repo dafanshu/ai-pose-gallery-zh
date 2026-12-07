@@ -14,9 +14,10 @@ const PREVIEW_ROLES = [
 ] as const
 const CARDS_PER_PAGE = 12
 
-export function AndroidCharacterVersionPicker({ assets, selected, onClose, onSelect, onClear }: {
-  assets: CharacterAsset[]; selected: CharacterVersionSelection; onClose: () => void; onSelect: (next: CharacterVersionSelection) => void; onClear?: () => void
+export function AndroidCharacterVersionPicker({ assets, selected, onClose, onSelect, onClear, purpose }: {
+  assets: CharacterAsset[]; selected: CharacterVersionSelection; onClose: () => void; onSelect: (next: CharacterVersionSelection) => void; onClear?: () => void; purpose?: 'save-new-version'
 }) {
+  const forSave = purpose === 'save-new-version'
   const choices = assets.filter(asset => asset.versions.length > 0)
   const [page, setPage] = useState(() => Math.max(0, Math.floor(choices.findIndex(asset => asset.id === selected.assetId) / CARDS_PER_PAGE)))
   const pages = Math.max(1, Math.ceil(choices.length / CARDS_PER_PAGE))
@@ -25,8 +26,8 @@ export function AndroidCharacterVersionPicker({ assets, selected, onClose, onSel
   return <Dialog open onOpenChange={open => { if (!open) onClose() }}>
     <DialogContent className="flex max-h-[88dvh] w-[calc(100%-1.5rem)] max-w-3xl flex-col gap-3 p-3 sm:p-5">
       <DialogHeader className="shrink-0 pr-8">
-        <DialogTitle>选择母版版本</DialogTitle>
-        <DialogDescription>先在卡片内切换版本和参考图，确认后点「选用」。</DialogDescription>
+        <DialogTitle>{forSave ? '选择保存对象' : '选择母版版本'}</DialogTitle>
+        <DialogDescription>{forSave ? '选择要追加新版本的角色及其参考版本。切换对象会重新带入该版本的身份与形体设置。' : '先在卡片内切换版本和参考图，确认后点「选用」。'}</DialogDescription>
       </DialogHeader>
       <div ref={scroller} className="min-h-0 overflow-y-auto">
         <div className="grid grid-cols-2 items-start gap-2 sm:grid-cols-3">
@@ -40,8 +41,8 @@ export function AndroidCharacterVersionPicker({ assets, selected, onClose, onSel
         <span>{page + 1} / {pages} 页</span>
         <Button type="button" variant="outline" size="sm" className="min-h-11" disabled={page + 1 === pages} onClick={() => go(page + 1)}>下一页</Button>
       </div>}
-      {onClear && selected.assetId && <div className="flex shrink-0 justify-end border-t pt-2">
-        <Button type="button" size="sm" variant="ghost" className="min-h-11" onClick={onClear}>取消选用当前人物</Button>
+      {onClear && (selected.assetId || forSave) && <div className="flex shrink-0 justify-end border-t pt-2">
+        <Button type="button" size="sm" variant="ghost" className="min-h-11" onClick={onClear}>{forSave ? '改为新建角色' : '取消选用当前人物'}</Button>
       </div>}
     </DialogContent>
   </Dialog>
