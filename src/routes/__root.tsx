@@ -1,3 +1,4 @@
+import { AndroidWorkspaceContent } from '@/components/studio/AndroidWorkspaceContent'
 import { useEffect } from 'react'
 import { EllipsisIcon } from 'lucide-react'
 import { ANDROID_WORKSPACES, rememberAndroidWorkspace } from '@/lib/androidWorkspace'
@@ -51,7 +52,7 @@ function RootLayout() {
   if (isAndroidStudio()) return <TooltipProvider>
     <div className="flex min-h-dvh min-w-0 flex-col bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
       <AndroidTopBar />
-      <main className="@container/main mx-auto flex w-full min-w-0 max-w-5xl flex-1 flex-col gap-4 px-4 pt-4 pb-8"><Outlet /></main>
+      <AndroidWorkspaceContent />
     </div>
     <Toaster />
   </TooltipProvider>
