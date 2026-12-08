@@ -1,3 +1,6 @@
+import { AndroidFrontFaceResource } from '@/components/studio/AndroidFrontFaceResource'
+import { StudioResultActions } from '@/components/studio/StudioResultActions'
+import { toast } from 'sonner'
 import { useResultsPullBack } from '@/components/studio/useResultsPullBack'
 import { ANDROID_HOME, readLastAndroidWorkspace } from '@/lib/androidWorkspace'
 import { createFileRoute, Link, useRouter } from '@tanstack/react-router'
@@ -170,6 +173,7 @@ function ResultPreview({ row, count, index, onClose, onStep }: {
   const [angled, setAngled] = useState<{ key: string; index: number }>()
   const [crop, setCrop] = useState<{ key: string; index: number; url: string }>()
   const [canSplit, setCanSplit] = useState('')
+  const [frontFace, setFrontFace] = useState<string>()
   const angle = angled?.key === key ? angled.index : -1
   useEffect(() => {
     let active = true
@@ -224,11 +228,20 @@ function ResultPreview({ row, count, index, onClose, onStep }: {
       {row.source === 'studio3' && canSplit === key && <p className="text-xs text-muted-foreground">单视角按三格切分，仅预览，不保存为参考图。</p>}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-1">
         <div className="flex gap-1">
-          <Button type="button" variant="outline" size="sm" className="min-h-11" disabled={index <= 0} onClick={() => onStep(-1)}>上一张</Button>
-          <Button type="button" variant="outline" size="sm" className="min-h-11" disabled={index + 1 >= count} onClick={() => onStep(1)}>下一张</Button>
+          <Button type="button" variant="outline" size="sm" className="min-h-11" disabled={index <= 0} onClick={() => onStep(-1)} aria-label="上一张"><span aria-hidden>‹</span></Button>
+          <Button type="button" variant="outline" size="sm" className="min-h-11" disabled={index + 1 >= count} onClick={() => onStep(1)} aria-label="下一张"><span aria-hidden>›</span></Button>
         </div>
+        <div className="flex gap-1">
+          {view && (row.source !== 'studio3' || angle === 0) && <StudioResultActions subject={resultTitle(row)} label="更多">
+            {close => <Button type="button" variant="outline" onClick={() => close(() => setFrontFace(view))}>存为正脸资源</Button>}
+          </StudioResultActions>}
         <Button asChild size="sm" className="min-h-11"><Link to={goto} search={{ result: row.item.id }}>去原记录</Link></Button>
+        </div>
       </div>
+      {frontFace && <AndroidFrontFaceResource url={frontFace} onClose={() => setFrontFace(undefined)} onSaved={() => {
+        setFrontFace(undefined)
+        toast.success('已保存到「人像图库 → 我的素材」')
+      }} />}
     </DialogContent>
   </Dialog>
 }

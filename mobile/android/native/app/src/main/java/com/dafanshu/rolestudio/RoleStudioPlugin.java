@@ -36,6 +36,14 @@ public final class RoleStudioPlugin extends Plugin {
                 .put("id", id).put("version", version).put("purpose", purpose));
         });
 
+    @PluginMethod public void suggestFrontFace(PluginCall call) {
+        final String image = call.getString("image");
+        IO.execute(() -> {
+            try { call.resolve(FrontFaceCrop.detect(StudioImages.reference(image))); }
+            catch (Exception failure) { call.resolve(new JSObject().put("status", "uncertain")); }
+        });
+    }
+
     @PluginMethod public void openCaptionWorkbench(PluginCall call) {
         var images = call.getArray("images");
         if (images == null || images.length() > 30) { call.reject("无法读取历史列表。", "CAPTION_HISTORY"); return; }

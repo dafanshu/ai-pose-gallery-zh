@@ -1,3 +1,4 @@
+import type { FaceDetection } from './androidFrontFace'
 import type { BackupMetadata, BackupSource } from './remoteBackupMetadata'
 import type { captionIndex } from './androidCaptionSource'
 import type { GalleryZipBridge } from './androidGalleryZip'
@@ -78,6 +79,7 @@ interface RoleStudioBridge extends AndroidGalleryBridge, AndroidBackupBridge, Ga
   pasteKeyFromClipboard(input?: { purpose: 'backup-token' }): Promise<{ key: string }>
   clearKey(input: { provider: AndroidProvider }): Promise<void>
   pickImage(): Promise<AndroidPhoto>
+  suggestFrontFace(input: { image: string }): Promise<FaceDetection>
   extractOutfitStyle(input: { image: string; cachedOnly?: boolean }): Promise<{ fields?: OutfitStyleFields; cached: boolean }>
   moderate(input: Pick<GenerationRequest, 'prompt' | 'images'>): Promise<ModerationReport>
   generate(input: GenerationRequest): Promise<{ dataUrl: string }>
@@ -109,6 +111,7 @@ export const androidStudio: RoleStudioBridge = {
   pasteKeyFromClipboard: async input => input ? bridge().pasteKeyFromClipboard(input) : bridge().pasteKeyFromClipboard(),
   clearKey: async (input) => bridge().clearKey(input),
   pickImage: async () => bridge().pickImage(),
+  suggestFrontFace: async input => bridge().suggestFrontFace(input),
   galleryZipStatus: async () => bridge().galleryZipStatus(),
   pickGalleryZip: async (input?: { supplement: boolean }) => bridge().pickGalleryZip(input),
   listGalleryZip: async (input) => bridge().listGalleryZip(input),
