@@ -54,15 +54,22 @@ export function planStudio3(master: StoredImage | undefined, settings?: Studio3S
   return { master, provider: provider.id, model, prompt: studio3Prompt(promptVersion), promptVersion, size: TURNAROUND_SIZE, quality }
 }
 
-export async function generateStudio3(
+export async function prepareStudio3Request(
   plan: ReturnType<typeof planStudio3>,
   readMaster: (image: StoredImage) => Promise<string>,
-  generate: (request: { provider: AndroidProvider; model: string; prompt: string; size: string; quality: string; images: string[] }) => Promise<{ dataUrl: string }>,
 ) {
   const { master, promptVersion: _version, ...request } = plan
   const source = await readMaster(master)
   if (!/^data:image\/(?:png|jpeg);base64,/i.test(source) || !isAndroidLocalImage(source)) throw Error('无法读取造型母版，请在合成台 2 核对原图')
-  const { dataUrl } = await generate({ ...request, images: [source] })
+  return { ...request, images: [source] }
+}
+
+export async function generateStudio3(
+  plan: ReturnType<typeof planStudio3>,
+  readMaster: (image: StoredImage) => Promise<string>,
+  generate: (request: Awaited<ReturnType<typeof prepareStudio3Request>>) => Promise<{ dataUrl: string }>,
+) {
+  const { dataUrl } = await generate(await prepareStudio3Request(plan, readMaster))
   if (!dataUrl?.startsWith('data:image/png;base64,') || !isAndroidLocalImage(dataUrl)) throw Error('未收到可预览和保存的 PNG 结果')
   return dataUrl
 }

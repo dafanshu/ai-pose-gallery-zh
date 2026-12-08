@@ -1,0 +1,28 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { androidDiagnosticSummary, androidGenerationError } from '../src/lib/androidGenerationDiagnostics.ts'
+
+test('preserves plain Capacitor errors and copies only structured diagnostics', () => {
+  const failure = {code:'OPENAI_HTTP_400', message:'供应商原文和私有描述', data:{
+    endpoint:'/v1/images/edits', httpStatus:400, kind:'unknown', model:'gpt-image-2',
+    startedAt:1796695165000, requestId:'req_fixture', prompt:'私人提示词', images:['data:image/png;base64,AAAA'],
+    safeMessage:'供应商原文和私有描述', moderationStage:'input', errorCode:'sk-never-copy',
+  }}
+  assert.equal(androidGenerationError(failure, '回退'), failure.message)
+  const diagnostic = androidDiagnosticSummary(failure)
+  assert.match(diagnostic, /原因未确定/)
+  assert.match(diagnostic, /HTTP 400/)
+  assert.match(diagnostic, /req_fixture/)
+  assert.match(diagnostic, /gpt-image-2/)
+  assert.doesNotMatch(diagnostic, /私有|私人|base64|sk-|审核阶段：输入/)
+})
+
+test('safety stage is unknown unless the native error provides a supported stage', () => {
+  const failure = {code:'OPENAI_HTTP_400',data:{
+    endpoint:'/v1/images/edits', kind:'safety', errorCode:'moderation_blocked', categories:['sexual'], moderationStage:'unknown',
+  }}
+  assert.match(androidDiagnosticSummary(failure), /审核阶段：未提供/)
+  assert.match(androidDiagnosticSummary(failure), /类别：sexual/)
+  assert.match(androidDiagnosticSummary({...failure,data:{...failure.data,moderationStage:'output'}}), /审核阶段：输出/)
+  assert.equal(androidDiagnosticSummary({...failure,code:'MODERATION_HTTP_400'}),'')
+})

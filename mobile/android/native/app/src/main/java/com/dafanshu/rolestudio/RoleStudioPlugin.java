@@ -637,6 +637,46 @@ public final class RoleStudioPlugin extends Plugin {
         });
     }
 
+    @PluginMethod public void moderate(PluginCall call) {
+        final String prompt = call.getString("prompt");
+        final var inputs = call.getArray("images");
+        if (inputs == null || !OpenAiModeration.validForm(prompt, inputs.length())) {
+            call.reject("请检查最终提示词，并选择 1 至 6 张可发送的本地参考图。", "MODERATION_FORM");
+            return;
+        }
+        if (!GENERATING.compareAndSet(false, true)) {
+            call.reject("另一项图像操作正在处理，请完成后再审核。", "MODERATION_BUSY");
+            return;
+        }
+        IO.execute(() -> {
+            try {
+                var images = new ArrayList<String>();
+                int total = 0;
+                for (int i = 0; i < inputs.length(); i++) {
+                    if (!(inputs.opt(i) instanceof String input)) throw new IllegalArgumentException();
+                    total += StudioImages.reference(input).bytes.length;
+                    if (total > OpenAiImageEdits.MAX_TOTAL_REFERENCE_BYTES) throw new IllegalArgumentException();
+                    images.add(input);
+                }
+                if (destroyed.get()) return;
+                final StudioKeyVault.Credential credential;
+                try { credential = vault(CloudImageProviders.GPT).resolve(); }
+                catch (Exception failure) { call.reject("本机密钥不能解密，请重新配置。", "MODERATION_KEY_STORAGE"); return; }
+                if (credential == null) { call.reject("请先配置 OpenAI 的 API Key。", "MODERATION_KEY_REQUIRED"); return; }
+                if (!destroyed.get()) {
+                    var report = OpenAiModeration.check(credential.key, prompt, images);
+                    if (!destroyed.get()) call.resolve(new JSObject(report.toString()));
+                }
+            } catch (IllegalArgumentException failure) {
+                call.reject("参考图须是有效的本地 PNG/JPEG，单张最多 5 MiB，合计最多 24 MiB。未跳过任何图片。", "MODERATION_REFERENCES");
+            } catch (OpenAiImageEdits.Failure failure) {
+                call.reject(failure.getMessage(), failure.code);
+            } catch (Exception failure) {
+                call.reject("未收到审核结果，不会自动重试。", "MODERATION_FAILURE");
+            } finally { GENERATING.set(false); }
+        });
+    }
+
     @PluginMethod public void generate(PluginCall call) {
         final var provider = requestProvider(call);
         if (provider == null) return;
@@ -669,7 +709,7 @@ public final class RoleStudioPlugin extends Plugin {
             } catch (IllegalArgumentException failure) {
                 call.reject("参考图须是有效的本地 PNG/JPEG，单张最多 5 MiB、合计最多 " + (provider.maxTotalReferenceBytes() / (1024 * 1024)) + " MiB。", "INVALID_REFERENCES");
             } catch (OpenAiImageEdits.Failure failure) {
-                call.reject(failure.getMessage(), failure.code);
+                call.reject(failure.getMessage(), failure.code, failure.diagnostics);
             } catch (Exception failure) {
                 call.reject("未收到可保存的生成结果。不会自动重试，请先核对用量。", "GENERATION_FAILURE");
             } finally { GENERATING.set(false); }
@@ -706,7 +746,7 @@ public final class RoleStudioPlugin extends Plugin {
             } catch (IllegalArgumentException failure) {
                 call.reject("底图、参考图或编辑范围无效。图片单张最多 5 MiB，底图与选区须同尺寸。", "INVALID_REFERENCES");
             } catch (OpenAiImageEdits.Failure failure) {
-                call.reject(failure.getMessage(), failure.code);
+                call.reject(failure.getMessage(), failure.code, failure.diagnostics);
             } catch (Exception failure) {
                 call.reject("未收到可保存的局部编辑结果。不会自动重试，请先核对用量。", "GENERATION_FAILURE");
             } finally { GENERATING.set(false); }

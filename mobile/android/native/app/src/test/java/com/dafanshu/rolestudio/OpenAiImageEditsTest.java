@@ -103,4 +103,27 @@ public class OpenAiImageEditsTest {
             }
         }
     }
+    @Test public void doesNotInferSafetyFrom400OrStageFromCategoryAndKeepsRequestContext() throws Exception {
+        try (var plain = errorResponse(400, "{\"error\":{}}", "req_plain");
+             var flagged = errorResponse(400, "{\"error\":{\"code\":\"moderation_blocked\",\"categories\":[\"sexual\"]}}", "req_flagged");
+             var output = errorResponse(400, "{\"error\":{\"code\":\"moderation_blocked\",\"moderation_stage\":\"output\"}}", "req_output")) {
+            var failure = OpenAiImageEdits.httpFailure(plain, "fixture-key", "fixture prompt");
+            assertEquals("unknown", failure.diagnostics.getString("kind"));
+            assertEquals(400, failure.diagnostics.getInt("httpStatus"));
+            assertEquals("req_plain", failure.diagnostics.getString("requestId"));
+            var safety = OpenAiImageEdits.httpFailure(flagged, "fixture-key", "fixture prompt")
+                .withRequest("gpt-image-2", 42L, false);
+            assertEquals("safety", safety.diagnostics.getString("kind"));
+            assertEquals("unknown", safety.diagnostics.getString("moderationStage"));
+            assertEquals("sexual", safety.diagnostics.getJSONArray("categories").getString(0));
+            assertEquals(42L, safety.diagnostics.getLong("startedAt"));
+            assertEquals("gpt-image-2", safety.diagnostics.getString("model"));
+            assertEquals("output", OpenAiImageEdits.httpFailure(output, "fixture-key", "fixture prompt").diagnostics.getString("moderationStage"));
+        }
+        assertEquals("quota", OpenAiImageEdits.classifyHttp(429, "insufficient_quota", "", ""));
+        assertEquals("rate_limit", OpenAiImageEdits.classifyHttp(429, "rate_limit_exceeded", "", ""));
+        assertEquals("throttled", OpenAiImageEdits.classifyHttp(429, "", "", ""));
+        assertEquals("server", OpenAiImageEdits.classifyHttp(503, "", "", ""));
+        assertEquals("authentication", OpenAiImageEdits.classifyHttp(403, "", "", ""));
+    }
 }

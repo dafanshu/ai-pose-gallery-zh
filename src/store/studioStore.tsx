@@ -1,3 +1,4 @@
+import { androidDiagnosticSummary, androidGenerationError } from '@/lib/androidGenerationDiagnostics'
 import { readAndroidHistory, writeAndroidHistory } from '@/lib/androidHistoryRecords'
 import { remoteBackupEntries, startRemoteBackupWorker, wakeRemoteBackups } from '@/lib/androidRemoteBackup'
 import { studioBackupMetadata } from '@/lib/remoteBackupMetadata'
@@ -6,7 +7,7 @@ import { androidReferencePlan, selectExtraPose } from '@/lib/androidReferencePla
 import { defaultBodyProfile, normalizeBodyProfile, selectLocalBodySource, type BodyPreset, type BodyProfile, type LocalBodyField } from '@/lib/bodyProfile'
 import { createAndroidPromptDraft } from '@/lib/androidPromptDraft'
 import { ANDROID_FAVORITE_SLOTS, androidBackupPreferences, restoreAndroidPreferences, validateAndroidDraftSettings, type AndroidBackup, type AndroidDraftSettings } from '@/lib/androidBackup'
-import { androidFormConfig, androidGenerationRequest, androidStudio, getAndroidProvider, isAndroidStudio } from '@/lib/androidStudio'
+import { androidFormConfig, androidStudio, getAndroidProvider, isAndroidStudio } from '@/lib/androidStudio'
 import { connectHarnessKeyMemory, noteHarnessKeyEdit, rememberHarnessKeys } from '@/lib/harnessKeyMemory'
 import { storageKey, persistedValue } from '@/lib/runtime'
 import { DEFAULT_API_CONFIG, mergeStoredConfig, shouldEnableProxyByDefault } from './apiConfig'
@@ -30,7 +31,7 @@ import { durableImage, prepareHistoryRestore, restoreGenerationConfig, snapshotG
 import { EXTRA_REFERENCE_RULE_MAX, recipeBackup } from '@/lib/recipeImages'
 import { randomSlot, type RandomScope, type ReferencePools, type ReferenceSlot } from '@/lib/randomRecipe'
 import {
-  buildAndroidStudioPrompt,
+  prepareAndroidStudioRequest,
   buildRecipePrompt,
   generateCharacterImage,
   resumeComfyTask,
@@ -97,6 +98,7 @@ interface StudioContextValue {
   generatingModel: string
   generationProgress: GenerationProgress | null
   generationError: string
+  generationDiagnostic: string
   startGeneration: (overridePrompt?: string) => Promise<void>
   refreshStitchPreview: () => Promise<void>
   setPortrait: (item: PortraitItem | null) => void
@@ -237,6 +239,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [generatingModel, setGeneratingModel] = useState('')
   const [generationProgress, setGenerationProgress] = useState<GenerationProgress | null>(null)
   const [generationError, setGenerationError] = useState('')
+  const [generationDiagnostic, setGenerationDiagnostic] = useState('')
   const isGeneratingRef = useRef(false)
   const [activeTask, setActiveTask] = useState<ActiveTask | null>(null)
   const activeTaskRef = useRef<ActiveTask | null>(null)
@@ -793,18 +796,20 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     const recipeSnapshot = recipe
     const configSnapshot = apiConfig
     const initialCustomPrompt = overridePrompt ?? (isAndroidStudio() ? androidPrompt.read() : customPrompt)
-    const finalPrompt = isAndroidStudio() ? buildAndroidStudioPrompt(recipeSnapshot, configSnapshot.stylePreset, initialCustomPrompt)
-      : initialCustomPrompt ?? buildRecipePrompt(recipeSnapshot, configSnapshot.stylePreset, configSnapshot.activeProvider === 'comfyui' && recipeSnapshot.workflowImagesIdentity === workflowIdentity(configSnapshot.comfyuiParams.workflowJson) ? Object.values(recipeSnapshot.workflowImages || {}) : [])
-    let record: ActiveTask = { prompt: finalPrompt, summary: [recipeSnapshot.portrait?.发型名称, recipeSnapshot.costume?.服装名称, recipeSnapshot.pose?.姿势名称].filter(Boolean).join(' + ') || '自定义合成' }
+    const isMobile = isAndroidStudio()
+    const webPrompt = () => initialCustomPrompt ?? buildRecipePrompt(recipeSnapshot, configSnapshot.stylePreset, configSnapshot.activeProvider === 'comfyui' && recipeSnapshot.workflowImagesIdentity === workflowIdentity(configSnapshot.comfyuiParams.workflowJson) ? Object.values(recipeSnapshot.workflowImages || {}) : [])
     isGeneratingRef.current = true
     setIsGenerating(true)
     setGeneratingModel(configSnapshot.activeProvider)
     setGenerationError('')
+    setGenerationDiagnostic('')
     setGenerationProgress(null)
     const controller = new AbortController()
     trackingRef.current = controller
     try {
-      const mobileRequest = isAndroidStudio() ? androidGenerationRequest(recipeSnapshot, configSnapshot, finalPrompt) : null
+      const mobileRequest = isMobile ? prepareAndroidStudioRequest(recipeSnapshot, configSnapshot, initialCustomPrompt) : null
+      const finalPrompt = mobileRequest?.prompt ?? webPrompt()
+      let record: ActiveTask = { prompt: finalPrompt, summary: [recipeSnapshot.portrait?.发型名称, recipeSnapshot.costume?.服装名称, recipeSnapshot.pose?.姿势名称].filter(Boolean).join(' + ') || '自定义合成' }
       record.snapshot = await snapshotGeneration(recipeSnapshot, configSnapshot, finalPrompt, initialCustomPrompt)
       if (mobileRequest) record.snapshot.submittedExtraOffsets = androidReferencePlan(recipeSnapshot).sent.map(entry => entry.offset)
       controller.signal.throwIfAborted()
@@ -830,7 +835,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       if (e instanceof ComfySubmissionRejectedError || (e instanceof ComfyTaskError && e.reason === 'failed')) {
         try { await saveActive(null) } catch { toast.error('任务失败记录未能清除，请停止跟踪后重试') }
       }
-      const msg = e instanceof Error ? e.message : '调用失败'
+      const msg = isMobile ? androidGenerationError(e, '调用失败') : e instanceof Error ? e.message : '调用失败'
+      if (isMobile) setGenerationDiagnostic(androidDiagnosticSummary(e))
       setGenerationError(msg)
       toast.error(msg.split('\n')[0])
     } finally { isGeneratingRef.current = false; setIsGenerating(false) }
@@ -861,6 +867,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         generatingModel,
         generationProgress,
         generationError,
+        generationDiagnostic,
         startGeneration,
         refreshStitchPreview,
         setPortrait,

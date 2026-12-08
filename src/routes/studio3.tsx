@@ -1,3 +1,6 @@
+import { AndroidDiagnosticCopy } from '@/components/studio/AndroidDiagnosticCopy'
+import { androidDiagnosticSummary } from '@/lib/androidGenerationDiagnostics'
+import { StudioModerationControl } from '@/components/studio/StudioModerationControl'
 import { resultSearchId, revealResultCard } from '@/lib/androidResults'
 import { StudioResultActions } from '@/components/studio/StudioResultActions'
 import { createFileRoute, Link, useBlocker } from '@tanstack/react-router'
@@ -10,7 +13,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Button } from '@/components/ui/button'
 import { ARCHIVE_ANGLES, archiveTarget, saveCharacterArchive, type ArchiveAngle } from '@/lib/androidCharacterArchive'
 import { MODEL_QUALITIES, readStudio2, readStudio2Image, stageStudio2Image, type Studio2State } from '@/lib/androidFixedCharacter'
-import { createStudio3Record, deleteStudio3History, generateStudio3, planStudio3, readStudio3Draft, readStudio3History, readStudio3HistoryImage, saveStudio3History, resolveStudio3PromptVersion, STUDIO3_PROMPT_VERSIONS, TURNAROUND_SIZE, studio3Prompt, studio3PromptLabel, writeStudio3Draft, type Studio3Draft, type Studio3History } from '@/lib/androidStudio3'
+import { createStudio3Record, deleteStudio3History, generateStudio3, planStudio3, prepareStudio3Request, readStudio3Draft, readStudio3History, readStudio3HistoryImage, saveStudio3History, resolveStudio3PromptVersion, STUDIO3_PROMPT_VERSIONS, TURNAROUND_SIZE, studio3Prompt, studio3PromptLabel, writeStudio3Draft, type Studio3Draft, type Studio3History } from '@/lib/androidStudio3'
 import { remoteBackupEntries, wakeRemoteBackups } from '@/lib/androidRemoteBackup'
 import { studio3BackupMetadata } from '@/lib/remoteBackupMetadata'
 import { isAndroidLocalImage } from '@/lib/androidReferenceFavorites'
@@ -62,6 +65,7 @@ function Studio3Page() {
   const historySection = useRef<HTMLDetailsElement>(null)
   const formSection = useRef<HTMLElement>(null)
   const [error, setError] = useState('')
+  const [generationDiagnostic, setGenerationDiagnostic] = useState('')
   const [busy, setBusy] = useState(false)
   const pending = useRef(false)
   const live = useRef(false)
@@ -167,6 +171,7 @@ function Studio3Page() {
     pending.current = true
     setBusy(true)
     setError('')
+    setGenerationDiagnostic('')
     try {
       const plan = planStudio3(version.master, settings, promptVersion)
       const dataUrl = await generateStudio3(plan, readStudio2Image, androidStudio.generate)
@@ -192,6 +197,7 @@ function Studio3Page() {
       if (live.current) {
         const message = (failure as { message?: unknown } | null)?.message
         setError(typeof message === 'string' ? message : '未能生成三视图，不会自动重试。')
+        setGenerationDiagnostic(androidDiagnosticSummary(failure))
       }
     } finally {
       pending.current = false
@@ -273,10 +279,15 @@ function Studio3Page() {
         </div>
         <p className="text-xs text-muted-foreground">切换只替换提示词，母版和生图设置不变。每次只生成当前版本。</p>
       </fieldset>
-      <Button type="button" className="min-h-11 w-full sm:w-auto" disabled={!master || busy || loading || !historyReady} onClick={() => void generate()}>
-        {busy ? '正在生成三视图…' : '生成三视图'}
-      </Button>
+      {(() => {
+        const disabled = !master || busy || loading || !historyReady
+        const button = <Button type="button" className="min-h-11 w-full sm:w-auto" disabled={disabled}
+          onClick={() => void generate()}>{busy ? '正在生成三视图…' : '生成三视图'}</Button>
+        return provider.id === 'gpt' ? <StudioModerationControl scope={[master, settings, promptVersion]} disabled={disabled}
+          prepare={() => prepareStudio3Request(planStudio3(master, settings, promptVersion), readStudio2Image)}>{button}</StudioModerationControl> : button
+      })()}
       {error && <p role="alert" className="whitespace-pre-wrap break-words text-sm text-destructive">{error}</p>}
+      {error && <AndroidDiagnosticCopy text={generationDiagnostic} />}
     </section>
     {latest && <section className="min-w-0 space-y-2 rounded-lg border p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">

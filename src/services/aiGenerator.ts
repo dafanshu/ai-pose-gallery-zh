@@ -1,3 +1,4 @@
+import { androidGenerationRequest } from '@/lib/androidStudio'
 import { buildBodyPrompt, type BodyProfile, type LocalBodySources } from '@/lib/bodyProfile'
 import { harnessRuntime, isHarness, proxyUrl, transportHeaders } from '@/lib/runtime'
 import type { ApiConfig, ExtraReferenceImage, ImageProviderId, RecipeState } from '@/types/gallery'
@@ -340,6 +341,10 @@ function buildAndroidPromptModules(recipe: RecipeState, profile: BodyProfile | u
       `${pose ? '画面内可见的' : ''}人体解剖与关节动作自然，${pose ? '可见的' : ''}手部细节准确，${faceless ? '脸部不添加五官，' : ''}光影统一。画面中没有任何文字、标志或水印。`,
     ].filter(Boolean).join('\n'),
   }
+}
+
+export function prepareAndroidStudioRequest(recipe: RecipeState, config: ApiConfig, custom: string | null) {
+  return androidGenerationRequest(recipe, config, buildAndroidStudioPrompt(recipe, config.stylePreset, custom))
 }
 
 export function buildAndroidStudioPrompt(recipe: RecipeState, stylePreset: string, customPrompt: string | null, plan = androidReferencePlan(recipe)): string {

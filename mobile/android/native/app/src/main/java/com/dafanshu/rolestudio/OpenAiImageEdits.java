@@ -16,6 +16,7 @@ import okhttp3.RequestBody;
 import okhttp3.Response;
 import okio.BufferedSink;
 import org.json.JSONObject;
+import org.json.JSONArray;
 
 final class OpenAiImageEdits {
     private static final String ENDPOINT = "https://api.openai.com/v1/images/edits";
@@ -78,6 +79,7 @@ final class OpenAiImageEdits {
     static byte[] generate(String apiKey, String model, String prompt, String size, String quality,
             List<StudioImages.Encoded> images, StudioImages.Encoded mask) throws Failure {
         var request = buildRequest(apiKey, model, prompt, size, quality, images, mask);
+        long startedAt = System.currentTimeMillis();
         try (var response = CLIENT.newCall(request).execute()) {
             int status = response.code();
             if (status < 200 || status >= 300) throw httpFailure(response, apiKey, prompt);
@@ -92,7 +94,10 @@ final class OpenAiImageEdits {
                 return StudioImages.outputPng(image.optString("b64_json", null));
             } catch (IllegalArgumentException | org.json.JSONException invalid) { throw badResponse(); }
         } catch (IOException failure) {
-            throw new Failure("OPENAI_NETWORK", "OpenAI 连接中断或超时，提交结果可能未知。未自动重试，请先核对用量。");
+            throw new Failure("OPENAI_NETWORK", "OpenAI 连接中断或超时，提交结果可能未知。未自动重试，请先核对用量。")
+                .withRequest(model, startedAt, mask != null);
+        } catch (Failure failure) {
+            throw failure.withRequest(model, startedAt, mask != null);
         }
     }
 
@@ -112,14 +117,28 @@ final class OpenAiImageEdits {
         int status = response.code();
         var message = new StringBuilder("OpenAI 返回 HTTP ").append(status).append("。");
         boolean detailed = false;
+        var diagnostics = new com.getcapacitor.JSObject().put("httpStatus", status);
+        String errorCode = "", errorType = "", param = "", stage = "unknown";
+        var categories = new JSONArray();
         try (var body = response.body() == null ? null : response.peekBody(MAX_ERROR_BYTES + 1L)) {
             if (body != null && body.contentLength() <= MAX_ERROR_BYTES) {
                 var error = new JSONObject(body.string()).optJSONObject("error");
                 if (error != null) {
                     String detail = safeErrorMessage(error.opt("message"), apiKey, prompt);
                     if (!detail.isEmpty()) { message.append("\n供应商原文：").append(detail); detailed = true; }
-                    for (String field : new String[]{"code", "type", "param"}) {
+                    errorCode = diagnosticToken(error.opt("code"), apiKey, prompt);
+                    errorType = diagnosticToken(error.opt("type"), apiKey, prompt);
+                    param = diagnosticToken(error.opt("param"), apiKey, prompt);
+                    for (String field : new String[]{"code", "type", "param"})
                         detailed |= appendDiagnostic(message, field, error.opt(field), apiKey, prompt);
+                    if (isSafety(errorCode, errorType)) {
+                        var metadata = error.optJSONObject("moderation_details");
+                        String reportedStage = error.optString("moderation_stage", "");
+                        if (reportedStage.isEmpty() && metadata != null) reportedStage = metadata.optString("moderation_stage", "");
+                        if ("input".equals(reportedStage) || "output".equals(reportedStage)) stage = reportedStage;
+                        readCategories(categories, error.optJSONArray("categories"), apiKey, prompt);
+                        if (categories.length() == 0 && metadata != null)
+                            readCategories(categories, metadata.optJSONArray("categories"), apiKey, prompt);
                     }
                 }
             }
@@ -127,16 +146,68 @@ final class OpenAiImageEdits {
             // Keep the HTTP status even if its optional details are missing, oversize, or unreadable.
         }
         if (!detailed) message.append("\n供应商未提供可显示的错误详情。");
-        appendDiagnostic(message, "Request ID", response.header("x-request-id"), apiKey, prompt);
-        message.append("\n未自动重试。");
-        return new Failure("OPENAI_HTTP_" + status, message.toString());
+        String requestId = diagnosticToken(response.header("x-request-id"), apiKey, prompt);
+        appendDiagnostic(message, "Request ID", requestId, apiKey, prompt);
+        String kind = classifyHttp(status, errorCode, errorType, param);
+        String explanation = switch (kind) {
+            case "safety" -> "生图安全审核拒绝，" + ("input".equals(stage) ? "输入阶段。" : "output".equals(stage) ? "输出阶段。" : "阶段未提供。");
+            case "parameters" -> "请求参数或模型有误。";
+            case "authentication" -> "凭证无效或缺少项目权限。";
+            case "quota" -> "项目额度或余额不足。";
+            case "rate_limit" -> "达到服务调用频率限制。";
+            case "throttled" -> "请求受限，未能区分频率限制和额度问题。";
+            case "server" -> "上游服务暂不可用。";
+            default -> status == 400 ? "不能仅凭 HTTP 400 判定为安全拦截。" : "请求被拒绝。";
+        };
+        message.append("\n").append(explanation).append("\n未自动重试。");
+        diagnostics.put("kind", kind).put("moderationStage", stage).put("categories", categories);
+        if (!errorCode.isEmpty()) diagnostics.put("errorCode", errorCode);
+        if (!errorType.isEmpty()) diagnostics.put("errorType", errorType);
+        if (!param.isEmpty()) diagnostics.put("param", param);
+        if (!requestId.isEmpty()) diagnostics.put("requestId", requestId);
+        return new Failure("OPENAI_HTTP_" + status, message.toString(), diagnostics);
+    }
+
+    private static boolean isSafety(String code, String type) {
+        return "moderation_blocked".equals(code) || "content_policy_violation".equals(code)
+            || "moderation_blocked".equals(type) || "content_policy_violation".equals(type);
+    }
+
+    static String classifyHttp(int status, String code, String type, String param) {
+        if (isSafety(code, type)) return "safety";
+        if (status == 401 || status == 403) return "authentication";
+        if (status == 429) {
+            if ("insufficient_quota".equals(code) || "insufficient_quota".equals(type)
+                    || "billing_hard_limit_reached".equals(code)) return "quota";
+            if ("rate_limit_exceeded".equals(code) || "rate_limit_exceeded".equals(type)) return "rate_limit";
+            return "throttled";
+        }
+        if (status >= 500) return "server";
+        if ((status == 400 || status == 404)
+                && ("unsupported_parameter".equals(code) || "unknown_parameter".equals(code)
+                    || "missing_required_parameter".equals(code) || "invalid_value".equals(code)
+                    || "model_not_found".equals(code) || (status == 400 && !param.isEmpty()))) return "parameters";
+        return "unknown";
+    }
+
+    private static void readCategories(JSONArray output, JSONArray input, String key, String prompt) {
+        if (input == null) return;
+        for (int i = 0; i < Math.min(20, input.length()); i++) {
+            var item = diagnosticToken(input.opt(i), key, prompt);
+            if (item.matches("[a-z][a-z0-9_/-]{0,63}")) output.put(item);
+        }
+    }
+
+    static String diagnosticToken(Object value, String key, String prompt) {
+        if (!(value instanceof String token) || token.length() > 160
+                || !token.matches("[A-Za-z0-9_.:()/\\[\\]-]+")
+                || !safeErrorMessage(token, key, prompt).equals(token)) return "";
+        return token;
     }
 
     private static boolean appendDiagnostic(StringBuilder output, String label, Object value, String key, String prompt) {
-        if (!(value instanceof String)) return false;
-        String token = (String) value;
-        if (token.length() > 160 || !token.matches("[A-Za-z0-9_.:()/\\[\\]-]+")
-                || !safeErrorMessage(token, key, prompt).equals(token)) return false;
+        String token = diagnosticToken(value, key, prompt);
+        if (token.isEmpty()) return false;
         output.append("\n").append(label).append("：").append(token);
         return true;
     }
@@ -160,6 +231,17 @@ final class OpenAiImageEdits {
 
     static final class Failure extends Exception {
         final String code;
-        Failure(String code, String message) { super(message); this.code = code; }
+        final com.getcapacitor.JSObject diagnostics;
+        Failure(String code, String message) { this(code, message, new com.getcapacitor.JSObject()); }
+        Failure(String code, String message, com.getcapacitor.JSObject diagnostics) {
+            super(message); this.code = code; this.diagnostics = diagnostics;
+        }
+        Failure withRequest(String model, long startedAt, boolean masked) {
+            diagnostics.put("model", model).put("startedAt", startedAt)
+                .put("endpoint", "/v1/images/edits").put("operation", masked ? "masked_edit" : "generate");
+            if ("OPENAI_NETWORK".equals(code)) diagnostics.put("kind", "network");
+            if ("OPENAI_RESPONSE".equals(code)) diagnostics.put("kind", "response");
+            return this;
+        }
     }
 }

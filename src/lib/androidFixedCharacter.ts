@@ -75,6 +75,14 @@ export function makeCharacterVersion(input: Omit<CharacterVersion, 'number' | 'c
   }
 }
 
+/** Only the recorded generation source may be the implicit version target. */
+export function studio2ResultMasterTarget(assets: CharacterAsset[], result: Pick<Studio2History, 'draft' | 'version'>) {
+  const { assetId, version } = result.draft
+  const asset = assets.find(row => row.id === assetId)
+  const base = asset?.versions.find(row => row.number === version && row.master.id === result.version.master.id)
+  return asset && base && base.number === result.version.number ? { assetId, version: base.number } : undefined
+}
+
 /** Preset the normal version editor with a new master, keeping only standalone references. */
 export function historyMasterVersionDefaults(master: StoredImage, base?: CharacterVersion, body?: BodyProfile) {
   return {

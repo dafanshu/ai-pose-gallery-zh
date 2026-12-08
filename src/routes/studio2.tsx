@@ -1,3 +1,6 @@
+import { AndroidDiagnosticCopy } from '@/components/studio/AndroidDiagnosticCopy'
+import { androidDiagnosticSummary, androidGenerationError } from '@/lib/androidGenerationDiagnostics'
+import { StudioModerationControl } from '@/components/studio/StudioModerationControl'
 import { resultSearchId, revealResultCard } from '@/lib/androidResults'
 import { StudioResultActions } from '@/components/studio/StudioResultActions'
 import { isAndroidLocalImage } from '@/lib/androidReferenceFavorites'
@@ -20,8 +23,8 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { ANDROID_IMAGE_MODELS, ANDROID_PROVIDERS, androidStudio, describeOutfitStyle, getAndroidProvider, isAndroidStudio, OUTFIT_STYLE_LABELS, type AndroidProvider, type OutfitStyleFields } from '@/lib/androidStudio'
 import { CHANGES, MODEL_QUALITIES, MODEL_SIZES, STUDIO2_POSE_FACINGS, STUDIO2_ROLE_LABELS, emptyStudio2, historyMasterVersionDefaults, makeCharacterVersion, planFixedEdit, planPhotoLineArt, planSketchMaster,
-  readStudio2, readStudio2Image, studio2OutfitPoseConflict, restoreStudio2Draft, stagePhotoLineArt, stageSketchMasterResult, stageStudio2Image, writeStudio2, writeStudio2Draft,
-  type Change, type ExtraKind, type SketchMasterSources, type StoredImage, type Studio2Draft, type Studio2State } from '@/lib/androidFixedCharacter'
+  readStudio2, readStudio2Image, studio2ResultMasterTarget, studio2OutfitPoseConflict, restoreStudio2Draft, stagePhotoLineArt, stageSketchMasterResult, stageStudio2Image, writeStudio2, writeStudio2Draft,
+  type Change, type ExtraKind, type SketchMasterSources, type StoredImage, type Studio2Draft, type Studio2History, type Studio2State } from '@/lib/androidFixedCharacter'
 import { androidAlbumKey } from '@/lib/androidAlbumMarks'
 import { copyStudioPrompt } from '@/lib/copyStudioPrompt'
 import { defaultBodyProfile, type BodyProfile, type BodyPreset } from '@/lib/bodyProfile'
@@ -100,6 +103,7 @@ function Studio2Page() {
   }, [hasState, provider.id])
   const [error, setError] = useState('')
   const [generationError, setGenerationError] = useState('')
+  const [generationDiagnostic, setGenerationDiagnostic] = useState('')
   const [outfitExtractError, setOutfitExtractError] = useState('')
   const [outfitSuggestion, setOutfitSuggestion] = useState<{ imageId: string; fields: OutfitStyleFields; cached: boolean }>()
   const [extractingOutfit, setExtractingOutfit] = useState(false)
@@ -192,16 +196,13 @@ function Studio2Page() {
     op.current = true
     setBusy(true)
     setError('')
-    if (generating) setGenerationError('')
+    if (generating) { setGenerationError(''); setGenerationDiagnostic('') }
     try { await task() }
     catch (failure) {
       if (active.current) {
         if (generating) {
-          // Capacitor may reject with a plain object rather than a JavaScript Error.
-          const native = failure && typeof failure === 'object' && 'code' in failure && typeof failure.code === 'string' &&
-            /^(?:(?:OPENAI|GEMINI|QWEN|DOUBAO)_[A-Z0-9_]+|INVALID_(?:FORM|REFERENCES|PROVIDER)|KEY_(?:REQUIRED|STORAGE)|GENERATION_(?:BUSY|FAILURE))$/.test(failure.code) &&
-            'message' in failure && typeof failure.message === 'string' ? failure.message : undefined
-          setGenerationError(native || (failure instanceof Error ? failure.message : '生成失败，未收到可显示的错误详情。'))
+          setGenerationError(androidGenerationError(failure, '生成失败，未收到可显示的错误详情。'))
+          setGenerationDiagnostic(androidDiagnosticSummary(failure))
         } else setError(failure instanceof Error ? failure.message : '操作失败，请检查本机存储后重试')
       }
     }
@@ -256,6 +257,15 @@ function Studio2Page() {
       description: base ? target?.description ?? '' : '', sourceHistoryId,
       confirmed: false, reviewBody: false, imported: { baseVersion: base?.number ?? 0, photo, body } }
   }
+  const promoteResultVersion = (item: Studio2History) => run(async () => {
+    const selection = studio2ResultMasterTarget(latest.current!.assets, item)
+    if (!selection) throw Error('这张图生成时使用的母版版本已不可用。可从「从生成历史创建母版」手动保存，不会自动归到当前角色。')
+    const photo = await stageStudio2Image(await readStudio2Image(item.result))
+    if (!active.current) return
+    setSketchForm(undefined)
+    setPresets(bodyPresets)
+    setEditor(importedEditor(photo, item.id, item.version.body, selection))
+  })
   const autoSource = useRef('')
   useEffect(() => {
     if (!source) { autoSource.current = ''; return }
@@ -449,12 +459,16 @@ function Studio2Page() {
       description: asNewVersion ? asset?.description ?? '' : '', master: candidate.master.image, identity: candidate.master.image,
       confirmed: false, reviewBody: false, body: defaultBodyProfile(false), sketchCandidate: candidate })
   }
+  const prepareEdit = async (current: Studio2Draft) => {
+    const plan = planFixedEdit(current, version)
+    const images = await Promise.all(plan.references.map(ref => readStudio2Image(ref.image)))
+    return { ...plan, submission: { ...plan.request, images } }
+  }
   const generate = () => run(async () => {
     const prior = latest.current!
     if (!version || !asset) throw Error('请先选定人物资产')
-    const { prompt, references, request } = planFixedEdit(prior.draft, version)
-    const images = await Promise.all(references.map(ref => readStudio2Image(ref.image)))
-    const { dataUrl } = await androidStudio.generate({ ...request, images })
+    const { prompt, references, submission } = await prepareEdit(prior.draft)
+    const { dataUrl } = await androidStudio.generate(submission)
     let saved
     try { saved = await stageStudio2Image(dataUrl, true) }
     catch { throw Error('已收到生成结果，但无法在本机处理图片。再次生成会发起新请求。') }
@@ -887,7 +901,7 @@ function Studio2Page() {
             <AndroidHistoryBackupButton source="studio2" id={item.id} disabled={busy}
               readOriginal={() => readStudio2Image(item.result)} build={version => studio2BackupMetadata(item, version)} />
             <Button type="button" variant="outline" onClick={() => copyPrompt(item.prompt)}>复制提示词</Button>
-            <Button type="button" disabled={busy} variant="outline" onClick={() => { close(); void promote(() => readStudio2Image(item.result), item.version.body, item.id) }}>保存为人物母版</Button>
+            <Button type="button" disabled={busy} variant="outline" onClick={() => close(() => { void promoteResultVersion(item) })}>保存为人物母版</Button>
             <Button type="button" disabled={busy} variant="outline" onClick={() => { close(); void run(async () => {
               const base = await readStudio2Image(item.result)
               if (active.current) setHeadBase(base)
@@ -927,12 +941,18 @@ function Studio2Page() {
         {planned.plan && draft.changes.includes('pose') && (followsPoseFraming ? ' · 跟随姿势图取景' : ' · 沿用母版取景')}
       </p>}
       {!sketchForm && generationError && <p role="alert" className="max-h-28 overflow-auto select-text whitespace-pre-wrap break-words rounded-lg border border-destructive/50 p-2 text-sm text-destructive">{generationError}</p>}
+      {!sketchForm && generationError && <AndroidDiagnosticCopy text={generationDiagnostic} />}
       {planned.problem && <p role="status" className="text-xs text-muted-foreground">{planned.problem}</p>}
       {keyStatus === 'missing' && <p className="text-xs">还未保存 {provider.name} API Key。{settingsLink}</p>}
       {keyStatus === 'error' && <p className="text-xs">无法读取 {provider.name} API Key 状态。{settingsLink}</p>}
       {!keyStatus && <p role="status" className="text-xs">正在检查 {provider.name} 的配置…</p>}
-      <Button type="button" className="min-h-11 w-full" disabled={busy || !!editor || !!sketchForm || !!visibleSuggestion || !planned.plan || keyStatus !== 'ready'}
-        onClick={() => void generate()}>{busy ? '处理中…' : '生成图片'}</Button>
+      {(() => {
+        const disabled = busy || !!editor || !!sketchForm || !!visibleSuggestion || !planned.plan || keyStatus !== 'ready'
+        const button = <Button type="button" className="min-h-11 w-full" disabled={disabled}
+          onClick={() => void generate()}>{busy ? '处理中…' : '生成图片'}</Button>
+        return provider.id === 'gpt' ? <StudioModerationControl scope={[draft, version]} disabled={disabled}
+          prepare={async () => (await prepareEdit(latest.current!.draft)).submission}>{button}</StudioModerationControl> : button
+      })()}
     </section>
     {sourcePicker && <Dialog open onOpenChange={open => { if (!open) setSourcePicker(undefined) }}>
       <DialogContent showCloseButton={false} className="max-h-[85dvh] gap-4 overflow-y-auto" onCloseAutoFocus={event => {

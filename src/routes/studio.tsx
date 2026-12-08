@@ -1,3 +1,5 @@
+import { AndroidDiagnosticCopy } from '@/components/studio/AndroidDiagnosticCopy'
+import { StudioModerationControl } from '@/components/studio/StudioModerationControl'
 import { resultSearchId, revealResultCard } from '@/lib/androidResults'
 import { StudioResultActions } from '@/components/studio/StudioResultActions'
 import { AndroidHistoryImagePicker } from '@/components/studio/AndroidHistoryImagePicker'
@@ -70,6 +72,7 @@ import { Textarea } from '@/components/ui/textarea'
 import {
   autoDetectComfyMappings,
   buildAndroidStudioPrompt,
+  prepareAndroidStudioRequest,
   buildRecipePrompt,
   type ComfyCheckResult,
   type ComfyPresetId,
@@ -136,6 +139,7 @@ function StudioPage() {
     generatingModel,
     generationProgress,
     generationError,
+    generationDiagnostic,
     startGeneration,
     setPortrait,
     setCostume,
@@ -1978,6 +1982,7 @@ function StudioPage() {
                   <p className="whitespace-pre-wrap break-all text-left text-xs leading-relaxed text-muted-foreground">
                     {generationError}
                   </p>
+                  {android && <AndroidDiagnosticCopy text={generationDiagnostic} />}
                   {displayPreviewUrl && (
                     <Button variant="ghost" size="sm" onClick={() => zoomGeneratedImage(displayPreviewUrl, previewResult)}>
                       查看上一张结果
@@ -2173,7 +2178,9 @@ function StudioPage() {
               onClick={() => { setHistoryOpen(true); historyRef.current?.scrollIntoView({ block: "start" }) }}>生成记录</Button>}
           </div>
         </div>
-        {generateButton}
+        {activeProvider === 'gpt' ? <StudioModerationControl scope={[recipe, apiConfig]} subscribe={androidPrompt.subscribe}
+          disabled={!hydrated || !!activeTask || isGenerating || uploadingSlot !== null || missingReferences.length > 0 || referencePlan?.outfitText === ''}
+          prepare={() => prepareAndroidStudioRequest(recipe, apiConfig, androidPrompt.read())}>{generateButton}</StudioModerationControl> : generateButton}
       </section>}
 
       {android && historyPick && <AndroidHistoryImagePicker includeStudio2 onClose={() => setHistoryPick(undefined)}

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { emptyStudio2, historyMasterVersionDefaults, makeCharacterVersion, planFixedEdit, restoreStudio2Draft } from '../src/lib/androidFixedCharacter.ts'
+import { emptyStudio2, historyMasterVersionDefaults, makeCharacterVersion, planFixedEdit, restoreStudio2Draft, studio2ResultMasterTarget } from '../src/lib/androidFixedCharacter.ts'
 import { defaultBodyProfile } from '../src/lib/bodyProfile.ts'
 
 const ref = (id, bytes = 50) => ({ id, bytes })
@@ -441,4 +441,26 @@ test('history import uses the new photo for identity when the old base had no st
   assert.equal(settings.shape, undefined)
   assert.equal(settings.body.headRatio, 8.1)
   assert.deepEqual(historyMasterVersionDefaults(image).identity, image)
+})
+
+
+test('saving a Studio 2 result targets its original role and version, not the newest or currently selected role', () => {
+  const newer = { ...version, number: 2, master: ref('newer-source'), identity: ref('newer-face') }
+  const other = { ...version, master: ref('other-source') }
+  const assets = [
+    { id: 'active', name: 'Same visible name', versions: [other] },
+    { id: 'source', name: 'Same visible name', versions: [version, newer] },
+  ]
+  const result = { draft: { assetId: 'source', version: version.number }, version }
+  const selection = studio2ResultMasterTarget(assets, result)
+  assert.deepEqual(selection, { assetId: 'source', version: version.number })
+  const original = assets[1].versions.find(row => row.number === selection.version)
+  const next = makeCharacterVersion(historyMasterVersionDefaults(ref('result'), original), assets[1])
+  assert.equal(next.number, 3)
+  assert.equal(next.master.id, 'result')
+  assert.equal(assets[1].versions.length, 2)
+
+  assert.equal(studio2ResultMasterTarget([assets[0]], result), undefined)
+  assert.equal(studio2ResultMasterTarget([assets[0], { ...assets[1], versions: [newer] }], result), undefined)
+  assert.equal(studio2ResultMasterTarget(assets, { ...result, version: { ...version, master: other.master } }), undefined)
 })
