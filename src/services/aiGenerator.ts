@@ -1,3 +1,4 @@
+import { faceTemplatePrompt, readFaceTemplateDraft } from '@/lib/androidFaceTemplate'
 import { androidGenerationRequest } from '@/lib/androidStudio'
 import { buildBodyPrompt, type BodyProfile, type LocalBodySources } from '@/lib/bodyProfile'
 import { harnessRuntime, isHarness, proxyUrl, transportHeaders } from '@/lib/runtime'
@@ -287,7 +288,7 @@ function androidBodyStyle(stylePreset: string, hasPose: boolean): string {
 }
 
 /** Android's request order is portrait, costume, pose, then supplemental images, omitting empty slots. */
-function buildAndroidPromptModules(recipe: RecipeState, profile: BodyProfile | undefined, stylePreset: string, customPrompt: string | null, plan: ReturnType<typeof androidReferencePlan>) {
+function buildAndroidPromptModules(recipe: RecipeState, profile: BodyProfile | undefined, stylePreset: string, customPrompt: string | null, plan: ReturnType<typeof androidReferencePlan>, facePrompt: string | null) {
   const { portrait, costume, outfitText } = plan
   const pose = plan.pose?.index ?? null
   const poseLabel = recipe.pose ? androidPosePromptLabel(recipe.pose) : ''
@@ -304,7 +305,7 @@ function buildAndroidPromptModules(recipe: RecipeState, profile: BodyProfile | u
   ].join('\n') : useForm && profile ? buildBodyPrompt(profile, localSources) + (pose ? '\n形体设定只约束画框内可见部位，不为展示形体而扩大取景。' : '') : ''
   const extras = androidExtraRules(plan)
   const photo = PHOTO_STYLES.has(stylePreset)
-  const faceless = !portrait && Boolean(costume && recipe.pose)
+  const faceless = !portrait && !facePrompt && Boolean(costume && recipe.pose)
   const style = androidBodyStyle(stylePreset, pose !== null)
   return {
     REFERENCE_RULES: [
@@ -318,8 +319,8 @@ function buildAndroidPromptModules(recipe: RecipeState, profile: BodyProfile | u
     ].filter(Boolean).join('\n'),
     IDENTITY_PROMPT: '【人物身份】\n' + (portrait
       ? `图${portrait}仅提供脸型、五官、面部比例、发型、发色及基础肤色。裸露皮肤与面部基础肤色一致，允许自然光影变化。不继承图${portrait}原有的服饰、姿势及摄影风格。`
-      : faceless ? '未提供人物身份图。使用成年展示人物，脸部保留无五官的自然肤色表面，不添加具体身份；裸露皮肤颜色统一，不复制参考图的灰白人台材质。'
-        : '未提供人物身份图。按创作要求建立独立的人物，不从其他槽位取得身份。'),
+       : facePrompt ?? (faceless ? '未提供人物身份图。使用成年展示人物，脸部保留无五官的自然肤色表面，不添加具体身份；裸露皮肤颜色统一，不复制参考图的灰白人台材质。'
+        : '未提供人物身份图。按创作要求建立独立的人物，不从其他槽位取得身份。')),
     BODY_PROMPT: bodyPrompt,
     CLOTHING_PROMPT: '【服饰提取与适配】\n' + (outfitText
       ? `按已确认的款式描述穿搭：${outfitText}\n只呈现取景范围内的部分；衣物按人物形体与动作自然贴合、垂坠和起褶，不为贴合剪裁而重塑人体。`
@@ -351,6 +352,9 @@ export function buildAndroidStudioPrompt(recipe: RecipeState, stylePreset: strin
   if (plan.missingWholeBody) return '整图体型基准已丢失，请重选附加图或返回形体表单。'
   if (plan.outfitText === '') return '请先填写或采用服饰款式描述。'
   if (plan.outfitText !== null && plan.imageCount === 0) return '请另外选择至少一张可发送的参考图，例如人像、姿势或整图体型基准。'
+  const { text, face } = readFaceTemplateDraft(customPrompt)
+  const facePrompt = face && plan.portrait === null ? faceTemplatePrompt(face) : null
+  const withFace = (base: string) => facePrompt ? [base, '【人物身份】\n' + facePrompt].filter(Boolean).join('\n\n') : base
   const hasRefs = plan.imageCount > 0
   if (!hasRefs && recipe.extraImages?.length) {
     return '没有可用的参考图。请给附加图指定可采用的细节，或选用一个主参考槽。'
@@ -358,19 +362,19 @@ export function buildAndroidStudioPrompt(recipe: RecipeState, stylePreset: strin
   // A pose slot must remain authoritative even with independent body settings
   // off or when the editor is filled with a custom generation prompt.
   if (hasRefs && (plan.useBodyForm || plan.wholeBody || plan.pose || plan.outfitText !== null)) {
-    return Object.values(buildAndroidPromptModules(recipe, recipe.bodyProfile, stylePreset, customPrompt, plan)).filter(Boolean).join('\n\n')
+    return Object.values(buildAndroidPromptModules(recipe, recipe.bodyProfile, stylePreset, text, plan, facePrompt)).filter(Boolean).join('\n\n')
   }
-  if (!recipe.extraImages?.length) return customPrompt ?? buildRecipePrompt(recipe, stylePreset)
+  if (!recipe.extraImages?.length) return withFace(text ?? buildRecipePrompt(recipe, stylePreset))
   const { costume } = plan
   const fallbackStyle = (STYLE_PRESETS[stylePreset] ?? STYLE_PRESETS.realistic).prompt
-  const core = customPrompt ?? (recipe.portrait || recipe.costume ? buildRecipePrompt({ ...recipe, extraImages: [] }, stylePreset)
+  const core = text ?? (recipe.portrait || recipe.costume ? buildRecipePrompt({ ...recipe, extraImages: [] }, stylePreset)
     : ['生成一张人物图像。', fallbackStyle, '画面中没有任何文字、标志或水印。'].filter(Boolean).join('\n'))
   return [
     '【参考图属性隔离】',
     costume && androidCostumePriority(costume),
     plan.sent.length > 0 && androidExtraPriority(),
     ...androidExtraRules(plan),
-    customPrompt === null ? core : `创作要求（不得覆盖上述参考槽分工）：\n${core}`,
+    text === null ? withFace(core) : `创作要求（不得覆盖上述参考槽分工）：\n${withFace(core)}`,
   ].filter(Boolean).join('\n')
 }
 

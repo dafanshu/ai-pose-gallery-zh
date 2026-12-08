@@ -1,3 +1,5 @@
+import { AndroidFaceTemplates } from '@/components/studio/AndroidFaceTemplates'
+import { readFaceTemplateDraft, writeFaceTemplateDraft } from '@/lib/androidFaceTemplate'
 import { AndroidDiagnosticCopy } from '@/components/studio/AndroidDiagnosticCopy'
 import { StudioModerationControl } from '@/components/studio/StudioModerationControl'
 import { resultSearchId, revealResultCard } from '@/lib/androidResults'
@@ -2345,23 +2347,26 @@ function AndroidPromptInput({ draft, fallback, recipe, stylePreset, disabled }: 
   disabled: boolean
 }) {
   const custom = useSyncExternalStore(draft.subscribe, draft.read)
+  const { text, face } = readFaceTemplateDraft(custom)
   const plan = androidReferencePlan(recipe)
   const hasExtras = Boolean(recipe.extraImages?.length)
   const supplementalOnly = plan.useBodyForm || Boolean(recipe.wholeBodyReferenceId || recipe.pose) || hasExtras || plan.outfitText !== null
   const applied = androidReferenceSummary(recipe, plan)
   return <>
     {supplementalOnly && <p className="text-xs text-muted-foreground">这里编辑补充创作要求。下方是按当前表单重新组装的完整提示词。已选姿势时，动作、镜头和构图以姿势槽为准。{plan.wholeBody ? '可确认的形体以整图体型基准为准；全身取景所需的缺失部位按自然比例补足。' : plan.useBodyForm && '身材以基础形体和明确勾选的附图局部覆盖为准。'}</p>}
+    <AndroidFaceTemplates key={face?.join(',') ?? 'none'} applied={face} portraitSelected={plan.portrait !== null}
+      needsReference={plan.imageCount === 0} disabled={disabled} onApply={next => draft.set(writeFaceTemplateDraft(readFaceTemplateDraft(draft.read()).text, next))} />
     <Textarea
     aria-label={supplementalOnly ? "补充创作要求" : "提示词"}
     placeholder={supplementalOnly ? "例如：靠窗柔光、简洁背景。下方可查看实际提交的完整提示词。" : undefined}
-    value={custom ?? (supplementalOnly ? '' : fallback)}
-    onChange={event => draft.set(event.currentTarget.value)}
+    value={text ?? (supplementalOnly ? '' : fallback)}
+    onChange={event => draft.set(writeFaceTemplateDraft(event.currentTarget.value, face))}
     disabled={disabled}
     rows={12}
     style={{ fieldSizing: 'fixed' }}
     className="bg-background font-mono text-xs leading-relaxed"
   />
-  {supplementalOnly && <details open={hasExtras} className="min-w-0 rounded-lg border p-2">
+  {(supplementalOnly || face !== null) && <details open={hasExtras} className="min-w-0 rounded-lg border p-2">
     <summary className="cursor-pointer text-xs font-medium">查看实际提交的完整提示词</summary>
     {applied.length > 0 && <p className="mt-2 break-words text-xs text-muted-foreground"><strong>本次实际采用：</strong>{applied.join("｜")}</p>}
     <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">{buildAndroidStudioPrompt(recipe, stylePreset, custom, plan)}</pre>
