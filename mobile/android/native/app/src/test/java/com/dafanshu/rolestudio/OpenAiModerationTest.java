@@ -47,6 +47,30 @@ public class OpenAiModerationTest {
         assertFalse(report.toString().contains("do not return"));
     }
 
+    @Test public void httpReceiptKeepsOnlyStructuredFieldsAndOriginalStatus() throws Exception {
+        var error = new JSONObject("""
+          {"type":"invalid_request_error","code":"invalid_value","param":"input[2].image_url.url",
+           "message":"raw error echoes private text and image bytes","extra":"sk-test-key"}
+          """);
+        var info = OpenAiModeration.httpDiagnostics(400, 123L, 2, "req_fixture", error, "sk-test-key", "private text");
+        assertEquals("invalid_request_error", info.getString("errorType"));
+        assertEquals("invalid_value", info.getString("errorCode"));
+        assertEquals("input[2].image_url.url", info.getString("param"));
+        assertEquals("req_fixture", info.getString("requestId"));
+        assertEquals(400, info.getInt("httpStatus"));
+        assertEquals(2, info.getInt("imageCount"));
+        assertFalse(info.toString().contains("raw error"));
+        assertFalse(info.toString().contains("sk-test-key"));
+        assertFalse(info.has("flagged"));
+        error.put("code", "sk-test-key").put("param", "https://example.test/private");
+        info = OpenAiModeration.httpDiagnostics(400, 123L, 2, "invalid id", error, "sk-test-key", "private text");
+        assertFalse(info.has("errorCode"));
+        assertFalse(info.has("param"));
+        assertFalse(info.has("requestId"));
+        assertEquals(400, OpenAiModeration.httpDiagnostics(400, 123L, 2, "req_fixture", null,
+            "sk-test-key", "private text").getInt("httpStatus"));
+    }
+
     @Test public void incompleteOrUnexpectedResultsAreNotReportedAsUnflagged() throws Exception {
         for (String data : List.of("{}", "{\"results\":[]}", "{\"results\":[{},{}]}",
             "{\"model\":\"omni-moderation-latest\",\"results\":[{\"flagged\":\"false\"}]}"))

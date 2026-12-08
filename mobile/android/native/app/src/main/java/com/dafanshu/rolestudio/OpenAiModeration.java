@@ -1,6 +1,7 @@
 package com.dafanshu.rolestudio;
 
 import java.io.IOException;
+import com.getcapacitor.JSObject;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Iterator;
@@ -11,6 +12,7 @@ import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
+import okhttp3.ResponseBody;
 import okio.BufferedSink;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -63,6 +65,7 @@ final class OpenAiModeration {
     }
 
     static JSONObject check(String key, String prompt, List<String> images) throws OpenAiImageEdits.Failure {
+        long startedAt = System.currentTimeMillis();
         try (var response = CLIENT.newCall(buildRequest(key, prompt, images)).execute()) {
             int status = response.code();
             String requestId = OpenAiImageEdits.diagnosticToken(response.header("x-request-id"), key, prompt);
@@ -71,27 +74,60 @@ final class OpenAiModeration {
                     case 401, 403 -> "请检查 OpenAI Key 是否有审核接口权限。";
                     case 413 -> "审核接口未接受这组图片的大小；没有跳过任何图片。";
                     case 429 -> "审核服务限制了本次调用，请稍后手动再试。";
-                    default -> status >= 500 ? "审核服务暂不可用。" : "审核服务拒绝了本次输入。";
+                    default -> status >= 500 ? "审核服务暂不可用。" : "审核请求未成功，未返回分类结果。";
                 };
-                throw new OpenAiImageEdits.Failure("MODERATION_HTTP_" + status,
-                    "OpenAI 审核 HTTP " + status + "。" + reason + (requestId.isEmpty() ? "" : " Request ID：" + requestId));
-            }
-            var body = response.body();
-            if (body == null || body.contentLength() > MAX_RESPONSE) throw badResponse();
-            try (var stream = body.byteStream(); var buffer = new ByteArrayOutputStream()) {
-                byte[] chunk = new byte[4096];
-                int n;
-                while ((n = stream.read(chunk)) != -1) {
-                    if (buffer.size() + n > MAX_RESPONSE) throw badResponse();
-                    buffer.write(chunk, 0, n);
+                JSONObject error = null;
+                try {
+                    String json = readBounded(response.body());
+                    if (json != null) error = new JSONObject(json).optJSONObject("error");
+                } catch (IOException | JSONException ignored) {
+                    // Still report the original HTTP status and request ID.
                 }
-                return parseReport(new JSONObject(new String(buffer.toByteArray(), StandardCharsets.UTF_8)), requestId, key, prompt);
+                var diagnostics = httpDiagnostics(status, startedAt, images.size(), requestId, error, key, prompt);
+                throw new OpenAiImageEdits.Failure("MODERATION_HTTP_" + status,
+                    "OpenAI 审核 HTTP " + status + "。" + reason + (requestId.isEmpty() ? "" : " Request ID：" + requestId),
+                    diagnostics);
             }
+            String json = readBounded(response.body());
+            if (json == null) throw badResponse();
+            return parseReport(new JSONObject(json), requestId, key, prompt);
         } catch (JSONException invalid) {
             throw badResponse();
         } catch (IOException failure) {
             throw new OpenAiImageEdits.Failure("MODERATION_NETWORK", "连接中断或超时，未自动重试。");
         }
+    }
+
+    private static String readBounded(ResponseBody body) throws IOException {
+        if (body == null || body.contentLength() > MAX_RESPONSE) return null;
+        try (var stream = body.byteStream(); var buffer = new ByteArrayOutputStream()) {
+            byte[] chunk = new byte[4096];
+            int n;
+            while ((n = stream.read(chunk)) != -1) {
+                if (buffer.size() + n > MAX_RESPONSE) return null;
+                buffer.write(chunk, 0, n);
+            }
+            return new String(buffer.toByteArray(), StandardCharsets.UTF_8);
+        }
+    }
+
+    static JSObject httpDiagnostics(int status, long startedAt, int imageCount, String requestId,
+                                    JSONObject error, String key, String prompt) {
+        var result = new JSObject().put("endpoint", "/v1/moderations").put("model", MODEL)
+            .put("httpStatus", status).put("startedAt", startedAt).put("imageCount", imageCount);
+        if (requestId.matches("req_[A-Za-z0-9_-]{1,70}")) result.put("requestId", requestId);
+        if (error != null) {
+            putErrorToken(result, "errorCode", error.opt("code"), "[A-Za-z0-9_-]{1,72}", key, prompt);
+            putErrorToken(result, "errorType", error.opt("type"), "[A-Za-z0-9_-]{1,72}", key, prompt);
+            putErrorToken(result, "param", error.opt("param"),
+                "(?:input|model)(?:[.][A-Za-z_][A-Za-z0-9_]{0,30}|[.][0-9]{1,3}|\\[[0-9]{1,3}\\]){0,5}", key, prompt);
+        }
+        return result;
+    }
+
+    private static void putErrorToken(JSObject result, String label, Object value, String pattern, String key, String prompt) {
+        String token = OpenAiImageEdits.diagnosticToken(value, key, prompt);
+        if (token.matches(pattern) && !token.regionMatches(true, 0, "sk-", 0, 3)) result.put(label, token);
     }
 
     static JSONObject parseReport(JSONObject response, String requestId, String key, String prompt) throws JSONException {

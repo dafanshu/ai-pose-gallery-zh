@@ -43,3 +43,27 @@ export function androidDiagnosticSummary(failure: unknown): string {
   }
   return lines.join('\n')
 }
+
+/** Structured metadata only; a failed Moderations call is not a content verdict. */
+export function androidModerationDiagnosticSummary(failure: unknown): string {
+  const error = failure as BridgeError | null
+  if (typeof error?.code !== 'string' || !/^MODERATION_HTTP_[1-5]\d{2}$/.test(error.code)) return ''
+  if (!error.data || typeof error.data !== 'object') return ''
+  const info = error.data as Record<string, unknown>
+  if (info.endpoint !== '/v1/moderations' || typeof info.httpStatus !== 'number' || error.code !== 'MODERATION_HTTP_' + info.httpStatus) return ''
+  const lines = ['OpenAI 独立审核错误诊断', '端点：/v1/moderations', 'HTTP ' + info.httpStatus, '审核未完成（无分类结果）']
+  if (info.model === 'omni-moderation-latest') lines.push('模型：' + info.model)
+  if (typeof info.startedAt === 'number' && Number.isFinite(info.startedAt) && info.startedAt > 0 && info.startedAt < 8.64e15)
+    lines.push('请求时间：' + new Date(info.startedAt).toISOString())
+  if (typeof info.imageCount === 'number' && Number.isInteger(info.imageCount) && info.imageCount >= 1 && info.imageCount <= 6)
+    lines.push('参考图：' + info.imageCount + ' 张')
+  for (const [key, label, pattern] of [
+    ['errorType', 'error.type', /^[A-Za-z0-9_-]{1,72}$/], ['errorCode', 'error.code', /^[A-Za-z0-9_-]{1,72}$/],
+    ['param', '参数', /^(?:input|model)(?:[.][A-Za-z_][A-Za-z0-9_]{0,30}|[.][0-9]{1,3}|\[[0-9]{1,3}\]){0,5}$/],
+    ['requestId', 'Request ID', /^req_[A-Za-z0-9_-]{1,70}$/],
+  ] as const) {
+    const value = info[key]
+    if (typeof value === 'string' && pattern.test(value) && !/^sk-/i.test(value)) lines.push(label + '：' + value)
+  }
+  return lines.join('\n')
+}

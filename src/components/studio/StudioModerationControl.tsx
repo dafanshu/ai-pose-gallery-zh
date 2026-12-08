@@ -1,5 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
+import { AndroidDiagnosticCopy } from './AndroidDiagnosticCopy'
+import { androidModerationDiagnosticSummary } from '@/lib/androidGenerationDiagnostics'
 import { androidStudio, type ModerationReport } from '@/lib/androidStudio'
 
 type Props = {
@@ -13,7 +15,7 @@ type Props = {
 export function StudioModerationControl({ children, disabled, scope: [a, b, c], subscribe, prepare }: Props) {
   const [checked, setChecked] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [result, setResult] = useState<{ report: ModerationReport; count: number; at: number } | { error: string }>()
+  const [result, setResult] = useState<{ report: ModerationReport; count: number; at: number } | { error: string; diagnostic: string }>()
   const revision = useRef(0)
   const pending = useRef(false)
   const live = useRef(false)
@@ -43,7 +45,7 @@ export function StudioModerationControl({ children, disabled, scope: [a, b, c], 
     } catch (failure) {
       if (isCurrent()) {
         const message = (failure as { message?: unknown } | null)?.message
-        setResult({ error: typeof message === 'string' ? message : '未收到可用的审核结果。' })
+        setResult({ error: typeof message === 'string' ? message : '未收到可用的审核结果。', diagnostic: androidModerationDiagnosticSummary(failure) })
       }
     } finally {
       pending.current = false
@@ -66,7 +68,10 @@ export function StudioModerationControl({ children, disabled, scope: [a, b, c], 
     </div>
     {checked && <p className="text-xs text-muted-foreground">点击后将实际发送的提示词和参考图提交给 OpenAI，仅审核，不生图。</p>}
     {checked && result && ('error' in result
-      ? <p role="alert" className="break-words text-xs text-destructive">审核未完成：{result.error}</p>
+      ? <div className="space-y-1">
+          <p role="alert" className="break-words text-xs text-destructive">审核未完成：{result.error}</p>
+          <AndroidDiagnosticCopy text={result.diagnostic} label="复制审核错误诊断" />
+        </div>
       : <details className="break-words text-xs">
         <summary className="min-h-8 cursor-pointer">
           {result.report.flagged ? '独立审核已标记' + (marks.length ? '：' + marks.join('、') : '') : '独立审核未标记'} · {result.count} 张参考图

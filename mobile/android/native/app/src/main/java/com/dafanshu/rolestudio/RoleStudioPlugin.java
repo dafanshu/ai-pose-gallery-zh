@@ -670,7 +670,7 @@ public final class RoleStudioPlugin extends Plugin {
             } catch (IllegalArgumentException failure) {
                 call.reject("参考图须是有效的本地 PNG/JPEG，单张最多 5 MiB，合计最多 24 MiB。未跳过任何图片。", "MODERATION_REFERENCES");
             } catch (OpenAiImageEdits.Failure failure) {
-                call.reject(failure.getMessage(), failure.code);
+                call.reject(failure.getMessage(), failure.code, failure.diagnostics);
             } catch (Exception failure) {
                 call.reject("未收到审核结果，不会自动重试。", "MODERATION_FAILURE");
             } finally { GENERATING.set(false); }

@@ -26,6 +26,7 @@
 
 - OpenAI：保持原 API、本地密钥记录和最多 6 张参考图。
   - 合成台 1 / 2 / 3 主操作区可勾选「仅审核」，再点「审核本次输入」。App 只把本次生图会发出的最终提示词和参考图提交给 OpenAI 独立审核，不自动生成、不写历史或备份。未勾选不调用审核接口。局部编辑和素材库不在此入口范围内。
+  - 「仅审核」如果收到 HTTP 错误，可点「复制审核错误诊断」获取 HTTP 状态、Request ID、参考图张数及服务端提供的结构化错误字段。诊断不含提示词、原图、密钥或服务端原文。失败不代表已标记，不自动删图、拆分或重试。
   - 审核「未标记」不代表生图服务会接受。生图失败可复制结构化诊断（模型、时间、HTTP 状态、厂商错误码、请求号等可用字段），不包含完整提示词、参考图或密钥。没有明确返回时，不把 HTTP 400 当成审核拒绝，也不猜测审核阶段。
 - Gemini：Gemini 3.1 Flash Image，最多 3 张；用 [Interactions API](https://ai.google.dev/gemini-api/docs/interactions) 的 `store=false`，这不改变厂商的其他数据政策。
 - 阿里云百炼：Qwen Image 3.0 / 3.0 Pro，最多 3 张，使用[华北 2（北京）工作空间专属接入点](https://help.aliyun.com/zh/model-studio/qwen-image-generation-and-editing-api-reference)。
