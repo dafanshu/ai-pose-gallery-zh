@@ -53,7 +53,7 @@ enum CloudImageProviders {
     }
 
     boolean validForm(String model, String prompt, String size, String quality, int count) {
-        if (count < 1 || count > limit || model == null || !models.contains(model)) return false;
+        if (count < (this == GPT ? 0 : 1) || count > limit || model == null || !models.contains(model)) return false;
         if (this == GPT) return OpenAiImageEdits.validForm(model, prompt, size, quality);
         return prompt != null && !prompt.trim().isEmpty() && prompt.length() <= 4000;
     }

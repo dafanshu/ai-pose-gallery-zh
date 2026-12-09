@@ -11,6 +11,26 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class OpenAiImageEditsTest {
+    @Test public void textOnlyGenerationUsesJsonAndNeverAddsAnImage() throws Exception {
+        var request = OpenAiImageEdits.buildRequest("fixture", "gpt-image-2", "虚构成年人物", "1024x1024", "medium",
+                java.util.Collections.emptyList());
+        assertEquals("/v1/images/generations", request.url().encodedPath());
+        assertEquals("api.openai.com", request.url().host());
+        assertTrue(request.body().isOneShot());
+        var buffer = new okio.Buffer();
+        request.body().writeTo(buffer);
+        var json = new org.json.JSONObject(buffer.readUtf8());
+        assertEquals("虚构成年人物", json.getString("prompt"));
+        assertEquals("gpt-image-2", json.getString("model"));
+        assertEquals("1024x1024", json.getString("size"));
+        assertEquals(1, json.getInt("n"));
+        assertEquals("png", json.getString("output_format"));
+        assertFalse(json.has("image"));
+        assertFalse(json.has("mask"));
+        assertTrue(CloudImageProviders.GPT.validForm("gpt-image-2", "portrait", "1024x1024", "medium", 0));
+        assertFalse(CloudImageProviders.GEMINI.validForm(CloudImageProviders.GEMINI.models.get(0), "portrait", "", "", 0));
+    }
+
     @Test public void preparesOneShotOfficialMultipartWithoutCompatibilityParameters() throws Exception {
         Request request = OpenAiImageEdits.buildRequest("synthetic-test-key", "gpt-image-2.6-flare",
             "测试提示词", "1024x1536", "auto", Collections.singletonList(new StudioImages.Encoded(new byte[]{42}, "image/png")));
@@ -112,7 +132,7 @@ public class OpenAiImageEditsTest {
             assertEquals(400, failure.diagnostics.getInt("httpStatus"));
             assertEquals("req_plain", failure.diagnostics.getString("requestId"));
             var safety = OpenAiImageEdits.httpFailure(flagged, "fixture-key", "fixture prompt")
-                .withRequest("gpt-image-2", 42L, false);
+                .withRequest("gpt-image-2", 42L, false, "/v1/images/edits");
             assertEquals("safety", safety.diagnostics.getString("kind"));
             assertEquals("unknown", safety.diagnostics.getString("moderationStage"));
             assertEquals("sexual", safety.diagnostics.getJSONArray("categories").getString(0));

@@ -31,6 +31,18 @@ export function planCustomGalleryAsset(slot: ReferenceSlot, model?: string) {
   }
 }
 
+export const PORTRAIT_PROMPT_LIMIT = 2000
+
+export function planPromptPortrait(description: string, model?: string) {
+  const text = description.trim()
+  if (!text || text.length > PORTRAIT_PROMPT_LIMIT) throw Error('请输入不超过 2000 个字符的人脸描述。')
+  return {
+    ...planCustomGalleryAsset('portrait', model),
+    images: [],
+    prompt: '按以下描述创作一位虚构成年人物的正面身份参考图。保留描述指定的五官、脸型、发型、肤色和画风。\n人物正视镜头，头顶与发型完整，构图到肩线，不展示完整穿搭，背景简洁，面部光线均匀、五官清晰。只输出单人单图，不拼图，不加文字、水印。\n\n人物描述：\n' + text,
+  }
+}
+
 export function customGalleryLabels(name: string, text: string) {
   const clean = (value: string) => value.normalize('NFKC').replace(/[\p{Cc}\p{Cf}]/gu, ' ').trim().replace(/\s+/gu, ' ')
   const label = clean(name)

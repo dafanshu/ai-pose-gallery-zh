@@ -711,7 +711,9 @@ public final class RoleStudioPlugin extends Plugin {
         final String size = call.getString("size"), quality = call.getString("quality");
         final var inputs = call.getArray("images");
         if (inputs == null || !provider.validForm(model, prompt, size, quality, inputs.length())) {
-            call.reject("请检查模型、提示词及选项，并选 1 至 " + provider.limit + " 张本地参考图。", "INVALID_FORM");
+            call.reject(provider == CloudImageProviders.GPT
+                ? "请检查模型、提示词及选项（参考图最多 " + provider.limit + " 张）。"
+                : "请检查模型、提示词及选项，并选 1 至 " + provider.limit + " 张本地参考图。", "INVALID_FORM");
             return;
         }
         if (!GENERATING.compareAndSet(false, true)) { rejectBusy(call); return; }

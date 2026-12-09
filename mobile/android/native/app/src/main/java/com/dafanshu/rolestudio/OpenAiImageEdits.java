@@ -20,6 +20,7 @@ import org.json.JSONArray;
 
 final class OpenAiImageEdits {
     private static final String ENDPOINT = "https://api.openai.com/v1/images/edits";
+    private static final String GENERATIONS_PATH = "/v1/images/generations";
     static final int MAX_REFERENCES = 6;
     static final int MAX_TOTAL_REFERENCE_BYTES = 24 * 1024 * 1024;
     private static final int MAX_ERROR_BYTES = 8192;
@@ -46,6 +47,23 @@ final class OpenAiImageEdits {
 
     static Request buildRequest(String apiKey, String model, String prompt, String size, String quality,
             List<StudioImages.Encoded> images, StudioImages.Encoded mask) {
+        if (images.isEmpty()) {
+            if (mask != null) throw new IllegalArgumentException("Mask requires image");
+            final byte[] json;
+            try {
+                json = new JSONObject().put("model", model).put("prompt", prompt)
+                    .put("size", size).put("quality", quality).put("n", 1)
+                    .put("output_format", "png").toString().getBytes(StandardCharsets.UTF_8);
+            } catch (org.json.JSONException invalid) { throw new IllegalArgumentException("Invalid generation form", invalid); }
+            var singleUse = new RequestBody() {
+                @Override public MediaType contentType() { return MediaType.get("application/json"); }
+                @Override public long contentLength() { return json.length; }
+                @Override public boolean isOneShot() { return true; }
+                @Override public void writeTo(BufferedSink sink) throws IOException { sink.write(json); }
+            };
+            return new Request.Builder().url("https://api.openai.com" + GENERATIONS_PATH).header("Authorization", "Bearer " + apiKey)
+                .header("Accept", "application/json").post(singleUse).build();
+        }
         var fields = new MultipartBody.Builder().setType(MultipartBody.FORM)
             .addFormDataPart("model", model).addFormDataPart("prompt", prompt)
             .addFormDataPart("size", size).addFormDataPart("quality", quality)
@@ -95,9 +113,9 @@ final class OpenAiImageEdits {
             } catch (IllegalArgumentException | org.json.JSONException invalid) { throw badResponse(); }
         } catch (IOException failure) {
             throw new Failure("OPENAI_NETWORK", "OpenAI 连接中断或超时，提交结果可能未知。未自动重试，请先核对用量。")
-                .withRequest(model, startedAt, mask != null);
+                .withRequest(model, startedAt, mask != null, request.url().encodedPath());
         } catch (Failure failure) {
-            throw failure.withRequest(model, startedAt, mask != null);
+            throw failure.withRequest(model, startedAt, mask != null, request.url().encodedPath());
         }
     }
 
@@ -236,9 +254,9 @@ final class OpenAiImageEdits {
         Failure(String code, String message, com.getcapacitor.JSObject diagnostics) {
             super(message); this.code = code; this.diagnostics = diagnostics;
         }
-        Failure withRequest(String model, long startedAt, boolean masked) {
+        Failure withRequest(String model, long startedAt, boolean masked, String path) {
             diagnostics.put("model", model).put("startedAt", startedAt)
-                .put("endpoint", "/v1/images/edits").put("operation", masked ? "masked_edit" : "generate");
+                .put("endpoint", path).put("operation", masked ? "masked_edit" : "generate");
             if ("OPENAI_NETWORK".equals(code)) diagnostics.put("kind", "network");
             if ("OPENAI_RESPONSE".equals(code)) diagnostics.put("kind", "response");
             return this;
