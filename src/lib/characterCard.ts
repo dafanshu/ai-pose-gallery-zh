@@ -8,6 +8,7 @@ export type CardPoint = { x: number; y: number }
 export type CardImage = { image: HTMLImageElement; point?: CardPoint }
 export type CharacterCard = {
   name: string; version: number; description: string; prompt: string
+  makeup?: string
   portrait?: HTMLImageElement; master?: HTMLImageElement; angles: Partial<Record<CardAngle, HTMLImageElement>>
   details: Partial<Record<CardDetail, CardImage>>; colors: string[]
 }
@@ -99,6 +100,7 @@ export function renderCharacterCard(data: CharacterCard) {
     type(color.toUpperCase(),x,993,18,muted)
   })
   const blocks = [['05','人物简介',data.description],['06','提示词备注',data.prompt]]
+  if (data.makeup?.trim()) blocks.push(['07','妆容说明',data.makeup])
   let y = 1128
   // Reserve enough vertical room for multiline notes while keeping the canvas bounded for Android.
   const layout = blocks.map(([n,label,value]) => {

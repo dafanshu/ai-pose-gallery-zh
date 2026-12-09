@@ -370,3 +370,24 @@ test('preview labels follow the compact payload when pose and body come from dif
     '腿粗：图2（看不清时用表单值）', '臀胯宽：图4（看不清时用表单值）', '腰宽：按表单腰臀比例',
   ])
 })
+
+test('clean cel preset replaces only the style of the two-image Android recipe and reaches the provider prompt', async () => {
+  const poseImage = png.replace('AAAAEAAAAB', 'AAAAEAAAAC')
+  const recipe = {...sample(), pose:null, outfitMode:'style-only', outfitStyle:'灰色长开衫，黑色直筒裤',
+    bodyProfile:defaultBodyProfile(true),
+    extraImages:[{id:'pose-body',name:'姿势形体',url:poseImage,useAsPose:true,bodyOverrides:['chestShape','hipWidth','legThickness']}]}
+  const config = androidFormConfig({...DEFAULT_API_CONFIG, activeProvider:'gpt', stylePreset:'clean_cel_anime'})
+  const text = '浅灰背景。'
+  const original = buildAndroidStudioPrompt(recipe, 'anime', text)
+  const current = buildAndroidStudioPrompt(recipe, config.stylePreset, text)
+  assert.match(original,/赛璐璐与厚涂光影过渡/)
+  assert.doesNotMatch(current,/厚涂|体积光|85mm/)
+  assert.equal(current.match(/现代日系 2D 商业插画/g)?.length,1)
+  assert.match(section(current, labels[5]), /线稿.*平涂色块.*赛璐璐阴影.*不借用参考图/)
+  assert.match(section(current, labels[0]), /图2（附加图：姿势与取景）是动作、镜头与构图的唯一来源/)
+  for (const label of labels.filter(l => l !== labels[5])) assert.equal(section(current,label),section(original,label))
+  assert.deepEqual(androidGenerationRequest(recipe,config,current).images,[png,poseImage])
+  const snapshot = await snapshotGeneration(recipe,config,current,text)
+  assert.equal(prepareHistoryRestore({provider:'gpt',prompt:current,snapshot}).snapshot.settings.stylePreset,'clean_cel_anime')
+  assert.match(buildAndroidStudioPrompt({...recipe,extraImages:[],bodyProfile:undefined,outfitMode:undefined},config.stylePreset,text),/现代日系 2D 商业插画/)
+})

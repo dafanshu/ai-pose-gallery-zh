@@ -43,6 +43,10 @@ function CardDialog({ asset, version, close }: { asset: CharacterAsset; version:
   const [name, setName] = useState(asset.name.slice(0,28))
   const [description, setDescription] = useState(asset.description.slice(0,320))
   const [prompt, setPrompt] = useState('')
+  const [makeupDraft, setMakeupDraft] = useState('')
+  const [makeup, setMakeup] = useState('')
+  const [makeupStatus, setMakeupStatus] = useState('')
+  const [identifyingMakeup, setIdentifyingMakeup] = useState(false)
   const [archive, setArchive] = useState<CharacterArchiveSheet[]>()
   const [archiveFailed, setArchiveFailed] = useState(false)
   const [sheetId, setSheetId] = useState('')
@@ -62,6 +66,9 @@ function CardDialog({ asset, version, close }: { asset: CharacterAsset; version:
   const pending = useRef(false)
   const live = useRef(true)
   const chosen = archive?.find(row => row.id === sheetId)
+  const archivedFront = chosen?.views.find(view => view.angle === 'front')
+  const separatePortrait = version.identity.id !== version.master.id ? portrait : undefined
+  const makeupSource = separatePortrait ? '身份图' : overrides.front ? '手动选择的正面图' : archivedFront ? '同版本档案正面图' : (portrait || master) ? '造型母版' : ''
   const sampleImage = source === 'portrait' ? portrait : master
   useEffect(() => {
     live.current = true
@@ -106,6 +113,30 @@ function CardDialog({ asset, version, close }: { asset: CharacterAsset; version:
       } catch { setIssue('取色失败，原图不变。') }
     } else setDetails(old => ({ ...old, [active]: { source, point } }))
   }
+  const identifyMakeup = async () => {
+    if (pending.current || !makeupSource) return
+    pending.current = true; setBusy(true); setIdentifyingMakeup(true); setMakeupStatus('')
+    try {
+      const image = separatePortrait?.src ?? overrides.front?.url
+        ?? (archivedFront ? await readCharacterArchiveImage(archivedFront) : (portrait ?? master)?.src)
+      if (!isAndroidLocalImage(image)) {
+        if (live.current) setMakeupStatus('当前来源无法读取，可手动填写妆容。')
+        return
+      }
+      const { description: result } = await androidStudio.extractMakeupDescription({ image })
+      if (!live.current) return
+      if (typeof result !== 'string' || !result.trim()) throw Error('没有识别到可确认的妆容。')
+      setMakeupDraft(result.slice(0,160))
+      setMakeupStatus('草稿已生成，可修改后点「采用妆容」上卡。')
+    } catch (error) {
+      if (!live.current) return
+      const message = (error as { message?: unknown } | null)?.message
+      setMakeupStatus(typeof message === 'string' && message ? message : '识别未完成，可手动填写。')
+    } finally {
+      pending.current = false
+      if (live.current) { setBusy(false); setIdentifyingMakeup(false) }
+    }
+  }
   const compose = async () => {
     if (pending.current) return
     pending.current=true; setBusy(true); setIssue(''); setPreview('')
@@ -128,7 +159,7 @@ function CardDialog({ asset, version, close }: { asset: CharacterAsset; version:
         if (selection && sources[selection.source]) detailImages[key]={image:sources[selection.source]!,point:selection.point}
       }
       if (!master && !portrait && !pairs.some(([,image])=>image)) throw Error('这张卡没有可读取的本机素材。')
-      setPreview(renderCharacterCard({name,version:version.number,description,prompt,portrait,master,
+      setPreview(renderCharacterCard({name,version:version.number,description,prompt,makeup,portrait,master,
         angles:Object.fromEntries(pairs),details:detailImages,colors}))
       if (errors.length) setIssue(`${errors.join('、')}原图无法读取，角色卡保留空位。`)
     } catch(e) {
@@ -190,6 +221,25 @@ function CardDialog({ asset, version, close }: { asset: CharacterAsset; version:
                 onClick={()=>{setColors(old=>old.filter(c=>c!==hex));invalidate()}}><span className="size-4 rounded border" style={{backgroundColor:hex}} />{hex}</Button>)}
             </div>
             <p className="text-xs text-muted-foreground">点图选择裁切中心或颜色，最多 4 色。</p>
+          </details>
+          <details className="rounded-md border px-2 pb-2">
+            <summary className="min-h-11 cursor-pointer py-2.5 font-medium">妆容说明{makeup ? ' · 已采用' : ''}</summary>
+            <p className="mb-2 text-xs text-muted-foreground">
+              {makeupSource ? `点击识别会将${makeupSource}的压缩图发送给 OpenAI 视觉模型，可能产生识图费用。不生图，不修改母版。` : '没有可识别的同版本素材，仍可手动填写。'}
+            </p>
+            <label className="grid gap-1">妆容草稿<textarea className={field} rows={4} value={makeupDraft} maxLength={160}
+              placeholder="填写可确认的眉形、眼妆、唇色和妆面"
+              onChange={e=>{setMakeupDraft(e.currentTarget.value);setMakeupStatus('')}} /></label>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <Button type="button" variant="outline" className="min-h-11" disabled={!makeupSource || busy} onClick={()=>void identifyMakeup()}>
+                {identifyingMakeup ? '识别中…' : '识别妆容'}
+              </Button>
+              <Button type="button" variant="secondary" className="min-h-11" disabled={!makeupDraft.trim() || makeupDraft.trim() === makeup}
+                onClick={()=>{setMakeup(makeupDraft.trim());setMakeupStatus('已采用到当前角色卡。');invalidate()}}>采用妆容</Button>
+              {makeup && <Button type="button" variant="ghost" className="min-h-11"
+                onClick={()=>{setMakeup('');setMakeupStatus('已从角色卡移除，保留草稿。');invalidate()}}>移除说明</Button>}
+            </div>
+            {(identifyingMakeup || makeupStatus) && <p role="status" className="mt-1 break-words text-xs">{identifyingMakeup ? '正在识别妆容…' : makeupStatus}</p>}
           </details>
           <details className="rounded-md border px-2 pb-2">
             <summary className="min-h-11 cursor-pointer py-2.5 font-medium">提示词备注</summary>

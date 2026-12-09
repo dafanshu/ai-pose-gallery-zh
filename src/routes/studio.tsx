@@ -735,7 +735,7 @@ function StudioPage() {
           value={apiConfig.stylePreset}
           onValueChange={(v) => updateApiConfig({ stylePreset: v })}
         >
-          <SelectTrigger className={android ? "min-h-11 w-full" : "w-full"}>
+          <SelectTrigger aria-label="画风预设" className={android ? "min-h-11 w-full" : "w-full"}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -2373,7 +2373,7 @@ function AndroidPromptInput({ draft, fallback, recipe, stylePreset, disabled }: 
   const { text, face } = readFaceTemplateDraft(custom)
   const plan = androidReferencePlan(recipe)
   const hasExtras = Boolean(recipe.extraImages?.length)
-  const supplementalOnly = plan.useBodyForm || Boolean(recipe.wholeBodyReferenceId || recipe.pose) || hasExtras || plan.outfitText !== null || plan.poseText !== null
+  const supplementalOnly = (stylePreset === 'clean_cel_anime' && plan.imageCount > 0) || plan.useBodyForm || Boolean(recipe.wholeBodyReferenceId || recipe.pose) || hasExtras || plan.outfitText !== null || plan.poseText !== null
   const applied = androidReferenceSummary(recipe, plan)
   return <>
     {supplementalOnly && <p className="text-xs text-muted-foreground">这里编辑补充创作要求。下方是按当前表单重新组装的完整提示词。已选姿势时，动作、镜头和构图以姿势槽为准。{plan.wholeBody ? '可确认的形体以整图体型基准为准；全身取景所需的缺失部位按自然比例补足。' : plan.useBodyForm && '身材以基础形体和明确勾选的附图局部覆盖为准。'}</p>}

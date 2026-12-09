@@ -27,3 +27,17 @@ test('missing views are labelled as such, without passing the mother image off a
     assert.equal(paints.filter(s=>s==='未收录').length,6)
   }finally{globalThis.document=old}
 })
+
+test('only confirmed makeup text is rendered, in its own block', () => {
+  const paints=[]
+  const ctx={fillRect(){},fillText(s){paints.push(s)},drawImage(){},measureText(s){return {width:s.length*25}}}
+  const old=globalThis.document
+  globalThis.document={createElement(){return {getContext(){return ctx},toDataURL(){return 'test-png'}}}}
+  try {
+    const base={name:'角色',version:1,description:'',prompt:'',angles:{},details:{},colors:[]}
+    renderCharacterCard({...base,makeup:'  '})
+    assert(!paints.includes('妆容说明'))
+    renderCharacterCard({...base,makeup:'眉形：平缓自然\n唇妆：未确认'})
+    for (const value of ['妆容说明','眉形：平缓自然','唇妆：未确认']) assert(paints.includes(value))
+  } finally {globalThis.document=old}
+})

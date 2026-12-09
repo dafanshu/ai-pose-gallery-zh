@@ -131,6 +131,10 @@ export const STYLE_PRESETS: Record<string, { label: string; prompt: string }> = 
     label: '日系二次元插画',
     prompt: '日系精致二次元插画风格，细腻赛璐璐与厚涂光影过渡，动漫角色立绘质感，色彩通透干净。',
   },
+  clean_cel_anime: {
+    label: '日系赛璐璐 · 干净线稿',
+    prompt: '以现代日系 2D 商业插画统一绘制人物、服装和背景。使用清晰连贯的线稿、干净的局部平涂色块和成块的赛璐璐阴影；保留明确的明暗分界，只在少量边缘柔和过渡。表情生动，保留身份辨识特征与五官比例。只按本段确定画法，不借用参考图原有线条、上色和材质表现，不做摄影质感或 3D 渲染。',
+  },
   cel_anime: {
     label: '新海诚感动画电影',
     prompt: '动画电影级画面质感，清澈高饱和光影，细腻体积光与发丝高光，干净唯美的动漫色彩。',
@@ -368,7 +372,7 @@ export function buildAndroidStudioPrompt(recipe: RecipeState, stylePreset: strin
   }
   // A pose slot must remain authoritative even with independent body settings
   // off or when the editor is filled with a custom generation prompt.
-  if (hasRefs && (plan.useBodyForm || plan.wholeBody || plan.pose || plan.outfitText !== null || plan.poseText !== null)) {
+  if (hasRefs && (plan.useBodyForm || plan.wholeBody || plan.pose || plan.outfitText !== null || plan.poseText !== null || stylePreset === 'clean_cel_anime')) {
     return Object.values(buildAndroidPromptModules(recipe, recipe.bodyProfile, stylePreset, text, plan, facePrompt)).filter(Boolean).join('\n\n')
   }
   if (!recipe.extraImages?.length) return withFace(text ?? buildRecipePrompt(recipe, stylePreset))

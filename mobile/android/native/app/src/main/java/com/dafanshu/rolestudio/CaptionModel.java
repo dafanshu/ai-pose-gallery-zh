@@ -140,6 +140,15 @@ final class CaptionModel {
         return result.put("cached", false);
     }
 
+    JSONObject extractMakeup(String dataUrl) throws Exception {
+        var source = StudioImages.reference(dataUrl);
+        final String model;
+        try { model = store.config().visionModel(); }
+        catch (Exception failure) { throw new Failure("读取视觉模型设置失败，请在批量配文中检查设置。", false); }
+        var raw = request(model, MakeupVision.SYSTEM, MakeupVision.input(), StudioImages.previewJpeg(source), 400, ignored -> {}, true);
+        return new JSONObject().put("description", MakeupVision.describe(raw));
+    }
+
     private JSONObject readOutfit(String key) throws Exception {
         try {
             var cached = store.analysis(key);

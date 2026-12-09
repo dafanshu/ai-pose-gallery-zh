@@ -82,6 +82,7 @@ interface RoleStudioBridge extends AndroidGalleryBridge, AndroidBackupBridge, Ga
   suggestFrontFace(input: { image: string }): Promise<FaceDetection>
   extractOutfitStyle(input: { image: string; cachedOnly?: boolean }): Promise<{ fields?: OutfitStyleFields; cached: boolean }>
   extractPoseDescription(input: { image: string }): Promise<{ description: string; cached: boolean }>
+  extractMakeupDescription(input: { image: string }): Promise<{ description: string }>
   moderate(input: Pick<GenerationRequest, 'prompt' | 'images'>): Promise<ModerationReport>
   generate(input: GenerationRequest): Promise<{ dataUrl: string }>
   editGarment(input: GarmentEditRequest): Promise<{ dataUrl: string }>
@@ -130,6 +131,7 @@ export const androidStudio: RoleStudioBridge = {
   cancelBackup: async (input) => bridge().cancelBackup(input),
   extractOutfitStyle: async input => bridge().extractOutfitStyle(input),
   extractPoseDescription: async input => bridge().extractPoseDescription(input),
+  extractMakeupDescription: async input => bridge().extractMakeupDescription(input),
   moderate: async input => bridge().moderate(input),
   generate: async (input) => bridge().generate(input),
   editGarment: async input => bridge().editGarment(input),

@@ -664,6 +664,27 @@ public final class RoleStudioPlugin extends Plugin {
         });
     }
 
+    @PluginMethod public void extractMakeupDescription(PluginCall call) {
+        final String image = call.getString("image");
+        if (image == null) { call.reject("没有可识别的本机人像素材。", "MAKEUP_EXTRACT"); return; }
+        if (!GENERATING.compareAndSet(false, true)) { rejectBusy(call); return; }
+        call.getData().remove("image");
+        IO.execute(() -> {
+            try {
+                if (destroyed.get()) return;
+                var context = getContext().getApplicationContext();
+                var result = new CaptionModel(context, new CaptionStorage(context)).extractMakeup(image);
+                if (!destroyed.get()) call.resolve(new JSObject(result.toString()));
+            } catch (CaptionModel.Failure failure) {
+                if (!destroyed.get()) call.reject(failure.getMessage(), "MAKEUP_EXTRACT");
+            } catch (IllegalArgumentException invalid) {
+                if (!destroyed.get()) call.reject("人像原图无法读取，仍可手动填写妆容。", "MAKEUP_EXTRACT");
+            } catch (Exception failure) {
+                if (!destroyed.get()) call.reject("未能识别妆容，原草稿未改动。请核对用量后再试。", "MAKEUP_EXTRACT");
+            } finally { GENERATING.set(false); }
+        });
+    }
+
     @PluginMethod public void moderate(PluginCall call) {
         final String prompt = call.getString("prompt");
         final var inputs = call.getArray("images");
