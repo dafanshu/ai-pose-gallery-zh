@@ -156,7 +156,7 @@ function ResultTile({ row, onOpen }: { row: ResultRow; onOpen: () => void }) {
     <div className="relative grid aspect-square min-w-0 place-items-center overflow-hidden rounded-lg bg-muted">
       {direct || thumb ? <img className="size-full object-contain" loading="lazy" decoding="async" src={direct || thumb} alt="" />
         : <ImageIcon className="size-6 text-muted-foreground" aria-hidden="true" />}
-      {row.source === 'studio3' && <span className="absolute bottom-1 right-1 rounded bg-background/90 px-1.5 py-0.5 text-xs">视角组</span>}
+      {row.source === 'studio3' && <span className="absolute bottom-1 right-1 rounded bg-background/90 px-1.5 py-0.5 text-xs">{row.item.kind === 'character_card' ? '角色卡' : '视角组'}</span>}
     </div>
     <span className="block truncate text-sm font-medium">{resultTitle(row)}</span>
     <span className="block text-xs text-muted-foreground">
@@ -169,6 +169,7 @@ function ResultPreview({ row, count, index, onClose, onStep }: {
   row: ResultRow; count: number; index: number; onClose: () => void; onStep: (direction: -1 | 1) => void
 }) {
   const key = resultKey(row)
+  const isTurnaround = row.source === 'studio3' && row.item.kind !== 'character_card'
   const [loaded, setLoaded] = useState<{ key: string; url: string }>()
   const [angled, setAngled] = useState<{ key: string; index: number }>()
   const [crop, setCrop] = useState<{ key: string; index: number; url: string }>()
@@ -186,7 +187,7 @@ function ResultPreview({ row, count, index, onClose, onStep }: {
   }, [key, row])
   const original = loaded?.key === key ? loaded.url : undefined
   useEffect(() => {
-    if (row.source !== 'studio3' || !original) return
+    if (!isTurnaround || !original) return
     let active = true
     const image = new Image()
     image.src = original
@@ -205,7 +206,7 @@ function ResultPreview({ row, count, index, onClose, onStep }: {
       setCrop({ key, index: angle, url: canvas.toDataURL('image/png') })
     }).catch(() => { if (active && angle >= 0) setCrop({ key, index: angle, url: '' }) })
     return () => { active = false }
-  }, [row.source, original, key, angle])
+  }, [isTurnaround, original, key, angle])
   const view = angle === -1 ? original : crop?.key === key && crop.index === angle ? crop.url : undefined
   const goto = row.source === 'studio' ? '/studio' : row.source === 'studio2' ? '/studio2' : '/studio3'
 
@@ -215,7 +216,7 @@ function ResultPreview({ row, count, index, onClose, onStep }: {
         <DialogTitle className="truncate">{resultTitle(row)}</DialogTitle>
         <DialogDescription>{RESULT_SOURCE_LABEL[row.source]} · {index + 1} / {count}</DialogDescription>
       </div>
-      {row.source === 'studio3' && original && canSplit === key && <div className="flex shrink-0 flex-wrap gap-1" role="group" aria-label="选择预览视角">
+      {isTurnaround && original && canSplit === key && <div className="flex shrink-0 flex-wrap gap-1" role="group" aria-label="选择预览视角">
         {['整张', ...ARCHIVE_ANGLES.map(view => view.label)].map((label, i) => <Button key={label} size="sm"
           type="button" variant={angle === i - 1 ? 'default' : 'outline'} className="min-h-11" aria-pressed={angle === i - 1}
           onClick={() => setAngled({ key, index: i - 1 })}>{label}</Button>)}
@@ -225,7 +226,7 @@ function ResultPreview({ row, count, index, onClose, onStep }: {
         : <p className="grid flex-1 place-content-center text-sm text-muted-foreground" role="status">
           {view === undefined ? '正在读取本机图片…' : angle !== -1 ? '该视角读取失败，可以切回整张。' : '本机原图不可用。'}
         </p>}
-      {row.source === 'studio3' && canSplit === key && <p className="text-xs text-muted-foreground">单视角按三格切分，仅预览，不保存为参考图。</p>}
+      {isTurnaround && canSplit === key && <p className="text-xs text-muted-foreground">单视角按三格切分，仅预览，不保存为参考图。</p>}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-1">
         <div className="flex gap-1">
           <Button type="button" variant="outline" size="sm" className="min-h-11" disabled={index <= 0} onClick={() => onStep(-1)} aria-label="上一张"><span aria-hidden>‹</span></Button>

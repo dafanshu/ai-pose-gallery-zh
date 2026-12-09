@@ -149,3 +149,33 @@ test('Studio 3 migrates its previous last image once, caps local history, and de
   assert.equal(await readStudio3HistoryImage('record-30'), png)
   assert.deepEqual(await readStudio3History(), history)
 })
+
+test('generated card uses one master and one request, labels its history and never enters the three-panel archive', async () => {
+  const {CHARACTER_CARD_PROMPT, studio3ResultLabel} = await import('../src/lib/androidStudio3.ts')
+  const {archiveTarget} = await import('../src/lib/androidCharacterArchive.ts')
+  const plan = planStudio3(master, undefined, 'camera_locked', 'character_card')
+  assert.equal(plan.prompt, CHARACTER_CARD_PROMPT)
+  assert.match(plan.prompt,/不换装、不改妆、不添加新饰物/)
+  assert.match(plan.prompt,/大幅头肩肖像[\s\S]*四分之三侧面[\s\S]*妆容的眼唇特写/)
+  assert.match(plan.prompt,/半身母版保持半身景别/)
+  const requests=[]
+  const output=await generateStudio3(plan, async input => {
+    assert.deepEqual(input,master)
+    return masterImage
+  }, async request => { requests.push(request); return {dataUrl:png} })
+  assert.equal(output,png)
+  assert.equal(requests.length,1)
+  assert.deepEqual(requests[0].images,[masterImage])
+  assert.equal(requests[0].prompt,CHARACTER_CARD_PROMPT)
+  assert.equal(requests[0].kind,undefined)
+  assert.equal(requests[0].promptVersion,undefined)
+  const item = createStudio3Record('same-asset','定稿角色',2,plan)
+  assert.equal(item.kind,'character_card')
+  assert.equal(studio3ResultLabel(item),'角色设定卡')
+  const assets=[{id:'same-asset',name:'定稿角色',versions:[{number:2,master}]}]
+  assert.equal(archiveTarget(assets,item),undefined)
+  assert.ok(archiveTarget(assets,createStudio3Record('same-asset','定稿角色',2,planStudio3(master))))
+  const backedUp = await studio3BackupMetadata(item,1087)
+  assert.equal(backedUp.form.output,'character_card')
+  assert.equal(backedUp.form.promptVersion,undefined)
+})

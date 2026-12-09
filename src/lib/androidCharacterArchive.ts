@@ -26,7 +26,7 @@ export const archiveVersionPrefix = ({ assetId, version, masterId }: Target) =>
 
 export function archiveTarget(assets: CharacterAsset[], result: Studio3History) {
   const snapshot = result.snapshot
-  if (!snapshot) return
+  if (!snapshot || result.kind === 'character_card') return
   const asset = assets.find(row => row.id === snapshot.assetId)
   const version = asset?.versions.find(row => row.number === result.version && row.master.id === snapshot.masterId)
   if (!asset || !version) return
