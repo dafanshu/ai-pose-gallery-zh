@@ -157,3 +157,50 @@ test('body comparison requires a confirmed submitted whole-body image and never 
   const missingOriginal = { ...whole, url: '' }
   assert.equal(wholeBodyComparisonReference({ ...row, snapshot: { ...snapshot, recipe: { ...snapshot.recipe, extraImages: [local, missingOriginal] } } }), undefined)
 })
+
+test('pose text is authoritative, reindexes body refs and never sends pose-only assets', () => {
+  const pose = {...recipe.pose, 原图:img('pose source'), 缩略图:img('pose thumbnail')}
+  const body = {...recipe, pose, poseMode:'text-only', poseDescription:'画面右侧膝盖弯曲，双脚落地，正面全身。', extraImages:[whole,{id:'backup-pose',name:'备用',url:img('backup pose'),useAsPose:true}]}
+  const plan=androidReferencePlan(body)
+  const prompt=promptFor(body)
+  assert.equal(plan.pose,null)
+  assert.equal(plan.wholeBody.index,3)
+  assert.deepEqual(androidGenerationRequest(body,config,prompt).images,[img('slots'),img('slots'),whole.url])
+  assert.match(prompt,/姿势文字是动作、镜头与构图的唯一来源/)
+  assert.match(prompt,/画面右侧膝盖弯曲，双脚落地，正面全身/)
+  assert.match(prompt,/图3是可确认形体的唯一基准/)
+  assert.doesNotMatch(prompt,/未提供姿势图，按创作要求|对照图3确定左右腿|姿势图取景/)
+  assert.match(androidReferenceSummary(body).join('|'),/只发文字，不发送姿势槽图片/)
+  assert.equal(androidReferencePlan({...body,poseMode:'image'}).pose.index,3)
+})
+
+test('pose text can be typed without pose image, but cannot silently fall back when blank or without any sent image', () => {
+  const textPose={portrait:refs.portrait,costume:null,pose:null,poseMode:'text-only',poseDescription:'自然坐姿，正面中景。'}
+  assert.match(promptFor(textPose),/自然坐姿/)
+  assert.equal(androidGenerationRequest(textPose,config,promptFor(textPose)).images.length,1)
+  const blank={...textPose,poseDescription:'   '}
+  assert.throws(()=>androidGenerationRequest(blank,config,promptFor(blank)),/请先填写或采用姿势描述/)
+  const noImage={...textPose,portrait:null,pose:refs.pose}
+  assert.throws(()=>androidGenerationRequest(noImage,config,promptFor(noImage)),/姿势仅文字不计作参考图/)
+  const both={...recipe,poseMode:'text-only',poseDescription:'自然坐姿，正面中景。',outfitMode:'style-only',outfitStyle:'蓝色牛仔裤'}
+  assert.equal(androidReferencePlan(both).wholeBody.index,2)
+  assert.match(promptFor(both),/蓝色牛仔裤/)
+  assert.deepEqual(androidGenerationRequest(both,config,promptFor(both)).images,[img('slots'),whole.url])
+})
+
+test('pose text mode and description survive history and backup without claiming pose input in comparison',async()=>{
+  const r={...recipe,poseMode:'text-only',poseDescription:'低机位，全身站姿。'}
+  const prompt=promptFor(r)
+  const snapshot=await snapshotGeneration(r,config,prompt,null)
+  snapshot.submittedExtraOffsets=[1]
+  const row={provider:'gpt',prompt,id:'pose-text',createdAt:1,model:'gpt-image-1',imageUrl:img('result'),recipeSummary:'fixture',snapshot}
+  assert.equal(comparisonReferences(row).some(x=>x.slot==='pose' || /^姿势/.test(x.label)),false)
+  const restored=prepareHistoryRestore(row)
+  assert.equal(restored.kind,'full')
+  assert.equal(restored.snapshot.recipe.poseDescription,r.poseDescription)
+  const b={recipe:r,history:[row],customPrompt:null,poseDepthMode:false,preferences:androidBackupPreferences(config)}
+  const decoded=parseAndroidBackup(new TextDecoder().decode(serializeAndroidBackup(b)))
+  assert.equal(decoded.recipe.poseMode,'text-only')
+  assert.equal(decoded.history[0].snapshot.recipe.poseDescription,r.poseDescription)
+  assert.equal(promptFor(decoded.recipe),prompt)
+})

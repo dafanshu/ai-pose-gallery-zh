@@ -103,6 +103,8 @@ function mapRecipe(recipe: RecipeState, image: (value: string) => string): Recip
     ...(recipe.wholeBodyReferenceId && { wholeBodyReferenceId: recipe.wholeBodyReferenceId }),
     ...(recipe.outfitMode && { outfitMode: recipe.outfitMode }),
     ...(recipe.outfitStyle !== undefined && { outfitStyle: recipe.outfitStyle }),
+    ...(recipe.poseMode && { poseMode: recipe.poseMode }),
+    ...(recipe.poseDescription !== undefined && { poseDescription: recipe.poseDescription }),
     portrait: recipe.portrait && raster(recipe.portrait),
     costume: recipe.costume && {
       ...raster(recipe.costume),

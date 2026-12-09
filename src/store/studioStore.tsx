@@ -104,6 +104,8 @@ interface StudioContextValue {
   setPortrait: (item: PortraitItem | null) => void
   setOutfitMode: (mode: NonNullable<RecipeState['outfitMode']>) => void
   setOutfitStyle: (text: string) => void
+  setPoseMode: (mode: NonNullable<RecipeState['poseMode']>) => void
+  setPoseDescription: (text: string) => void
   setCostume: (item: CostumeItem | null) => void
   setPose: (item: PoseItem | null) => void
   togglePortrait: (item: PortraitItem) => void
@@ -152,6 +154,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         costume: parsed.costume ?? null,
         outfitMode: parsed.outfitMode === 'style-only' ? 'style-only' : undefined,
         outfitStyle: typeof parsed.outfitStyle === 'string' ? parsed.outfitStyle.slice(0, 1000) : undefined,
+        poseMode: parsed.poseMode === 'text-only' ? 'text-only' : undefined,
+        poseDescription: typeof parsed.poseDescription === 'string' ? parsed.poseDescription.slice(0, 1000) : undefined,
         pose: parsed.pose ?? null,
         extraImages: Array.isArray(parsed.extraImages) ? parsed.extraImages : [],
       }
@@ -277,6 +281,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           costume: savedRecipe.costume ?? null,
           outfitMode: savedRecipe.outfitMode === 'style-only' ? 'style-only' : undefined,
           outfitStyle: typeof savedRecipe.outfitStyle === 'string' ? savedRecipe.outfitStyle.slice(0, 1000) : undefined,
+          poseMode: savedRecipe.poseMode === 'text-only' ? 'text-only' : undefined,
+          poseDescription: typeof savedRecipe.poseDescription === 'string' ? savedRecipe.poseDescription.slice(0, 1000) : undefined,
           pose: savedRecipe.pose ?? null,
           workflowImages: savedRecipe.workflowImages ?? {},
           workflowImagesIdentity: savedRecipe.workflowImagesIdentity,
@@ -406,13 +412,15 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const setOutfitMode = (outfitMode: NonNullable<RecipeState['outfitMode']>) => setRecipe(r => ({ ...r, outfitMode }))
   const setOutfitStyle = (outfitStyle: string) => setRecipe(r => ({ ...r, outfitStyle: outfitStyle.slice(0, 1000) }))
   const setCostume = (costume: CostumeItem | null) => setRecipe(r => ({ ...r, costume, outfitStyle: undefined }))
-  const setPose = (pose: PoseItem | null) => setRecipe((r) => ({ ...r, pose }))
+  const setPoseMode = (poseMode: NonNullable<RecipeState['poseMode']>) => setRecipe(r => ({ ...r, poseMode }))
+  const setPoseDescription = (poseDescription: string) => setRecipe(r => ({ ...r, poseDescription: poseDescription.slice(0, 1000) }))
+  const setPose = (pose: PoseItem | null) => setRecipe(r => ({ ...r, pose, poseDescription: undefined }))
 
   const setPoseDepthMode = (val: boolean) => {
     setPoseDepthModeState(val)
     setRecipe((r) => {
       if (!r.pose || r.pose.source === 'upload' || Boolean(r.pose.useDepth) === val) return r
-      return { ...r, pose: { ...r.pose, useDepth: val } }
+      return { ...r, pose: { ...r.pose, useDepth: val }, poseDescription: undefined }
     })
   }
 
@@ -435,7 +443,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const togglePose = (item: PoseItem) => {
     const useDepth = item.source === 'upload' ? false : (item.useDepth ?? poseDepthMode)
     const remove = recipe.pose?.id === item.id && Boolean(recipe.pose?.useDepth) === useDepth
-    setRecipe((r) => ({ ...r, pose: remove ? null : { ...item, useDepth } }))
+    setRecipe((r) => ({ ...r, pose: remove ? null : { ...item, useDepth }, poseDescription: undefined }))
     toast.success(remove ? '已移除姿势' : `已选姿势：${item.姿势名称}（${item.角度}${useDepth ? ' · 深度图' : ''}）`)
   }
 
@@ -533,6 +541,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         ? portraitPool[Math.floor(Math.random() * portraitPool.length)]
         : prev.portrait,
       ...(costumePool.length && { outfitStyle: undefined }),
+      ...(posePool.length && { poseDescription: undefined }),
       costume: costumePool.length
         ? costumePool[Math.floor(Math.random() * costumePool.length)]
         : prev.costume,
@@ -558,7 +567,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       toast.info(scope === 'similar' ? '没有其他同类素材，可切到“全部”再试' : '没有其他可用素材')
       return
     }
-    setRecipe((previous) => ({ ...previous, [slot]: next[slot], ...(slot === 'costume' && { outfitStyle: undefined }) }))
+    setRecipe((previous) => ({ ...previous, [slot]: next[slot], ...(slot === 'costume' && { outfitStyle: undefined }), ...(slot === 'pose' && { poseDescription: undefined }) }))
     toast.success(`已更换${{ portrait: '人像', costume: '服装', pose: '姿势' }[slot]}，其他参考保持不变`)
   }
 
@@ -874,6 +883,8 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         setCostume,
         setOutfitMode,
         setOutfitStyle,
+        setPoseMode,
+        setPoseDescription,
         setPose,
         togglePortrait,
         toggleCostume,

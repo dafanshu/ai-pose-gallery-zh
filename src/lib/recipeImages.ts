@@ -49,6 +49,8 @@ export function recipeBackup(recipe: RecipeState): RecipeState {
     ...(recipe.bodyProfile && { bodyProfile: recipe.bodyProfile }),
     ...(recipe.outfitMode && { outfitMode: recipe.outfitMode }),
     ...(recipe.outfitStyle !== undefined && { outfitStyle: recipe.outfitStyle }),
+    ...(recipe.poseMode && { poseMode: recipe.poseMode }),
+    ...(recipe.poseDescription !== undefined && { poseDescription: recipe.poseDescription }),
     portrait: recipe.portrait?.source === 'upload' ? null : recipe.portrait,
     costume: recipe.costume?.source === 'upload' ? null : recipe.costume,
     pose: recipe.pose?.source === 'upload' ? null : recipe.pose,

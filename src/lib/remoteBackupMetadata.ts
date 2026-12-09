@@ -64,6 +64,7 @@ export async function studioBackupMetadata(item: GenerationHistoryItem, version:
   const form = recipe ? {
     kind: 'studio',
     ...(recipe.outfitMode === 'style-only' ? { outfitMode: 'style-only', outfitStyle: { description: recipe.outfitStyle ?? '' } } : {}),
+    ...(recipe.poseMode === 'text-only' ? { poseMode: 'text-only', poseDescription: recipe.poseDescription ?? '' } : {}),
     slots: {
       portrait: await ref(recipe.portrait),
       outfit: recipe.costume ? { ...(await ref(recipe.costume)),

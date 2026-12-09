@@ -119,6 +119,27 @@ final class CaptionModel {
         return new JSONObject().put("fields", result).put("cached", false);
     }
 
+    JSONObject extractPose(String dataUrl) throws Exception {
+        var source = StudioImages.reference(dataUrl);
+        final String model;
+        try { model = store.config().visionModel(); }
+        catch (Exception failure) { throw new Failure("读取视觉模型设置失败，请在批量配文中检查设置。", false); }
+        String key = PoseVision.cacheKey(model, source.bytes);
+        try {
+            var cached = store.analysis(key);
+            if (cached != null) return new JSONObject().put("description", PoseVision.normalize(cached)).put("cached", true);
+        } catch (IOException | org.json.JSONException failure) {
+            throw new Failure("读取本机姿势缓存失败，未发起识图请求。可手动填写描述。", false);
+        }
+        var raw = request(model, PoseVision.SYSTEM, PoseVision.input(), StudioImages.outfitPreview(source), 900, ignored -> {}, true);
+        final String description;
+        try { description = PoseVision.normalize(raw); }
+        catch (org.json.JSONException failure) { throw new Failure("没有识别到可确认的姿势，可手动填写。", false); }
+        JSONObject result = new JSONObject().put("description", description);
+        keepAnalysisResult(result, () -> store.saveAnalysis(key, result));
+        return result.put("cached", false);
+    }
+
     private JSONObject readOutfit(String key) throws Exception {
         try {
             var cached = store.analysis(key);

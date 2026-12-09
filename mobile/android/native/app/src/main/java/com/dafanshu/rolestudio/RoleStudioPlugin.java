@@ -645,6 +645,25 @@ public final class RoleStudioPlugin extends Plugin {
         });
     }
 
+    @PluginMethod public void extractPoseDescription(PluginCall call) {
+        final String image = call.getString("image");
+        if (image == null) { call.reject("请先选择一张姿势图。", "POSE_EXTRACT"); return; }
+        if (!GENERATING.compareAndSet(false, true)) { rejectBusy(call); return; }
+        IO.execute(() -> {
+            try {
+                var context = getContext().getApplicationContext();
+                var result = new CaptionModel(context, new CaptionStorage(context)).extractPose(image);
+                call.resolve(new JSObject(result.toString()));
+            } catch (CaptionModel.Failure failure) {
+                call.reject(failure.getMessage(), "POSE_EXTRACT");
+            } catch (IllegalArgumentException invalid) {
+                call.reject("姿势图无法读取，请重新选择本机 PNG 或 JPEG。", "POSE_EXTRACT");
+            } catch (Exception failure) {
+                call.reject("未能识别姿势，原描述未改动。请核对用量后再试。", "POSE_EXTRACT");
+            } finally { GENERATING.set(false); }
+        });
+    }
+
     @PluginMethod public void moderate(PluginCall call) {
         final String prompt = call.getString("prompt");
         final var inputs = call.getArray("images");
