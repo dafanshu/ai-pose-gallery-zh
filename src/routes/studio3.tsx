@@ -7,6 +7,7 @@ import { createFileRoute, Link, useBlocker } from '@tanstack/react-router'
 import { useEffect, useRef, useState } from 'react'
 import { AndroidImageViewer, AndroidSaveImage } from '@/components/studio/AndroidStudioUi'
 import { AndroidCharacterReferencePreview, AndroidCharacterVersionPicker, type CharacterVersionSelection } from '@/components/studio/AndroidCharacterVersionPicker'
+import { AndroidCharacterCard } from '@/components/studio/AndroidCharacterCard'
 import { AndroidCharacterArchive } from '@/components/studio/AndroidCharacterArchive'
 import { AndroidHistoryBackupButton } from '@/components/studio/AndroidHistoryBackupButton'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog'
@@ -230,7 +231,10 @@ function Studio3Page() {
         </div>}
       {pickerOpen && state && <AndroidCharacterVersionPicker assets={state.assets} selected={selection} onClose={() => setPickerOpen(false)}
         onSelect={pick} />}
-      {asset && version && <AndroidCharacterArchive asset={asset} version={version} disabled={busy || archiving} />}
+      {asset && version && <div className="flex flex-wrap gap-2">
+        <AndroidCharacterArchive asset={asset} version={version} disabled={busy || archiving} />
+        <AndroidCharacterCard asset={asset} version={version} disabled={busy || archiving} />
+      </div>}
       {version && <div key={JSON.stringify([asset?.id, version.number])} className="grid grid-cols-3 gap-2 sm:gap-3" aria-label="当前版本的参考图">
         <AndroidCharacterReferencePreview label="造型母版" image={version.master} note="用于生成" />
         <AndroidCharacterReferencePreview label="身份图" image={version.identity} note={version.identity?.id === version.master.id ? '与母版同图' : '仅供核对'} />
