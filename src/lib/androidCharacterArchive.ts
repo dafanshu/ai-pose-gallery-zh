@@ -13,7 +13,7 @@ export type ArchiveAngle = (typeof ARCHIVE_ANGLES)[number]['key']
 type Target = { assetId: string; version: number; masterId: string }
 type ArchiveView = StoredImage & { angle: ArchiveAngle }
 export type CharacterArchiveSheet = {
-  id: string; createdAt: number; views: ArchiveView[]
+  id: string; createdAt: number; views: ArchiveView[]; card?: StoredImage
 }
 
 export const orderedArchiveViews = (sheet: CharacterArchiveSheet) => ARCHIVE_ANGLES.flatMap(({ key, label }) => {
@@ -26,7 +26,7 @@ export const archiveVersionPrefix = ({ assetId, version, masterId }: Target) =>
 
 export function archiveTarget(assets: CharacterAsset[], result: Studio3History) {
   const snapshot = result.snapshot
-  if (!snapshot || result.kind === 'character_card') return
+  if (!snapshot) return
   const asset = assets.find(row => row.id === snapshot.assetId)
   const version = asset?.versions.find(row => row.number === result.version && row.master.id === snapshot.masterId)
   if (!asset || !version) return
@@ -52,6 +52,15 @@ export async function saveCharacterArchive(assets: CharacterAsset[], result: Stu
   if (!target) throw Error('找不到这条结果对应的原母版版本，未收录。')
   const key = archiveVersionPrefix(target) + encodeURIComponent(result.id)
   const existing = await idbRead<CharacterArchiveSheet>(key)
+  if (result.kind === 'character_card') {
+    if (existing?.card) return 'exists'
+    if (!isAndroidLocalImage(dataUrl)) throw Error('无法读取角色卡原图，未收录。')
+    const { image, value, thumb } = await stageStudio2Image(dataUrl, true)
+    const sheet: CharacterArchiveSheet = { id: result.id, createdAt: result.createdAt, views: [], card: image }
+    // Keep an archive-owned original even after the generation record is removed.
+    await idbWriteMany([[key, sheet], [imageKey(image, false), value], [imageKey(image, true), thumb]])
+    return 'saved'
+  }
   const selected = ARCHIVE_ANGLES.filter(view => angles.includes(view.key))
   if (!selected.length) throw Error('请至少选择一个视角。')
   const missing = new Set(selected.filter(view => !existing?.views.some(saved => saved.angle === view.key)).map(view => view.key))

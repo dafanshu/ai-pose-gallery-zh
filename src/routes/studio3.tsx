@@ -89,6 +89,7 @@ function Studio3Page() {
   const previewImage = useHistoryImage(preview?.id, unsaved)
   const archiveImage = useHistoryImage(archiveItem?.id, unsaved)
   const archiveAssets = state?.assets ?? []
+  const archivingCard = archiveItem?.kind === 'character_card'
   const archiveDestination = archiveItem && archiveTarget(archiveAssets, archiveItem)
 
   useBlocker({
@@ -157,13 +158,14 @@ function Studio3Page() {
     setArchiveItem(item)
   }
   const confirmArchive = async () => {
-    if (!archiveItem || !archiveImage.url || !archiveDestination || !archiveAngles.length || pending.current) return
+    if (!archiveItem || !archiveImage.url || !archiveDestination || (!archivingCard && !archiveAngles.length) || pending.current) return
     pending.current = true
     setArchiving(true)
     try {
       const result = await saveCharacterArchive(archiveAssets, archiveItem, archiveImage.url, archiveAngles)
       setArchiveItem(undefined)
-      toast.success(result === 'exists' ? '所选视角已在该版本的角色档案里' : '已收录所选视角，原母版和历史不变')
+      const subject = archivingCard ? '角色卡' : '所选视角'
+      toast.success(result === 'exists' ? `${subject}已在该版本的角色档案里` : `已收录${subject}，原母版和历史不变`)
     } catch (failure) {
       toast.error(failure instanceof Error ? failure.message : '未能收录，原母版和历史不变。')
     } finally { pending.current = false; setArchiving(false) }
@@ -337,7 +339,7 @@ function Studio3Page() {
           <StudioResultActions subject={item.assetName}>{close => <>
             <Button type="button" variant="outline" disabled={busy || loading} onClick={() => close(() => restore(item))}>还原当时表单</Button>
             {archiveTarget(archiveAssets, item) && <Button type="button" variant="outline" className="min-h-11"
-              disabled={busy || archiving} onClick={() => { close(); openArchive(item) }}>收录到角色档案</Button>}
+              disabled={busy || archiving} onClick={() => close(() => openArchive(item))}>收录到角色档案</Button>}
             <AndroidHistoryBackupButton source="studio3" id={item.id} disabled={busy} readOriginal={async () => (await readStudio3HistoryImage(item.id)) ?? ''}
               build={code => studio3BackupMetadata(item, code)} />
             <Button type="button" variant="outline" onClick={() => copyPrompt(item.prompt)}>复制提示词</Button>
@@ -352,7 +354,7 @@ function Studio3Page() {
                 <AlertDialogContent>
                   <AlertDialogHeader>
                     <AlertDialogTitle>删除这条生成记录？</AlertDialogTitle>
-                    <AlertDialogDescription>只移除合成台 3 的本机记录，不影响人物母版、相册、已提交的备份任务或远端备份。</AlertDialogDescription>
+                    <AlertDialogDescription>只移除合成台 3 的本机记录，不影响人物母版、角色档案、相册、已提交的备份任务或远端备份。</AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
                     <AlertDialogCancel className="min-h-11">取消</AlertDialogCancel>
@@ -371,25 +373,25 @@ function Studio3Page() {
         <AlertDialogHeader>
           <AlertDialogTitle>收录到角色档案</AlertDialogTitle>
           <AlertDialogDescription>
-            目标：{archiveDestination?.name ?? archiveItem.assetName} · V{archiveItem.version}。请确认左、中、右分别是正面、人物左侧面、背面，且每个视角没有跨格。只收录勾选的视角，按三等分裁切，不替换已有参考图。
+            目标：{archiveDestination?.name ?? archiveItem.assetName} · V{archiveItem.version}。{archivingCard ? '保存整张角色卡，不裁切，不替换母版。' : '请确认左、中、右分别是正面、人物左侧面、背面，且每个视角没有跨格。只收录勾选的视角，按三等分裁切，不替换已有参考图。'}
           </AlertDialogDescription>
         </AlertDialogHeader>
         {archiveImage.url ? <div className="space-y-1">
           <div className="relative overflow-hidden rounded border">
-            <img src={archiveImage.url} className="block h-auto w-full" alt="收录前核对三视图" />
-            <div aria-hidden="true" className="pointer-events-none absolute inset-0 grid grid-cols-3"><i className="border-r-2 border-dashed border-sky-500" /><i className="border-r-2 border-dashed border-sky-500" /><i /></div>
+            <img src={archiveImage.url} className="block h-auto w-full" alt={archivingCard ? '收录前核对角色卡' : '收录前核对三视图'} />
+            {!archivingCard && <div aria-hidden="true" className="pointer-events-none absolute inset-0 grid grid-cols-3"><i className="border-r-2 border-dashed border-sky-500" /><i className="border-r-2 border-dashed border-sky-500" /><i /></div>}
           </div>
-          <div className="grid grid-cols-3 gap-1 text-xs">
+          {!archivingCard && <div className="grid grid-cols-3 gap-1 text-xs">
             {ARCHIVE_ANGLES.map(({ key, label }) => <label key={key} className="flex min-h-11 cursor-pointer items-center justify-center gap-1 text-center">
               <input type="checkbox" disabled={archiving} checked={archiveAngles.includes(key)}
                 onChange={event => setArchiveAngles(event.currentTarget.checked ? [...archiveAngles, key] : archiveAngles.filter(angle => angle !== key))} />
               <span>{label}</span>
             </label>)}
-          </div>
+          </div>}
         </div> : <p role={archiveImage.failed ? 'alert' : 'status'} className="text-sm">{archiveImage.failed ? '无法读取原图，不能收录。' : '正在读取原图…'}</p>}
         <AlertDialogFooter>
           <AlertDialogCancel className="min-h-11" disabled={archiving}>取消</AlertDialogCancel>
-          <Button type="button" className="min-h-11" disabled={busy || archiving || !archiveImage.url || !archiveDestination || !archiveAngles.length}
+          <Button type="button" className="min-h-11" disabled={busy || archiving || !archiveImage.url || !archiveDestination || (!archivingCard && !archiveAngles.length)}
             onClick={() => void confirmArchive()}>{archiving ? '正在收录…' : '确认收录'}</Button>
         </AlertDialogFooter>
       </AlertDialogContent>

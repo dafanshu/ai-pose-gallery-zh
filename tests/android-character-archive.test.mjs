@@ -26,7 +26,7 @@ test('three crops cover the original dimensions exactly with odd widths and pres
   assert.throws(() => archivePanelBounds(1536, 1024, 3), /横版/)
 })
 
-test('archives three distinct crops atomically, skips duplicate writes, and remains available without generation history', async t => {
+test('archives selected views or a complete card atomically and independently of history', async t => {
   const values = new Map()
   const writes = []
   const crops = []
@@ -75,6 +75,26 @@ test('archives three distinct crops atomically, skips duplicate writes, and rema
   assert.deepEqual(await readCharacterArchive(asset, master2), [])
   await assert.rejects(saveCharacterArchive([asset], { ...item, snapshot: undefined }, data(0)), /原母版版本/)
   assert.equal(writes.length, 8)
+
+  const itemCard = { ...item, id: 'card-1', kind: 'character_card', createdAt: 2 }
+  const cardHistoryKey = 'android_studio3_turnaround:result:card-1'
+  const cardUrl = data(8)
+  values.set(cardHistoryKey, cardUrl)
+  assert.equal(await saveCharacterArchive([asset], itemCard, cardUrl, []), 'saved')
+  assert.equal(writes.length, 11)
+  assert.equal(await saveCharacterArchive([asset], itemCard, cardUrl, []), 'exists')
+  assert.equal(writes.length, 11)
+  assert.deepEqual(crops, [0, 512, 1025])
+  values.delete(cardHistoryKey)
+  const [card, views] = await readCharacterArchive(asset, master1)
+  assert.equal(card.id, itemCard.id)
+  assert.deepEqual(card.views, [])
+  assert.equal(await readCharacterArchiveImage(card.card), cardUrl)
+  assert.ok(await readCharacterArchiveImage(card.card, true))
+  assert.equal(views.id, item.id)
+  assert.deepEqual(await readCharacterArchive(asset, master2), [])
+  await assert.rejects(saveCharacterArchive([asset], { ...itemCard, id: 'broken-card' }, 'invalid'), /角色卡原图/)
+  assert.equal(writes.length, 11)
 })
 
 

@@ -150,7 +150,7 @@ test('Studio 3 migrates its previous last image once, caps local history, and de
   assert.deepEqual(await readStudio3History(), history)
 })
 
-test('generated card uses one master and one request, labels its history and never enters the three-panel archive', async () => {
+test('generated card uses one master and one request, labels its history and resolves the original archive target', async () => {
   const {CHARACTER_CARD_PROMPT, studio3ResultLabel} = await import('../src/lib/androidStudio3.ts')
   const {archiveTarget} = await import('../src/lib/androidCharacterArchive.ts')
   const plan = planStudio3(master, undefined, 'camera_locked', 'character_card')
@@ -173,7 +173,7 @@ test('generated card uses one master and one request, labels its history and nev
   assert.equal(item.kind,'character_card')
   assert.equal(studio3ResultLabel(item),'角色设定卡')
   const assets=[{id:'same-asset',name:'定稿角色',versions:[{number:2,master}]}]
-  assert.equal(archiveTarget(assets,item),undefined)
+  assert.deepEqual(archiveTarget(assets,item), {assetId: 'same-asset',version: 2,masterId: master.id,name: '定稿角色'})
   assert.ok(archiveTarget(assets,createStudio3Record('same-asset','定稿角色',2,planStudio3(master))))
   const backedUp = await studio3BackupMetadata(item,1087)
   assert.equal(backedUp.form.output,'character_card')
