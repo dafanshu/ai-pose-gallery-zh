@@ -747,38 +747,41 @@ function StudioPage() {
           </SelectContent>
         </Select>
       </Field>
-  const promptSection = <Section
-      title={android ? "提示词" : "3. 提示词 (Prompt)"}
-      className="@lg/section:grid-cols-1"
-      actions={
-        <div className="flex items-center gap-1.5">
-          <Button variant="ghost" size="sm" className={android ? "min-h-11" : undefined} onClick={() => setCustomPrompt(null)}>
-            <RotateCcwIcon className="size-3.5" />
-            重置
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            className={android ? "min-h-11" : undefined}
-            onClick={() => {
-              const text = android ? buildAndroidStudioPrompt(recipe, apiConfig.stylePreset, androidPrompt.read()) : prompt
-              void navigator.clipboard.writeText(text).then(() => toast.success('已复制'), () => toast.error('复制失败，可从提示词预览手动复制'))
-            }}
-          >
-            <CopyIcon className="size-3.5" />
-            复制
-          </Button>
-        </div>
-      }
+  const promptActions = <div className="flex flex-wrap items-center gap-1.5">
+    <Button variant="ghost" size="sm" className={android ? "min-h-11" : undefined} onClick={() => setCustomPrompt(null)}>
+      <RotateCcwIcon className="size-3.5" />
+      重置
+    </Button>
+    <Button
+      variant="outline"
+      size="sm"
+      className={android ? "min-h-11" : undefined}
+      onClick={() => {
+        const text = android ? buildAndroidStudioPrompt(recipe, apiConfig.stylePreset, androidPrompt.read()) : prompt
+        void navigator.clipboard.writeText(text).then(() => toast.success('已复制'), () => toast.error('复制失败，可从提示词预览手动复制'))
+      }}
     >
-      {android ? <AndroidPromptInput draft={androidPrompt} fallback={defaultPrompt} recipe={recipe} stylePreset={apiConfig.stylePreset} disabled={!hydrated} /> : <Textarea
+      <CopyIcon className="size-3.5" />
+      复制
+    </Button>
+  </div>
+  const promptSection = android ? <details className="group/studio-prompt min-w-0 rounded-lg border bg-card px-3">
+    <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 py-2.5 text-sm font-semibold [&::-webkit-details-marker]:hidden">
+      提示词
+      <ChevronDownIcon className="size-4 shrink-0 text-muted-foreground group-open/studio-prompt:rotate-180" aria-hidden="true" />
+    </summary>
+    <div className="grid min-w-0 gap-3 pb-3">
+      {promptActions}
+      <AndroidPromptInput draft={androidPrompt} fallback={defaultPrompt} recipe={recipe} stylePreset={apiConfig.stylePreset} disabled={!hydrated} />
+    </div>
+  </details> : <Section title="3. 提示词 (Prompt)" className="@lg/section:grid-cols-1" actions={promptActions}>
+      <Textarea
         value={prompt}
         onChange={(e) => setCustomPrompt(e.target.value)}
         rows={5}
         className="bg-background font-mono text-xs leading-relaxed"
-      />}
-
-      {!android && generateButton}
+      />
+      {generateButton}
     </Section>
 
   return (
