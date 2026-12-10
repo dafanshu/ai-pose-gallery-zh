@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { customGalleryLabels, filterCustomGallery, planPromptPortrait, planCustomGalleryAsset } from '../src/lib/androidCustomGallery.ts'
+import { customGalleryLabels, filterCustomGallery, planPromptCustomGalleryAsset, planCustomGalleryAsset } from '../src/lib/androidCustomGallery.ts'
 
 test('custom labels are trimmed, normalized and deduplicated without changing display order', () => {
   assert.deepEqual(customGalleryLabels('  深蓝  西装 ', '通勤， #国风； #ＰＯＳＥ, pose、通勤'), {
@@ -37,7 +37,7 @@ test('three asset plans isolate outfit, pose and identity while using a supporte
 })
 
 test('a prompt-only portrait isolates all visual inputs and rejects an empty description', () => {
-  const plan = planPromptPortrait('  成年女性，柔和眉眼，赛璐璐上色  ', 'gpt-image-2')
+  const plan = planPromptCustomGalleryAsset('portrait', '  成年女性，柔和眉眼，赛璐璐上色  ', 'gpt-image-2')
   assert.equal(plan.provider, 'gpt')
   assert.equal(plan.model, 'gpt-image-2')
   assert.equal(plan.size, '1024x1024')
@@ -45,6 +45,23 @@ test('a prompt-only portrait isolates all visual inputs and rejects an empty des
   assert.match(plan.prompt, /虚构成年人物/)
   assert.match(plan.prompt, /人物正视镜头/)
   assert.ok(plan.prompt.endsWith('成年女性，柔和眉眼，赛璐璐上色'))
-  assert.throws(() => planPromptPortrait(' '), /人脸描述/)
-  assert.throws(() => planPromptPortrait('字'.repeat(2001)), /2000/)
+  assert.throws(() => planPromptCustomGalleryAsset('portrait', ' '), /人脸描述/)
+  assert.throws(() => planPromptCustomGalleryAsset('portrait', '字'.repeat(2001)), /2000/)
+})
+
+test('custom outfit and pose can generate from text with separate asset instructions and no images', () => {
+  const outfit = planPromptCustomGalleryAsset('costume', '  墨绿立领旗袍  ', 'gpt-image-2')
+  assert.equal(outfit.model, 'gpt-image-2')
+  assert.equal(outfit.provider, 'gpt')
+  assert.deepEqual(outfit.images, [])
+  assert.match(outfit.prompt, /不带人物的服饰参考图/)
+  assert.ok(outfit.prompt.endsWith('墨绿立领旗袍'))
+
+  const pose = planPromptCustomGalleryAsset('pose', '坐姿侧面，手搭膝盖')
+  assert.deepEqual(pose.images, [])
+  assert.match(pose.prompt, /遵循指定的视角与取景/)
+  assert.match(pose.prompt, /重心和支撑点/)
+  assert.ok(pose.prompt.endsWith('坐姿侧面，手搭膝盖'))
+  assert.throws(() => planPromptCustomGalleryAsset('costume', ' '), /服饰描述/)
+  assert.throws(() => planPromptCustomGalleryAsset('pose', '字'.repeat(2001)), /姿势描述/)
 })

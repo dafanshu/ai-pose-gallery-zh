@@ -12,7 +12,7 @@ const imageKey = (id: string) => prefix + 'image:' + id
 export const CUSTOM_GALLERY_TYPES = {
   portrait: '人脸',
   costume: '服饰',
-  pose: '动作',
+  pose: '姿势',
 } satisfies Record<ReferenceSlot, string>
 
 const prompts = {
@@ -31,15 +31,22 @@ export function planCustomGalleryAsset(slot: ReferenceSlot, model?: string) {
   }
 }
 
-export const PORTRAIT_PROMPT_LIMIT = 2000
+export const CUSTOM_ASSET_PROMPT_LIMIT = 2000
 
-export function planPromptPortrait(description: string, model?: string) {
+const promptCreation = {
+  portrait: '按以下描述创作一位虚构成年人物的正面身份参考图。保留描述指定的五官、脸型、发型、肤色和画风。\n人物正视镜头，头顶与发型完整，构图到肩线，不展示完整穿搭，背景简洁，面部光线均匀、五官清晰。只输出单人单图，不拼图，不加文字、水印。',
+  costume: '按以下描述制作不带人物的服饰参考图。保留指定的颜色、材质、剪裁、纹样与搭配层次，只展示描述中有的服装、鞋袜或配饰。以平铺或分件陈列呈现，单品边缘完整清楚、互不遮挡，使用纯色背景。不要人物、人体轮廓、文字、标注或水印，只输出一张图。',
+  pose: '按以下描述制作一张姿势参考图。使用穿不透明简洁运动装的中性成年示意人偶。清楚呈现指定的身体朝向、关节弯曲、左右方向、重心和支撑点。遵循指定的视角与取景；未指定取景时默认全身，完整呈现头、手和脚。背景简洁，只保留理解姿势所需的支撑物。不突出身份、体型或穿搭，不拼图，不加文字、水印。',
+} satisfies Record<ReferenceSlot, string>
+
+export function planPromptCustomGalleryAsset(slot: ReferenceSlot, description: string, model?: string) {
   const text = description.trim()
-  if (!text || text.length > PORTRAIT_PROMPT_LIMIT) throw Error('请输入不超过 2000 个字符的人脸描述。')
+  const label = CUSTOM_GALLERY_TYPES[slot]
+  if (!text || text.length > CUSTOM_ASSET_PROMPT_LIMIT) throw Error(`请输入不超过 ${CUSTOM_ASSET_PROMPT_LIMIT} 个字符的${label}描述。`)
   return {
-    ...planCustomGalleryAsset('portrait', model),
+    ...planCustomGalleryAsset(slot, model),
     images: [],
-    prompt: '按以下描述创作一位虚构成年人物的正面身份参考图。保留描述指定的五官、脸型、发型、肤色和画风。\n人物正视镜头，头顶与发型完整，构图到肩线，不展示完整穿搭，背景简洁，面部光线均匀、五官清晰。只输出单人单图，不拼图，不加文字、水印。\n\n人物描述：\n' + text,
+    prompt: promptCreation[slot] + `\n\n${slot === 'portrait' ? '人物' : label}描述：\n` + text,
   }
 }
 

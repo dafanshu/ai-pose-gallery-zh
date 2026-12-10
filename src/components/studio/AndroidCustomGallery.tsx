@@ -8,12 +8,12 @@ import { stageStudio2Image } from '@/lib/androidFixedCharacter'
 import { galleryPage } from '@/lib/androidGalleryZip'
 import {
   CUSTOM_GALLERY_TYPES, customGalleryLabels, deleteCustomGallery, filterCustomGallery, listCustomGallery,
-  planCustomGalleryAsset, planPromptPortrait, PORTRAIT_PROMPT_LIMIT, renameCustomGallery, saveCustomGallery, selectCustomGallery, type CustomGalleryEntry,
+  planCustomGalleryAsset, planPromptCustomGalleryAsset, CUSTOM_ASSET_PROMPT_LIMIT, renameCustomGallery, saveCustomGallery, selectCustomGallery, type CustomGalleryEntry,
 } from '@/lib/androidCustomGallery'
 import type { AndroidGalleryItem } from '@/lib/androidGallery'
 import type { ReferenceSlot } from '@/lib/randomRecipe'
 
-type Draft = { localImport?: boolean; portraitPrompt?: string; name: string; tags: string; source?: string; candidate?: string; consent: boolean; entry?: CustomGalleryEntry }
+type Draft = { localImport?: boolean; description?: string; name: string; tags: string; source?: string; candidate?: string; consent: boolean; entry?: CustomGalleryEntry }
 const empty = (): Draft => ({ name: '', tags: '', consent: false })
 
 export function AndroidCustomGallery({ slot, onSelect, onBusy }: {
@@ -22,6 +22,13 @@ export function AndroidCustomGallery({ slot, onSelect, onBusy }: {
   onBusy: (busy: boolean) => void
 }) {
   const label = CUSTOM_GALLERY_TYPES[slot]
+  const promptTitle = `用提示词生成${label}`
+  const promptId = `custom-${slot}-creation-prompt`
+  const promptPlaceholder = {
+    portrait: '例如：成年女性，圆润下颌，舒展眉眼，黑色齐肩短发，写实棚拍',
+    costume: '例如：墨绿立领旗袍，竹叶暗纹，珍珠盘扣，搭配米白色低跟鞋',
+    pose: '例如：全身正侧面，坐在矮凳上，双脚踩实，右手搭在大腿上',
+  }[slot]
   const { apiConfig } = useStudio()
   const [items, setItems] = useState<CustomGalleryEntry[]>([])
   const [query, setQuery] = useState('')
@@ -71,12 +78,12 @@ export function AndroidCustomGallery({ slot, onSelect, onBusy }: {
     if (mounted.current) setDraft({ ...form, source: source.value, candidate: form.localImport ? source.value : undefined, consent: false,
       name: form.localImport && !form.name ? (photo.name || '').replace(/\.[^.]+$/, '').slice(0, 60) : form.name })
   })
-  const promptMode = slot === 'portrait' && draft?.portraitPrompt !== undefined
+  const promptMode = draft?.description !== undefined
   const generate = (form: Draft) => run('正在制作素材，完成后可预览…', async () => {
     const model = apiConfig.providers.gpt.model
     let request
-    if (slot === 'portrait' && form.portraitPrompt !== undefined) {
-      request = planPromptPortrait(form.portraitPrompt, model)
+    if (form.description !== undefined) {
+      request = planPromptCustomGalleryAsset(slot, form.description, model)
     } else {
       if (!form.source || (slot === 'portrait' && !form.consent)) return
       request = { ...planCustomGalleryAsset(slot, model), images: [form.source] }
@@ -103,7 +110,7 @@ export function AndroidCustomGallery({ slot, onSelect, onBusy }: {
     {message && <p role="status" className="text-sm">{message}</p>}
     {busy && <p role="status" className="text-sm text-muted-foreground">{busy}</p>}
     {draft ? <div className="space-y-3 rounded-xl border p-3">
-      <h3 className="font-medium">{draft.entry ? '编辑名称和标签' : promptMode ? '用提示词生成人脸' : `${draft.localImport ? '导入' : '制作'}${label}素材`}</h3>
+      <h3 className="font-medium">{draft.entry ? '编辑名称和标签' : promptMode ? promptTitle : `${draft.localImport ? '导入' : '制作'}${label}素材`}</h3>
       {!draft.entry && <>
         <p className="text-xs text-muted-foreground">{draft.localImport
           ? '直接保存到本机「我的素材」，不调用生图，不修改相册原图。'
@@ -112,16 +119,16 @@ export function AndroidCustomGallery({ slot, onSelect, onBusy }: {
         {promptMode ? <>
           <div className="space-y-1">
             <div className="flex items-center justify-between gap-2">
-              <label htmlFor="portrait-creation-prompt" className="text-sm">人脸描述</label>
+              <label htmlFor={promptId} className="text-sm">{label}描述</label>
               <Button type="button" variant="ghost" size="sm" className="min-h-10 px-2"
-                disabled={!!busy || !draft.portraitPrompt}
-                onClick={() => { setDraft({ ...draft, portraitPrompt: '' }); setError('') }}>清空提示词</Button>
+                disabled={!!busy || !draft.description}
+                onClick={() => { setDraft({ ...draft, description: '' }); setError('') }}>清空提示词</Button>
             </div>
-            <Textarea id="portrait-creation-prompt" rows={4} maxLength={PORTRAIT_PROMPT_LIMIT} value={draft.portraitPrompt ?? ''} disabled={!!busy}
-              placeholder="例如：成年女性，圆润下颌，舒展眉眼，黑色齐肩短发，写实棚拍"
-              onChange={e => setDraft({ ...draft, portraitPrompt: e.target.value, candidate: undefined })} />
+            <Textarea id={promptId} rows={4} maxLength={CUSTOM_ASSET_PROMPT_LIMIT} value={draft.description ?? ''} disabled={!!busy}
+              placeholder={promptPlaceholder}
+              onChange={e => setDraft({ ...draft, description: e.target.value, candidate: undefined })} />
           </div>
-          {draft.candidate && <img src={draft.candidate} alt="生成的人脸预览" className="mx-auto max-h-56 w-full rounded bg-muted object-contain" />}
+          {draft.candidate && <img src={draft.candidate} alt={`生成的${label}预览`} className="mx-auto max-h-56 w-full rounded bg-muted object-contain" />}
         </> : <>
           <Button type="button" variant="outline" disabled={!!busy} onClick={() => void selectPhoto(draft)}>{draft.source ? '更换图片' : draft.localImport ? '从相册选图' : '从相册选参考图'}</Button>
           {draft.source && <div className={draft.localImport ? 'max-w-48' : 'grid grid-cols-2 gap-2'}>
@@ -133,8 +140,8 @@ export function AndroidCustomGallery({ slot, onSelect, onBusy }: {
             我有权使用这张人脸参考图
           </label>}
         </>}
-        {!draft.localImport && <Button type="button" variant="secondary" disabled={!!busy || (promptMode ? !draft.portraitPrompt?.trim() : !draft.source || (slot === 'portrait' && !draft.consent))} onClick={() => void generate(draft)}>
-          {promptMode ? draft.candidate ? '重新生成' : '生成人脸' : draft.candidate ? '重新制作' : '制作预览'}
+        {!draft.localImport && <Button type="button" variant="secondary" disabled={!!busy || (promptMode ? !draft.description?.trim() : !draft.source || (slot === 'portrait' && !draft.consent))} onClick={() => void generate(draft)}>
+          {promptMode ? draft.candidate ? '重新生成' : `生成${label}` : draft.candidate ? '重新制作' : '制作预览'}
         </Button>}
       </>}
       <label className="block space-y-1 text-sm">素材名称
@@ -152,9 +159,9 @@ export function AndroidCustomGallery({ slot, onSelect, onBusy }: {
         <Button type="button" variant="outline" disabled={!!busy} onClick={() => {
           setError(''); setMessage(''); setRemove(undefined); setDraft(empty())
         }}>从参考图制作{label}</Button>
-        {slot === 'portrait' && <Button type="button" variant="outline" disabled={!!busy} onClick={() => {
-          setError(''); setMessage(''); setRemove(undefined); setDraft({ ...empty(), portraitPrompt: '' })
-        }}>用提示词生成人脸</Button>}
+        <Button type="button" variant="outline" disabled={!!busy} onClick={() => {
+          setError(''); setMessage(''); setRemove(undefined); setDraft({ ...empty(), description: '' })
+        }}>{promptTitle}</Button>
         <Button type="button" variant="secondary" disabled={!!busy} onClick={() => {
           setError(''); setMessage(''); setRemove(undefined); setDraft({ ...empty(), localImport: true })
         }}>直接导入图片</Button>
@@ -164,7 +171,7 @@ export function AndroidCustomGallery({ slot, onSelect, onBusy }: {
         {['', ...tags].map(value => <Button key={value} type="button" size="sm" variant={tag === value ? 'default' : 'outline'} aria-pressed={tag === value} disabled={!!busy}
           onClick={() => { setTag(value); setPage(0) }}>{value || '全部'}</Button>)}
       </div>}
-      {!filtered.length && <p className="text-sm text-muted-foreground">{items.length ? '没有匹配的素材。' : slot === 'portrait' ? '还没有自制素材，可以用提示词生成，也可以选择参考图制作。' : '还没有自制素材，可以从相册选一张参考图开始。'}</p>}
+      {!filtered.length && <p className="text-sm text-muted-foreground">{items.length ? '没有匹配的素材。' : '还没有自制素材，可以用提示词生成，也可以选择参考图制作。'}</p>}
       {remove && <div className="space-y-2 rounded-lg border p-2 text-sm">
         <p>从我的素材删除「{remove.name}」？已选入的配方和历史不受影响。</p>
         <Button type="button" size="sm" variant="destructive" disabled={!!busy} onClick={() => void run('正在删除…', async () => {
