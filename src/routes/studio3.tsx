@@ -4,6 +4,7 @@ import { StudioModerationControl } from '@/components/studio/StudioModerationCon
 import { resultSearchId, revealResultCard } from '@/lib/androidResults'
 import { StudioResultActions } from '@/components/studio/StudioResultActions'
 import { createFileRoute, Link, useBlocker } from '@tanstack/react-router'
+import { ChevronLeftIcon, ChevronRightIcon } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { AndroidImageViewer, AndroidSaveImage } from '@/components/studio/AndroidStudioUi'
 import { AndroidCharacterReferencePreview, AndroidCharacterVersionPicker, type CharacterVersionSelection } from '@/components/studio/AndroidCharacterVersionPicker'
@@ -71,6 +72,8 @@ function Studio3Page() {
   const live = useRef(false)
   const asset = state?.assets.find(row => row.id === selection.assetId)
   const version = asset?.versions.find(row => row.number === selection.version)
+  const orderedVersions = [...(asset?.versions ?? [])].sort((a, b) => a.number - b.number)
+  const versionIndex = orderedVersions.findIndex(row => row.number === version?.number)
   const master = version?.master
   const settings = selection.settings ?? state?.draft
   const promptVersion = resolveStudio3PromptVersion(selection.promptVersion)
@@ -225,13 +228,29 @@ function Studio3Page() {
       <h2 className="text-sm font-semibold">造型母版</h2>
       {loading ? <p role="status" className="text-sm">正在读取本机母版…</p> : !state?.assets.length ?
         <p className="text-sm text-muted-foreground">本机还没有已保存的造型母版。<Link to="/studio2" search={{ source: undefined }} className="text-primary underline">去合成台 2 建立母版</Link></p> :
-        <div className="flex min-w-0 items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
           <p className="min-w-0 break-words text-sm" aria-label="当前母版版本">
-            {asset && version ? `${asset.name} · V${version.number}` : '尚未选用母版'}
+            {asset && version ? asset.name + (asset.versions.length === 1 ? ` · V${version.number}` : '') : '尚未选用母版'}
           </p>
-          <Button type="button" variant="outline" className="min-h-11 shrink-0" disabled={busy} onClick={() => setPickerOpen(true)}>
-            选择母版版本
-          </Button>
+          <div className="flex items-center gap-2">
+            {version && orderedVersions.length > 1 && <div className="flex items-center gap-1" role="group" aria-label="切换当前母版版本">
+              {([-1, 1] as const).map(step => {
+                const next = orderedVersions[versionIndex + step]
+                const Icon = step < 0 ? ChevronLeftIcon : ChevronRightIcon
+                return <div key={step} className="contents">
+                  {step === 1 && <span className="min-w-8 text-center text-sm font-medium tabular-nums" aria-live="polite">V{version.number}</span>}
+                  <Button type="button" variant="outline" size="icon" className="size-11 shrink-0"
+                    aria-label={step < 0 ? '上一版' : '下一版'} disabled={busy || archiving || !next}
+                    onClick={() => { if (next && !pending.current) select({ ...selection, version: next.number }) }}>
+                    <Icon aria-hidden="true" />
+                  </Button>
+                </div>
+              })}
+            </div>}
+            <Button type="button" variant="outline" className="min-h-11 shrink-0" disabled={busy || archiving} onClick={() => setPickerOpen(true)}>
+              {asset && version ? '换母版' : '选择母版版本'}
+            </Button>
+          </div>
         </div>}
       {pickerOpen && state && <AndroidCharacterVersionPicker assets={state.assets} selected={selection} onClose={() => setPickerOpen(false)}
         onSelect={pick} />}
