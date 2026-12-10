@@ -110,11 +110,17 @@ export function AndroidCustomGallery({ slot, onSelect, onBusy }: {
           : promptMode ? '仅将文字发送给 OpenAI，不上传图片。生成可能产生 API 费用，确认效果后再保存到本机。'
           : '制作会把你选的参考图发送给 OpenAI，并可能产生 API 费用。确认效果再保存到本机。'}</p>
         {promptMode ? <>
-          <label className="block space-y-1 text-sm">人脸描述
-            <Textarea rows={4} maxLength={PORTRAIT_PROMPT_LIMIT} value={draft.portraitPrompt ?? ''} disabled={!!busy}
+          <div className="space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="portrait-creation-prompt" className="text-sm">人脸描述</label>
+              <Button type="button" variant="ghost" size="sm" className="min-h-10 px-2"
+                disabled={!!busy || !draft.portraitPrompt}
+                onClick={() => { setDraft({ ...draft, portraitPrompt: '' }); setError('') }}>清空提示词</Button>
+            </div>
+            <Textarea id="portrait-creation-prompt" rows={4} maxLength={PORTRAIT_PROMPT_LIMIT} value={draft.portraitPrompt ?? ''} disabled={!!busy}
               placeholder="例如：成年女性，圆润下颌，舒展眉眼，黑色齐肩短发，写实棚拍"
               onChange={e => setDraft({ ...draft, portraitPrompt: e.target.value, candidate: undefined })} />
-          </label>
+          </div>
           {draft.candidate && <img src={draft.candidate} alt="生成的人脸预览" className="mx-auto max-h-56 w-full rounded bg-muted object-contain" />}
         </> : <>
           <Button type="button" variant="outline" disabled={!!busy} onClick={() => void selectPhoto(draft)}>{draft.source ? '更换图片' : draft.localImport ? '从相册选图' : '从相册选参考图'}</Button>
