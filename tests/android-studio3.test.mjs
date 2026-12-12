@@ -155,23 +155,25 @@ test('generated card uses one master and one request, labels its history and res
   const {archiveTarget} = await import('../src/lib/androidCharacterArchive.ts')
   const plan = planStudio3(master, undefined, 'camera_locked', 'character_card')
   assert.equal(plan.prompt, CHARACTER_CARD_PROMPT)
-  assert.match(plan.prompt, /严格并排 4 格/)
-  assert.match(plan.prompt, /不把裤腰或裙腰当作骨盆位置/)
-  assert.match(plan.prompt, /半身或局部母版各格保留同类可见范围/)
+  assert.match(plan.prompt,/不换装、不改妆、不添加新饰物/)
+  assert.match(plan.prompt,/大幅头肩肖像[\s\S]*四分之三侧面[\s\S]*妆容的眼唇特写/)
+  assert.match(plan.prompt,/半身母版保持半身景别/)
+  const sections = plan.prompt.split('\n\n')
+  assert.equal(sections.length, 6)
+  assert.match(sections[2], /^形体校准：.*髋至膝和膝至踝.*服装腰头不是骨盆位置.*臀胯横向宽度.*轮廓.*等比缩放/)
+  assert.match(sections[3], /^版式：暖白底，细线分栏。左栏约三分之一宽.*大幅头肩肖像.*右栏约三分之二宽.*正面、四分之三侧面、人物左正侧面、背面/)
+  assert.match(sections[4], /^底部排三张小窗：原有妆容的眼唇特写、原有发型或发饰细节、原有服装领口或面料细节。另放 3 至 4 枚/)
+  assert.doesNotMatch(plan.prompt, /母版视角|补绘分格|新增原图列/)
   const requests=[]
-  const assembled=[]
   const output=await generateStudio3(plan, async input => {
     assert.deepEqual(input,master)
     return masterImage
-  }, async request => { requests.push(request); return {dataUrl:png} },
-    async (...args) => { assembled.push(args); return 'original-plus-supplement' })
-  assert.equal(output,'original-plus-supplement')
-  assert.deepEqual(assembled,[[masterImage,png,'reference']])
+  }, async request => { requests.push(request); return {dataUrl:png} })
+  assert.equal(output,png)
   assert.equal(requests.length,1)
   assert.deepEqual(requests[0].images,[masterImage])
   assert.equal(requests[0].prompt,CHARACTER_CARD_PROMPT)
   assert.equal(requests[0].kind,undefined)
-  assert.equal(requests[0].cardMasterView,undefined)
   assert.equal(requests[0].promptVersion,undefined)
   const item = createStudio3Record('same-asset','定稿角色',2,plan)
   assert.equal(item.kind,'character_card')
@@ -182,21 +184,4 @@ test('generated card uses one master and one request, labels its history and res
   const backedUp = await studio3BackupMetadata(item,1087)
   assert.equal(backedUp.form.output,'character_card')
   assert.equal(backedUp.form.promptVersion,undefined)
-})
-
-test('known master angle replaces its panel instead of commissioning a redraw; layouts preserve aspect ratio', async () => {
-  const { cardSupplementViews, containCardImage, CARD_VIEWS, resolveCardMasterView } = await import('../src/lib/androidCharacterCard.ts')
-  for (const view of CARD_VIEWS) {
-    const plan = planStudio3(master, undefined, 'original', 'character_card', view.id)
-    const panels = cardSupplementViews(view.id)
-    assert.equal(panels.length, 3)
-    assert.equal(panels.some(panel => panel.id === view.id), false)
-    assert.ok(plan.prompt.includes(`严格并排 3 格等宽视角：${panels.map(panel => panel.description).join('、')}`))
-    assert.match(plan.prompt, /该视角保留原图，不准再画/)
-    assert.equal(createStudio3Record('a','测试',1,plan).snapshot.cardMasterView, view.id)
-  }
-  assert.equal(resolveCardMasterView('invalid'), 'reference')
-  assert.deepEqual(containCardImage(200,400,500,500), { width: 250, height: 500 })
-  assert.deepEqual(containCardImage(600,200,300,500), { width: 300, height: 100 })
-  assert.equal(planStudio3(master, undefined, 'original', 'turnaround', 'front').prompt, TURNAROUND_PROMPT)
 })

@@ -14,8 +14,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Button } from '@/components/ui/button'
 import { ARCHIVE_ANGLES, archiveTarget, saveCharacterArchive, type ArchiveAngle } from '@/lib/androidCharacterArchive'
 import { MODEL_QUALITIES, readStudio2, readStudio2Image, stageStudio2Image, type Studio2State } from '@/lib/androidFixedCharacter'
-import { CARD_VIEWS, characterCardPrompt, resolveCardMasterView } from '@/lib/androidCharacterCard'
-import { resolveStudio3Output, studio3ResultLabel, createStudio3Record, deleteStudio3History, generateStudio3, planStudio3, prepareStudio3Request, readStudio3Draft, readStudio3History, readStudio3HistoryImage, saveStudio3History, resolveStudio3PromptVersion, STUDIO3_PROMPT_VERSIONS, TURNAROUND_SIZE, studio3Prompt, studio3PromptLabel, writeStudio3Draft, type Studio3Draft, type Studio3History } from '@/lib/androidStudio3'
+import { CHARACTER_CARD_PROMPT, resolveStudio3Output, studio3ResultLabel, createStudio3Record, deleteStudio3History, generateStudio3, planStudio3, prepareStudio3Request, readStudio3Draft, readStudio3History, readStudio3HistoryImage, saveStudio3History, resolveStudio3PromptVersion, STUDIO3_PROMPT_VERSIONS, TURNAROUND_SIZE, studio3Prompt, studio3PromptLabel, writeStudio3Draft, type Studio3Draft, type Studio3History } from '@/lib/androidStudio3'
 import { remoteBackupEntries, wakeRemoteBackups } from '@/lib/androidRemoteBackup'
 import { studio3BackupMetadata } from '@/lib/remoteBackupMetadata'
 import { isAndroidLocalImage } from '@/lib/androidReferenceFavorites'
@@ -79,8 +78,7 @@ function Studio3Page() {
   const output = resolveStudio3Output(selection.output)
   const isCard = output === 'character_card'
   const outputLabel = isCard ? '角色卡' : '三视图'
-  const cardMasterView = resolveCardMasterView(selection.cardMasterView)
-  const currentPrompt = isCard ? characterCardPrompt(cardMasterView) : studio3Prompt(promptVersion)
+  const currentPrompt = isCard ? CHARACTER_CARD_PROMPT : studio3Prompt(promptVersion)
   const provider = getAndroidProvider(settings?.provider ?? 'gpt') ?? ANDROID_PROVIDERS[0]
   const model = provider.models.find(item => item.value === settings?.model) ?? provider.models[0]
   const quality = MODEL_QUALITIES.find(item => item === settings?.quality) ?? 'medium'
@@ -125,8 +123,7 @@ function Studio3Page() {
     void writeStudio3Draft(next).catch(() => toast.error('未能记住选择，本次仍可使用'))
   }
   const pick = (next: CharacterVersionSelection) => {
-    select({ ...selection, ...next, promptVersion, output,
-      cardMasterView: next.assetId === selection.assetId && next.version === selection.version ? selection.cardMasterView : undefined })
+    select({ ...next, settings: selection.settings, promptVersion, output })
     setPickerOpen(false)
   }
   const restore = (item: Studio3History) => {
@@ -139,8 +136,7 @@ function Studio3Page() {
       toast.error('当时的生图模型已不可用，当前表单未更改。')
       return
     }
-    select({ assetId: match.id, version: item.version, output: resolveStudio3Output(item.kind), promptVersion: resolveStudio3PromptVersion(snapshot?.promptVersion),
-      cardMasterView: resolveCardMasterView(snapshot?.cardMasterView), settings: snapshot &&
+    select({ assetId: match.id, version: item.version, output: resolveStudio3Output(item.kind), promptVersion: resolveStudio3PromptVersion(snapshot?.promptVersion), settings: snapshot &&
       { provider: snapshot.provider, model: snapshot.model, quality: snapshot.quality } })
     setPreviewId(undefined)
     formSection.current?.scrollIntoView({ block: 'start' })
@@ -183,7 +179,7 @@ function Studio3Page() {
     setError('')
     setGenerationDiagnostic('')
     try {
-      const plan = planStudio3(version.master, settings, promptVersion, output, cardMasterView)
+      const plan = planStudio3(version.master, settings, promptVersion, output)
       const dataUrl = await generateStudio3(plan, readStudio2Image, androidStudio.generate)
       const item = createStudio3Record(asset.id, asset.name, version.number, plan)
       if (live.current) setUnsaved({ item, dataUrl })
@@ -237,7 +233,7 @@ function Studio3Page() {
           <div className="flex items-center gap-2">
             {asset && version && <AndroidCharacterVersionStepper versions={asset.versions} current={version.number}
               disabled={busy || archiving}
-              onChange={number => { if (!pending.current) select({ ...selection, version: number, cardMasterView: undefined }) }} />}
+              onChange={number => { if (!pending.current) select({ ...selection, version: number }) }} />}
             <Button type="button" variant="outline" className="min-h-11 shrink-0" disabled={busy || archiving} onClick={() => setPickerOpen(true)}>
               {asset && version ? '换母版' : '选择母版版本'}
             </Button>
@@ -294,15 +290,7 @@ function Studio3Page() {
             {label}
           </label>)}
         </div>
-        {isCard && <p className="text-xs text-muted-foreground">只调用一次生图补视角，再把母版原图和补绘结果在本机排成一张卡。原图不重绘或拉伸。</p>}
-        {isCard && <label className="grid gap-1 text-sm">母版视角
-          <select className="min-h-11 min-w-0 rounded-lg border bg-background px-2" value={cardMasterView}
-            onChange={e => select({ ...selection, cardMasterView: resolveCardMasterView(e.currentTarget.value) })}>
-            <option value="reference">不确定，单独展示原图</option>
-            {CARD_VIEWS.map(view => <option key={view.id} value={view.id}>{view.label}，该格用原图</option>)}
-          </select>
-          <span className="text-xs text-muted-foreground">确定角度时可把原图放进对应格，只补其他三格。不确定就保留独立的母版栏。</span>
-        </label>}
+        {isCard && <p className="text-xs text-muted-foreground">一次生图生成完整角色卡，包括头肩肖像、同服饰多角度和妆发服饰细节。会使用当前厂商的生图额度，不改母版。</p>}
       </fieldset>
       {!isCard && <fieldset disabled={busy || loading} className="space-y-1">
         <legend className="text-sm font-semibold">三视图提示词版本</legend>
@@ -320,7 +308,7 @@ function Studio3Page() {
         const button = <Button type="button" className="min-h-11 w-full sm:w-auto" disabled={disabled}
           onClick={() => void generate()}>{busy ? `正在生成${outputLabel}…` : `生成${outputLabel}`}</Button>
         return provider.id === 'gpt' ? <StudioModerationControl scope={[master, settings, currentPrompt]} disabled={disabled}
-          prepare={() => prepareStudio3Request(planStudio3(master, settings, promptVersion, output, cardMasterView), readStudio2Image)}>{button}</StudioModerationControl> : button
+          prepare={() => prepareStudio3Request(planStudio3(master, settings, promptVersion, output), readStudio2Image)}>{button}</StudioModerationControl> : button
       })()}
       {error && <p role="alert" className="whitespace-pre-wrap break-words text-sm text-destructive">{error}</p>}
       {error && <AndroidDiagnosticCopy text={generationDiagnostic} />}
@@ -339,7 +327,7 @@ function Studio3Page() {
         {image.url ? <img className="mx-auto max-h-[65dvh] w-full object-contain" src={image.url} alt={latest.kind === 'character_card' ? '角色设定卡' : '角色三视图，从左到右为正面、左侧面、背面'} />
           : <span className="text-sm text-muted-foreground">{image.failed ? '无法读取原图' : '正在读取原图…'}</span>}
       </button>
-      <p className="text-xs text-muted-foreground">{latest.kind === 'character_card' ? (latest.snapshot?.cardMasterView ? '母版原图未重绘。请对照原图核对补绘视角的腿长、腰胯轮廓、服饰和动作，补绘不是精确测绘。' : '旧版角色卡由模型整图生成，请对照母版核对形体和服饰。') : '请对照母版验收姿势、服装和比例。侧背面不可见细节由模型补全，不是精确测绘图。'}</p>
+      <p className="text-xs text-muted-foreground">{latest.kind === 'character_card' ? '请对照母版核对身份、服装和细节。新视角和细节由模型补全，结果不会替换母版。' : '请对照母版验收姿势、服装和比例。侧背面不可见细节由模型补全，不是精确测绘图。'}</p>
     </section>}
     <details ref={historySection} open={historyOpen} onToggle={event => setHistoryOpen(event.currentTarget.open)}
       className="min-w-0 scroll-mt-28 space-y-2 rounded-lg border p-3">
