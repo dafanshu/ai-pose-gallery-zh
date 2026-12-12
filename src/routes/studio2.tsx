@@ -10,6 +10,7 @@ import { remoteBackupEntries, wakeRemoteBackups } from '@/lib/androidRemoteBacku
 import { studio2BackupMetadata } from '@/lib/remoteBackupMetadata'
 import { createFileRoute, Link, useBlocker } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { AndroidCharacterVersionStepper } from '@/components/studio/AndroidCharacterVersionStepper'
 import { AndroidCharacterArchive } from '@/components/studio/AndroidCharacterArchive'
 import { AndroidCharacterVersionPicker, type CharacterVersionSelection } from '@/components/studio/AndroidCharacterVersionPicker'
 import { AndroidBodyProfile } from '@/components/studio/AndroidBodyProfile'
@@ -693,15 +694,19 @@ function Studio2Page() {
     </section>}
     <section className={panel}>
       <h2 className="font-semibold">当前角色</h2>
-      <div className="flex items-center gap-3">
-        {version && <div className="w-16 shrink-0">{thumb(version.master, '造型母版')}</div>}
-        <div className="min-w-0 flex-1">
-          <p className="break-words text-sm" aria-label="当前母版版本">
-            {asset && version ? `${asset.name} · V${version.number}` : '尚未选用母版'}
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          {version && <div className="w-16 shrink-0">{thumb(version.master, '造型母版')}</div>}
+          <p className="min-w-0 break-words text-sm" aria-label="当前母版版本">
+            {asset && version ? asset.name + (asset.versions.length === 1 ? ` · V${version.number}` : '') : '尚未选用母版'}
           </p>
         </div>
-        <Button type="button" variant="outline" className="min-h-11 shrink-0" disabled={busy || !state.assets.some(row => row.versions.length)}
-          onClick={() => setVersionPickerOpen(true)}>选择母版版本</Button>
+        <div className="flex max-w-full flex-wrap items-center gap-2">
+          {asset && version && <AndroidCharacterVersionStepper versions={asset.versions} current={version.number}
+            disabled={busy} onChange={number => updateDraft({ version: number })} />}
+          <Button type="button" variant="outline" className="min-h-11 shrink-0" disabled={busy || !state.assets.some(row => row.versions.length)}
+            onClick={() => setVersionPickerOpen(true)}>{asset && version ? '换母版' : '选择母版版本'}</Button>
+        </div>
       </div>
       {versionPickerOpen && <AndroidCharacterVersionPicker assets={state.assets} selected={{ assetId: draft.assetId, version: draft.version }}
         onClose={() => setVersionPickerOpen(false)}
