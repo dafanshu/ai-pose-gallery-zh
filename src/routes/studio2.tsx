@@ -12,7 +12,7 @@ import { createFileRoute, Link, useBlocker } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AndroidCharacterVersionStepper } from '@/components/studio/AndroidCharacterVersionStepper'
 import { AndroidCharacterArchive } from '@/components/studio/AndroidCharacterArchive'
-import { AndroidCharacterVersionPicker, type CharacterVersionSelection } from '@/components/studio/AndroidCharacterVersionPicker'
+import { AndroidCharacterReferencePreview, AndroidCharacterVersionPicker, type CharacterVersionSelection } from '@/components/studio/AndroidCharacterVersionPicker'
 import { AndroidBodyProfile } from '@/components/studio/AndroidBodyProfile'
 import { AndroidHeadEdit } from '@/components/studio/AndroidHeadEdit'
 import { AndroidGalleryDialog } from '@/components/studio/AndroidGalleryDialog'
@@ -111,10 +111,13 @@ function Studio2Page() {
   const [versionPickerOpen, setVersionPickerOpen] = useState(false)
   const [editor, setEditor] = useState<Editor>()
   const [importTargetOpen, setImportTargetOpen] = useState(false)
+  const assetManagementPanel = useRef<HTMLDetailsElement>(null)
   const editorPanel = useRef<HTMLFieldSetElement>(null)
   const showingEditor = Boolean(editor)
   useEffect(() => {
-    if (showingEditor) editorPanel.current?.scrollIntoView({ block: 'start' })
+    if (!showingEditor) return
+    if (assetManagementPanel.current) assetManagementPanel.current.open = true
+    editorPanel.current?.scrollIntoView({ block: 'start' })
   }, [showingEditor])
   const [sketchForm, setSketchForm] = useState<SketchForm>()
   const [lineArtPending, setLineArtPending] = useState(false)
@@ -639,8 +642,81 @@ function Studio2Page() {
       <p className="text-sm text-muted-foreground">用同一人物母版，换姿势、服饰和背景。</p>
     </header>
     {error && <p role="alert" className="rounded-lg border border-destructive/50 p-2 text-sm text-destructive">{error}</p>}
-    {editor && <section className={panel} aria-label="母版编辑">
-      {editor && <fieldset ref={editorPanel} disabled={busy} className="scroll-mt-24 space-y-3 rounded-lg border p-2">
+    <section className="min-w-0 space-y-3 rounded-lg border p-3" aria-labelledby="studio2-master-heading">
+      <h2 id="studio2-master-heading" className="text-sm font-semibold">造型母版</h2>
+      {!state.assets.some(row => row.versions.length) ?
+        <p className="text-sm text-muted-foreground">本机还没有已保存的造型母版。可展开下方「管理人物资产」创建。</p> :
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+          <p className="min-w-0 break-words text-sm" aria-label="当前母版版本">
+            {asset && version ? asset.name + (asset.versions.length === 1 ? ` · V${version.number}` : '') : '尚未选用母版'}
+          </p>
+          <div className="flex max-w-full flex-wrap items-center gap-2">
+            {asset && version && <AndroidCharacterVersionStepper versions={asset.versions} current={version.number}
+              disabled={busy} onChange={number => updateDraft({ version: number })} />}
+            <Button type="button" variant="outline" className="min-h-11 shrink-0" disabled={busy}
+              onClick={() => setVersionPickerOpen(true)}>{asset && version ? '换母版' : '选择母版版本'}</Button>
+          </div>
+        </div>}
+      {versionPickerOpen && <AndroidCharacterVersionPicker assets={state.assets} selected={{ assetId: draft.assetId, version: draft.version }}
+        onClose={() => setVersionPickerOpen(false)}
+        onSelect={next => { updateDraft(next); setVersionPickerOpen(false) }}
+        onClear={() => { updateDraft({ assetId: '', version: 0 }); setVersionPickerOpen(false) }} />}
+      {version && <div key={JSON.stringify([asset?.id, version.number])} className="grid grid-cols-3 gap-2 sm:gap-3" aria-label="当前版本的参考图">
+        <AndroidCharacterReferencePreview label="造型母版" image={version.master} />
+        <AndroidCharacterReferencePreview label="身份图" image={version.identity} note={version.identity.id === version.master.id ? '与母版同图' : undefined} />
+        <AndroidCharacterReferencePreview label="形体基准" image={version.shape} note={!version.shape ? '沿用造型母版' : undefined} />
+      </div>}
+      <details className="space-y-2 rounded-lg border px-3 pb-2">
+        <summary className="min-h-11 cursor-pointer py-2.5 text-sm font-medium">
+          生成设置
+          <span className="ml-2 break-words text-xs font-normal text-muted-foreground">{[provider.name, provider.models.find(model => model.value === draft.model)?.label ?? draft.model, ...(provider.id === 'gpt' ? [draft.size, draft.quality] : [])].filter(Boolean).join(' · ')}</span>
+        </summary>
+        <fieldset disabled={busy} className="grid min-w-0 grid-cols-2 gap-2 text-sm">
+          <label className="grid min-w-0 gap-1">生图厂商<select className={field} value={provider.id}
+            onChange={e => selectProvider(e.currentTarget.value)}>
+            {ANDROID_PROVIDERS.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
+          </select></label>
+          <label className="grid min-w-0 gap-1">生图模型<select className={field} value={draft.model}
+            onChange={e => { updateDraft({ model: e.currentTarget.value }); setGenerationError('') }}>
+            {provider.models.map(model => <option key={model.value} value={model.value}>{model.label}</option>)}
+          </select></label>
+        </fieldset>
+        {provider.id === 'gpt' && <fieldset disabled={busy} className="grid min-w-0 grid-cols-2 gap-2 text-sm">
+          <legend className="text-xs text-muted-foreground">OpenAI 输出参数</legend>
+          <label>尺寸<select className={field} value={draft.size} onChange={e => updateDraft({ size: e.currentTarget.value })}>
+            {MODEL_SIZES.map(size => <option key={size}>{size}</option>)}</select></label>
+          <label>质量<select className={field} value={draft.quality} onChange={e => updateDraft({ quality: e.currentTarget.value })}>
+            {MODEL_QUALITIES.map(quality => <option key={quality}>{quality}</option>)}</select></label>
+        </fieldset>}
+      </details>
+    </section>
+    <details ref={assetManagementPanel} className="min-w-0 space-y-2 rounded-lg border px-3 open:pb-3">
+      <summary className="min-h-11 cursor-pointer py-2.5 text-sm font-semibold">管理人物资产</summary>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" disabled={busy} onClick={startEditor}>创建人物资产</Button>
+        {version && <Button type="button" disabled={busy} variant="outline" onClick={startVersion}>创建新版本</Button>}
+        <Button type="button" disabled={busy || !!editor || !!sketchForm} variant="outline" onClick={() => {
+          setGenerationError(''); setSketchForm({})
+        }}>从线稿创建母版</Button>
+      </div>
+      <Button type="button" variant="outline" disabled={busy || !hydrated}
+        onClick={() => setHistoryPick('promote')}>从生成历史创建母版</Button>
+      {asset && version && <AndroidCharacterArchive asset={asset} version={version} disabled={busy} />}
+      {asset && version && <details className="space-y-2 rounded-lg border px-2">
+        <summary className="min-h-11 cursor-pointer py-3 text-xs">身份、形体与版本</summary>
+        <p className="text-xs text-muted-foreground">{version.shape ? '该版本以单独的形体基准图为准。' : '未设单独形体基准，沿用造型母版。'}</p>
+        {version.sketchSources && <details>
+          <summary className="cursor-pointer text-sm">查看线稿与生成来源</summary>
+          <div className="grid grid-cols-2 gap-2">
+            {thumb(version.sketchSources.sketch, '生成所用线稿')}{thumb(version.sketchSources.original, '候选原图')}
+            {thumb(version.sketchSources.portrait, '原始人像参考')}{thumb(version.sketchSources.outfit, '原始服饰参考')}
+          </div>
+          <pre className="whitespace-pre-wrap break-words text-xs">{version.sketchSources.prompt}</pre>
+        </details>}
+        {asset.description && <p className="text-sm">{asset.description}</p>}
+        <div className="text-xs text-muted-foreground">{version.body?.enabled ? `本地形体快照：${version.body.headRatio.toFixed(1)} 头身 · ${version.body.bodyType}（不发送）` : '未启用形体文字快照'}</div>
+      </details>}
+      {editor && <fieldset ref={editorPanel} aria-label="母版编辑" disabled={busy} className="scroll-mt-24 space-y-3 rounded-lg border p-2">
         <legend className="px-1 text-sm font-semibold">{editor.assetId ? '确认新版本' : '确认新人物母版'}</legend>
         {editor.imported && <div className="space-y-2 rounded-lg border p-2">
           <p className="text-sm">历史图已带入。{editor.assetId ? `保存到「${state.assets.find(row => row.id === editor.assetId)?.name}」的新版本（基于 V${editor.imported.baseVersion}）` : '保存为新角色'}。</p>
@@ -691,57 +767,6 @@ function Studio2Page() {
         <div className="flex gap-2"><Button type="button" onClick={() => void saveAsset()}>确认并保存</Button>
           <Button type="button" variant="outline" onClick={() => { setEditor(undefined); setImportTargetOpen(false); setError('') }}>取消</Button></div>
       </fieldset>}
-    </section>}
-    <section className={panel}>
-      <h2 className="font-semibold">当前角色</h2>
-      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          {version && <div className="w-16 shrink-0">{thumb(version.master, '造型母版')}</div>}
-          <p className="min-w-0 break-words text-sm" aria-label="当前母版版本">
-            {asset && version ? asset.name + (asset.versions.length === 1 ? ` · V${version.number}` : '') : '尚未选用母版'}
-          </p>
-        </div>
-        <div className="flex max-w-full flex-wrap items-center gap-2">
-          {asset && version && <AndroidCharacterVersionStepper versions={asset.versions} current={version.number}
-            disabled={busy} onChange={number => updateDraft({ version: number })} />}
-          <Button type="button" variant="outline" className="min-h-11 shrink-0" disabled={busy || !state.assets.some(row => row.versions.length)}
-            onClick={() => setVersionPickerOpen(true)}>{asset && version ? '换母版' : '选择母版版本'}</Button>
-        </div>
-      </div>
-      {versionPickerOpen && <AndroidCharacterVersionPicker assets={state.assets} selected={{ assetId: draft.assetId, version: draft.version }}
-        onClose={() => setVersionPickerOpen(false)}
-        onSelect={next => { updateDraft(next); setVersionPickerOpen(false) }}
-        onClear={() => { updateDraft({ assetId: '', version: 0 }); setVersionPickerOpen(false) }} />}
-      {asset && version && <AndroidCharacterArchive asset={asset} version={version} disabled={busy} />}
-      <div className="grid grid-cols-2 items-start gap-2">
-        {asset && version && <details className="space-y-2 rounded-lg border px-2 open:col-span-2">
-          <summary className="min-h-11 cursor-pointer py-3 text-xs">身份、形体与版本</summary>
-          <div className="grid max-w-sm grid-cols-2 gap-2">{thumb(version.identity, '身份参考')}{version.shape && thumb(version.shape, '形体基准')}</div>
-          <p className="text-xs text-muted-foreground">{version.shape ? '该版本以单独的形体基准图为准。' : '未设单独形体基准，沿用造型母版。'}</p>
-          {version.sketchSources && <details>
-            <summary className="cursor-pointer text-sm">查看线稿与生成来源</summary>
-            <div className="grid grid-cols-2 gap-2">
-              {thumb(version.sketchSources.sketch, '生成所用线稿')}{thumb(version.sketchSources.original, '候选原图')}
-              {thumb(version.sketchSources.portrait, '原始人像参考')}{thumb(version.sketchSources.outfit, '原始服饰参考')}
-            </div>
-            <pre className="whitespace-pre-wrap break-words text-xs">{version.sketchSources.prompt}</pre>
-          </details>}
-          {asset.description && <p className="text-sm">{asset.description}</p>}
-          <div className="text-xs text-muted-foreground">{version.body?.enabled ? `本地形体快照：${version.body.headRatio.toFixed(1)} 头身 · ${version.body.bodyType}（不发送）` : '未启用形体文字快照'}</div>
-        </details>}
-        <details className={'space-y-2 rounded-lg border px-2 open:col-span-2' + (version ? '' : ' col-span-2')}>
-          <summary className="min-h-11 cursor-pointer py-3 text-xs">{state.assets.length ? '管理人物资产' : '创建人物母版'}</summary>
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" disabled={busy} onClick={startEditor}>创建人物资产</Button>
-            {version && <Button type="button" disabled={busy} variant="outline" onClick={startVersion}>创建新版本</Button>}
-            <Button type="button" disabled={busy || !!editor || !!sketchForm} variant="outline" onClick={() => {
-              setGenerationError(''); setSketchForm({})
-            }}>从线稿创建母版</Button>
-          </div>
-          <Button type="button" variant="outline" disabled={busy || !hydrated}
-            onClick={() => setHistoryPick('promote')}>从生成历史创建母版</Button>
-        </details>
-      </div>
       {sketchForm && !editor && <fieldset disabled={busy} className="space-y-3 rounded-lg border p-2">
         <legend className="px-1 text-sm font-semibold">从线稿创建母版</legend>
         <p className="text-xs text-muted-foreground">线稿只定形体，人像只定脸和发型，服饰图只定穿搭。不需要现有母版，默认生成正面全身照片。</p>
@@ -812,8 +837,7 @@ function Studio2Page() {
           <details><summary className="text-sm">本次提示词</summary><pre className="whitespace-pre-wrap break-words text-xs">{sketchForm.candidate.sources.prompt}</pre></details>
         </div>}
       </fieldset>}
-
-    </section>
+    </details>
     <section className={panel}>
       <h2 className="font-semibold">本次修改</h2>
       <p className="text-xs text-muted-foreground">只启用这张图要改的项目，其余沿用母版。</p>
@@ -858,29 +882,6 @@ function Studio2Page() {
     </section>
     <section className={panel}>
       <h2 id="studio2-request" className="scroll-mt-28 font-semibold">请求预览</h2>
-      <details className="space-y-2 rounded-lg border px-3 pb-2">
-        <summary className="min-h-11 cursor-pointer py-2.5 text-sm font-medium">
-          生成设置
-          <span className="ml-2 break-words text-xs font-normal text-muted-foreground">{[provider.name, provider.models.find(model => model.value === draft.model)?.label ?? draft.model, ...(provider.id === 'gpt' ? [draft.size, draft.quality] : [])].filter(Boolean).join(' · ')}</span>
-        </summary>
-        <fieldset disabled={busy} className="grid grid-cols-2 gap-2 text-sm">
-          <label className="grid gap-1">生图厂商<select className={field} value={provider.id}
-            onChange={e => selectProvider(e.currentTarget.value)}>
-            {ANDROID_PROVIDERS.map(option => <option key={option.id} value={option.id}>{option.name}</option>)}
-          </select></label>
-          <label className="grid gap-1">生图模型<select className={field} value={draft.model}
-            onChange={e => { updateDraft({ model: e.currentTarget.value }); setGenerationError('') }}>
-            {provider.models.map(model => <option key={model.value} value={model.value}>{model.label}</option>)}
-          </select></label>
-        </fieldset>
-        {provider.id === 'gpt' && <fieldset disabled={busy} className="grid grid-cols-2 gap-2 text-sm">
-          <legend className="text-xs text-muted-foreground">OpenAI 输出参数</legend>
-          <label>尺寸<select className={field} value={draft.size} onChange={e => updateDraft({ size: e.currentTarget.value })}>
-            {MODEL_SIZES.map(size => <option key={size}>{size}</option>)}</select></label>
-          <label>质量<select className={field} value={draft.quality} onChange={e => updateDraft({ quality: e.currentTarget.value })}>
-            {MODEL_QUALITIES.map(quality => <option key={quality}>{quality}</option>)}</select></label>
-        </fieldset>}
-      </details>
       {planned.plan ? <details>
         <summary className="cursor-pointer text-sm font-medium">查看实际发送的图片和提示词</summary>
         <div className="mt-2 grid grid-cols-3 gap-2">{planned.plan.references.map(({ image, roles }, index) =>
