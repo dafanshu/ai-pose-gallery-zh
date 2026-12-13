@@ -1,4 +1,5 @@
 import { AndroidFrontFaceResource } from '@/components/studio/AndroidFrontFaceResource'
+import { Studio4SaveResultTemplate } from '@/components/studio/Studio4SaveResultTemplate'
 import { StudioResultActions } from '@/components/studio/StudioResultActions'
 import { toast } from 'sonner'
 import { useResultsPullBack } from '@/components/studio/useResultsPullBack'
@@ -177,6 +178,7 @@ function ResultPreview({ row, count, index, onClose, onStep }: {
   const [crop, setCrop] = useState<{ key: string; index: number; url: string }>()
   const [canSplit, setCanSplit] = useState('')
   const [frontFace, setFrontFace] = useState<string>()
+  const [resultTemplate, setResultTemplate] = useState<string>()
   const angle = angled?.key === key ? angled.index : -1
   useEffect(() => {
     let active = true
@@ -235,12 +237,15 @@ function ResultPreview({ row, count, index, onClose, onStep }: {
           <Button type="button" variant="outline" size="sm" className="min-h-11" disabled={index + 1 >= count} onClick={() => onStep(1)} aria-label="下一张"><span aria-hidden>›</span></Button>
         </div>
         <div className="flex gap-1">
+          {row.source === 'studio4' && !!row.item.prompt.trim() && <Button type="button" variant="outline" size="sm" className="min-h-11"
+            onClick={() => setResultTemplate(row.item.prompt)}>存为模板</Button>}
           {view && row.source !== 'studio4' && (row.source !== 'studio3' || angle === 0) && <StudioResultActions subject={resultTitle(row)} label="更多">
             {close => <Button type="button" variant="outline" onClick={() => close(() => setFrontFace(view))}>存为正脸资源</Button>}
           </StudioResultActions>}
         <Button asChild size="sm" className="min-h-11"><Link to={goto} search={{ result: row.item.id }}>去原记录</Link></Button>
         </div>
       </div>
+      {resultTemplate !== undefined && <Studio4SaveResultTemplate prompt={resultTemplate} onClose={() => setResultTemplate(undefined)} />}
       {frontFace && <AndroidFrontFaceResource url={frontFace} onClose={() => setFrontFace(undefined)} onSaved={() => {
         setFrontFace(undefined)
         toast.success('已保存到「人像图库 → 我的素材」')

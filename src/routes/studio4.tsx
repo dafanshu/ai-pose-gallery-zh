@@ -3,6 +3,9 @@ import { useEffect, useRef, useState } from 'react'
 import { AndroidImageOptions, AndroidImageViewer, AndroidSaveImage } from '@/components/studio/AndroidStudioUi'
 import { AndroidDiagnosticCopy } from '@/components/studio/AndroidDiagnosticCopy'
 import { Button } from '@/components/ui/button'
+import { Studio4SaveResultTemplate } from '@/components/studio/Studio4SaveResultTemplate'
+import { StudioResultActions } from '@/components/studio/StudioResultActions'
+import { Studio4TemplatePicker } from '@/components/studio/Studio4TemplatePicker'
 import { ANDROID_IMAGE_MODELS, androidStudio, isAndroidStudio } from '@/lib/androidStudio'
 import { androidDiagnosticSummary } from '@/lib/androidGenerationDiagnostics'
 import { resultSearchId, revealResultCard } from '@/lib/androidResults'
@@ -21,17 +24,21 @@ const PAGE_SIZE = 8
 
 function Studio4Page() {
   const { result } = Route.useSearch()
+  const [templatesOpen, setTemplatesOpen] = useState(false)
   const [draft, setDraft] = useState(() => readStudio4Draft(localStorage))
   const [history, setHistory] = useState<Studio4History[]>()
   const [readError, setReadError] = useState(false)
   const [limit, setLimit] = useState(PAGE_SIZE)
   const [selected, setSelected] = useState<string>()
+  const [resultTemplate, setResultTemplate] = useState<string>()
   const [revealId, setRevealId] = useState<string>()
   const [unsaved, setUnsaved] = useState<{ item: Studio4History; dataUrl: string }>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [diagnostics, setDiagnostics] = useState('')
   const pending = useRef(false)
+  const templateApplied = useRef(false)
+  const templateButton = useRef<HTMLButtonElement>(null)
   const textarea = useRef<HTMLTextAreaElement>(null)
   const attempted = useRef<string>(undefined)
 
@@ -120,8 +127,12 @@ function Studio4Page() {
     <section className="min-w-0 space-y-3 rounded-xl border bg-card p-3" aria-labelledby="studio4-prompt-label">
       <div className="flex items-center justify-between gap-2">
         <label id="studio4-prompt-label" htmlFor="studio4-prompt" className="text-sm font-semibold">提示词</label>
-        <Button type="button" variant="outline" size="sm" className="min-h-11" disabled={!draft.prompt || busy}
-          onClick={() => { update({ prompt: '' }); textarea.current?.focus() }}>清空</Button>
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button ref={templateButton} type="button" variant="outline" size="sm" className="min-h-11" disabled={busy}
+            onClick={() => setTemplatesOpen(true)}>生图模板</Button>
+          <Button type="button" variant="outline" size="sm" className="min-h-11" disabled={!draft.prompt || busy}
+            onClick={() => { update({ prompt: '' }); textarea.current?.focus() }}>清空</Button>
+        </div>
       </div>
       <textarea id="studio4-prompt" ref={textarea} value={draft.prompt} onChange={event => update({ prompt: event.target.value })}
         disabled={busy} maxLength={STUDIO4_PROMPT_LIMIT} rows={6}
@@ -164,18 +175,35 @@ function Studio4Page() {
         <p className="text-xs text-muted-foreground">{new Date(item.createdAt).toLocaleString()} · {item.model}</p>
         <div className="flex flex-wrap gap-2">
           <Button type="button" variant="outline" onClick={() => setSelected(item.id)}>预览图片</Button>
-          <Button type="button" variant="outline" onClick={() => void copy(item.prompt)}>复制提示词</Button>
           <Button type="button" variant="outline" disabled={busy} onClick={() => reuse(item)}>再次使用</Button>
+          <StudioResultActions subject={studio4Title(item)}>
+            {close => <>
+              <Button type="button" variant="outline" onClick={() => close(() => void copy(item.prompt))}>复制提示词</Button>
+              {!!item.prompt.trim() && <Button type="button" variant="outline" onClick={() => close(() => setResultTemplate(item.prompt))}>存为模板</Button>}
+            </>}
+          </StudioResultActions>
         </div>
         <details className="text-sm"><summary className="min-h-8 cursor-pointer">查看完整提示词</summary><p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{item.prompt}</p></details>
       </article>)}
       {rows.length > limit && <Button type="button" variant="outline" onClick={() => setLimit(n => n + PAGE_SIZE)}>加载更多</Button>}
     </section>
+    {templatesOpen && <Studio4TemplatePicker currentPrompt={draft.prompt} onClose={() => setTemplatesOpen(false)}
+      onApply={prompt => {
+        update({ prompt })
+        templateApplied.current = true
+      }} onRestoreFocus={() => {
+        if (templateApplied.current) { templateApplied.current = false; textarea.current?.focus() }
+        else templateButton.current?.focus()
+      }} />}
+    {resultTemplate !== undefined && <Studio4SaveResultTemplate prompt={resultTemplate} onClose={() => setResultTemplate(undefined)} />}
     {current && <AndroidImageViewer open imageUrl={preview ?? ''} onOpenChange={open => { if (!open) setSelected(undefined) }}
       albumKey={'studio4:' + current.id} loadStatus={preview === undefined ? '正在读取本机图片…' : !preview ? '本机原图不可用' : undefined}
       sequence={{ index, count: rows.length, onStep: direction => setSelected(rows[index + direction]?.id),
         onCopy: () => void copy(current.prompt), label: studio4Title(current) }}
-      primaryAction={<Button type="button" variant="outline" disabled={busy} onClick={() => reuse(current)}>再次使用</Button>} />}
+      primaryAction={<>
+        <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => reuse(current)}>再次使用</Button>
+        {!!current.prompt.trim() && <Button type="button" variant="outline" size="sm" onClick={() => setResultTemplate(current.prompt)}>存为模板</Button>}
+      </>} />}
   </>
 }
 

@@ -71,6 +71,7 @@ interface RoleStudioBridge extends AndroidGalleryBridge, AndroidBackupBridge, Ga
   remoteBackupConfigure(input: { origin: string; token: string; enabled: boolean; allowPlainHttp: boolean }): Promise<RemoteBackupStatus>
   remoteBackupClear(): Promise<RemoteBackupStatus>
   remoteBackupRequest(input: RemoteBackupRequest): Promise<BackupReply>
+  openOfficialImageTemplates(): Promise<void>
   openCaptionWorkbench(input: { images: ReturnType<typeof captionIndex>; selectedId?: string }): Promise<void>
   provideCaptionImage(input: { token: string; dataUrl?: string }): Promise<void>
   addListener(event: 'captionImageRequested', listener: (event: { token: string; id: string; version: string; purpose: 'preview' | 'analysis' | 'export' }) => void): Promise<{ remove(): Promise<void> }>
@@ -104,6 +105,7 @@ export const androidStudio: RoleStudioBridge = {
   remoteBackupConfigure: async input => bridge().remoteBackupConfigure(input),
   remoteBackupClear: async () => bridge().remoteBackupClear(),
   remoteBackupRequest: async input => bridge().remoteBackupRequest(input),
+  openOfficialImageTemplates: async () => bridge().openOfficialImageTemplates(),
   openCaptionWorkbench: async input => bridge().openCaptionWorkbench(input),
   provideCaptionImage: async input => bridge().provideCaptionImage(input),
   addListener: async (event, listener) => bridge().addListener(event, listener),

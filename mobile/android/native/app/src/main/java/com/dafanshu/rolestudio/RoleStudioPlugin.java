@@ -5,6 +5,7 @@ import android.content.ClipDescription;
 import android.content.ClipboardManager;
 import android.content.Intent;
 import android.graphics.BitmapFactory;
+import android.net.Uri;
 import android.provider.DocumentsContract;
 import androidx.activity.result.ActivityResult;
 import com.getcapacitor.JSObject;
@@ -41,6 +42,21 @@ public final class RoleStudioPlugin extends Plugin {
         IO.execute(() -> {
             try { call.resolve(FrontFaceCrop.detect(StudioImages.reference(image))); }
             catch (Exception failure) { call.resolve(new JSObject().put("status", "uncertain")); }
+        });
+    }
+
+    @PluginMethod public void openOfficialImageTemplates(PluginCall call) {
+        Activity activity = getActivity();
+        activity.runOnUiThread(() -> {
+            try {
+                // Only the public landing page; never forward a prompt, history, or API key.
+                var intent = new Intent(Intent.ACTION_VIEW, Uri.parse("https://chatgpt.com/images/"));
+                intent.addCategory(Intent.CATEGORY_BROWSABLE);
+                activity.startActivity(intent);
+                call.resolve();
+            } catch (android.content.ActivityNotFoundException | SecurityException failure) {
+                call.reject("暂时无法打开网页，请在浏览器访问 chatgpt.com/images/。", "OFFICIAL_IMAGES_UNAVAILABLE");
+            }
         });
     }
 

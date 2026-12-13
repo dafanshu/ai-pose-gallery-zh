@@ -28,3 +28,29 @@ test('Studio 4 rejects empty and excessive prompts but keeps an independent edit
   assert.equal(readStudio4Draft(storage).prompt, '')
   assert.equal(data.get('studio1'), '其他合成台的草稿')
 })
+
+test('every Studio 4 template is a distinct editable text-only prompt', async () => {
+  const { STUDIO4_TEMPLATES } = await import('../src/lib/studio4Templates.ts')
+  assert.equal(new Set(STUDIO4_TEMPLATES.map(row => row.id)).size, STUDIO4_TEMPLATES.length)
+  assert.ok(STUDIO4_TEMPLATES.length >= 6)
+  for (const { prompt } of STUDIO4_TEMPLATES) {
+    const request = planStudio4({ ...studio4DefaultDraft, prompt })
+    assert.equal(request.prompt, prompt)
+    assert.deepEqual(request.images, [])
+  }
+})
+
+test('custom templates preserve exact text and retain identity when edited', async () => {
+  const { makeStudio4UserTemplate, STUDIO4_EXTRA_TEMPLATES } = await import('../src/lib/studio4Templates.ts')
+  const item = makeStudio4UserTemplate(' 我的壁纸 ', '  留白\n保留文字格式  ')
+  assert.equal(item.name, '我的壁纸')
+  assert.equal(item.prompt, '  留白\n保留文字格式  ')
+  const edit = makeStudio4UserTemplate('改名', '改过的描述', item)
+  assert.equal(edit.id, item.id)
+  assert.notEqual(makeStudio4UserTemplate('其他', '光线').id, item.id)
+  assert.throws(() => makeStudio4UserTemplate(' ', 'x'), /模板名称/)
+  assert.throws(() => makeStudio4UserTemplate('abc', ' \n '), /提示词/)
+  assert.throws(() => makeStudio4UserTemplate('abc', '字'.repeat(32001)), /提示词/)
+  assert.ok(STUDIO4_EXTRA_TEMPLATES.some(row => row.id === 'wallpaper'))
+  for (const { prompt } of STUDIO4_EXTRA_TEMPLATES) assert.deepEqual(planStudio4({ ...studio4DefaultDraft, prompt }).images, [])
+})
