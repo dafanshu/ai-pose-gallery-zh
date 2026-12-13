@@ -21,6 +21,7 @@ import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as StudioRouteImport } from './routes/studio'
 import { Route as Studio2RouteImport } from './routes/studio2'
 import { Route as Studio3RouteImport } from './routes/studio3'
+import { Route as Studio4RouteImport } from './routes/studio4'
 import { Route as WorkspaceHomeRouteImport } from './routes/workspace-home'
 
 const IndexRoute = IndexRouteImport.update({
@@ -83,6 +84,11 @@ const Studio3Route = Studio3RouteImport.update({
   path: '/studio3',
   getParentRoute: () => rootRouteImport,
 } as any)
+const Studio4Route = Studio4RouteImport.update({
+  id: '/studio4',
+  path: '/studio4',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const WorkspaceHomeRoute = WorkspaceHomeRouteImport.update({
   id: '/workspace-home',
   path: '/workspace-home',
@@ -102,6 +108,7 @@ export interface FileRoutesByFullPath {
   '/studio': typeof StudioRoute
   '/studio2': typeof Studio2Route
   '/studio3': typeof Studio3Route
+  '/studio4': typeof Studio4Route
   '/workspace-home': typeof WorkspaceHomeRoute
 }
 export interface FileRoutesByTo {
@@ -117,6 +124,7 @@ export interface FileRoutesByTo {
   '/studio': typeof StudioRoute
   '/studio2': typeof Studio2Route
   '/studio3': typeof Studio3Route
+  '/studio4': typeof Studio4Route
   '/workspace-home': typeof WorkspaceHomeRoute
 }
 export interface FileRoutesById {
@@ -133,6 +141,7 @@ export interface FileRoutesById {
   '/studio': typeof StudioRoute
   '/studio2': typeof Studio2Route
   '/studio3': typeof Studio3Route
+  '/studio4': typeof Studio4Route
   '/workspace-home': typeof WorkspaceHomeRoute
 }
 export interface FileRouteTypes {
@@ -150,6 +159,7 @@ export interface FileRouteTypes {
     | '/studio'
     | '/studio2'
     | '/studio3'
+    | '/studio4'
     | '/workspace-home'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -165,6 +175,7 @@ export interface FileRouteTypes {
     | '/studio'
     | '/studio2'
     | '/studio3'
+    | '/studio4'
     | '/workspace-home'
   id:
     | '__root__'
@@ -180,6 +191,7 @@ export interface FileRouteTypes {
     | '/studio'
     | '/studio2'
     | '/studio3'
+    | '/studio4'
     | '/workspace-home'
   fileRoutesById: FileRoutesById
 }
@@ -196,6 +208,7 @@ export interface RootRouteChildren {
   StudioRoute: typeof StudioRoute
   Studio2Route: typeof Studio2Route
   Studio3Route: typeof Studio3Route
+  Studio4Route: typeof Studio4Route
   WorkspaceHomeRoute: typeof WorkspaceHomeRoute
 }
 
@@ -285,6 +298,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof Studio3RouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/studio4': {
+      id: '/studio4'
+      path: '/studio4'
+      fullPath: '/studio4'
+      preLoaderRoute: typeof Studio4RouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/workspace-home': {
       id: '/workspace-home'
       path: '/workspace-home'
@@ -308,6 +328,7 @@ const rootRouteChildren: RootRouteChildren = {
   StudioRoute: StudioRoute,
   Studio2Route: Studio2Route,
   Studio3Route: Studio3Route,
+  Studio4Route: Studio4Route,
   WorkspaceHomeRoute: WorkspaceHomeRoute,
 }
 export const routeTree = rootRouteImport

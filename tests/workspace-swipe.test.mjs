@@ -8,7 +8,9 @@ test('workbench swipe switches only between immediate neighbors without wrapping
   assert.equal(adjacentWorkspace('/studio3', 100), '/studio2')
   assert.equal(adjacentWorkspace('/studio2', 100), '/studio')
   assert.equal(adjacentWorkspace('/studio', 100), undefined)
-  assert.equal(adjacentWorkspace('/studio3', -100), undefined)
+  assert.equal(adjacentWorkspace('/studio3', -100), '/studio4')
+  assert.equal(adjacentWorkspace('/studio4', 100), '/studio3')
+  assert.equal(adjacentWorkspace('/studio4', -100), undefined)
   assert.equal(adjacentWorkspace('/results', 100), undefined)
 })
 

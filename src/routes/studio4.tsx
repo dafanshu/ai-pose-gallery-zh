@@ -1,0 +1,197 @@
+import { createFileRoute, Link, useBlocker } from '@tanstack/react-router'
+import { useEffect, useRef, useState } from 'react'
+import { AndroidImageOptions, AndroidImageViewer, AndroidSaveImage } from '@/components/studio/AndroidStudioUi'
+import { AndroidDiagnosticCopy } from '@/components/studio/AndroidDiagnosticCopy'
+import { Button } from '@/components/ui/button'
+import { ANDROID_IMAGE_MODELS, androidStudio, isAndroidStudio } from '@/lib/androidStudio'
+import { androidDiagnosticSummary } from '@/lib/androidGenerationDiagnostics'
+import { resultSearchId, revealResultCard } from '@/lib/androidResults'
+import { isAndroidLocalImage } from '@/lib/androidReferenceFavorites'
+import { copyStudioPrompt } from '@/lib/copyStudioPrompt'
+import { toast } from '@/lib/notifications'
+import { createStudio4Record, planStudio4, readStudio4Draft, readStudio4History, readStudio4HistoryImage,
+  saveStudio4History, STUDIO4_PROMPT_LIMIT, studio4Title, writeStudio4Draft, type Studio4Draft, type Studio4History } from '@/lib/androidStudio4'
+
+export const Route = createFileRoute('/studio4')({
+  validateSearch: (search: Record<string, unknown>): { result?: string } => ({ result: resultSearchId(search.result) }),
+  component: () => isAndroidStudio() ? <Studio4Page /> : <Link to="/studio">返回合成台</Link>,
+})
+
+const PAGE_SIZE = 8
+
+function Studio4Page() {
+  const { result } = Route.useSearch()
+  const [draft, setDraft] = useState(() => readStudio4Draft(localStorage))
+  const [history, setHistory] = useState<Studio4History[]>()
+  const [readError, setReadError] = useState(false)
+  const [limit, setLimit] = useState(PAGE_SIZE)
+  const [selected, setSelected] = useState<string>()
+  const [revealId, setRevealId] = useState<string>()
+  const [unsaved, setUnsaved] = useState<{ item: Studio4History; dataUrl: string }>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [diagnostics, setDiagnostics] = useState('')
+  const pending = useRef(false)
+  const textarea = useRef<HTMLTextAreaElement>(null)
+  const attempted = useRef<string>(undefined)
+
+  useBlocker({ shouldBlockFn: ({ current, next }) => pending.current && current.pathname !== next.pathname, enableBeforeUnload: () => pending.current })
+  useEffect(() => {
+    let live = true
+    void readStudio4History().then(rows => { if (live) setHistory(rows) },
+      () => { if (live) setReadError(true) })
+    return () => { live = false }
+  }, [])
+  useEffect(() => {
+    if (!result) { attempted.current = undefined; return }
+    if (!history || attempted.current === result) return
+    attempted.current = result
+    const index = history.findIndex(item => item.id === result)
+    if (index < 0) { toast.error('这条本机记录已不可用'); return }
+    setLimit(n => Math.max(n, index + 1))
+    setRevealId(result)
+  }, [result, history])
+
+  function update(changes: Partial<Studio4Draft>) {
+    const next = { ...draft, ...changes }
+    setDraft(next)
+    try { writeStudio4Draft(localStorage, next) }
+    catch { toast.error('未能保存输入草稿，本次仍可使用') }
+  }
+
+  async function persist(item: Studio4History, dataUrl: string) {
+    try {
+      await saveStudio4History(item, dataUrl)
+      setHistory(old => [item, ...(old ?? []).filter(row => row.id !== item.id)])
+      setUnsaved(undefined)
+    } catch {
+      setError('图片已生成，但未写入本机历史。请重试保存或先导出原图，不必重新生图。')
+    }
+  }
+
+  async function generate() {
+    if (pending.current || unsaved || !draft.prompt.trim()) return
+    pending.current = true
+    setBusy(true)
+    setError('')
+    setDiagnostics('')
+    try {
+      const request = planStudio4(draft)
+      const { dataUrl } = await androidStudio.generate(request)
+      if (!isAndroidLocalImage(dataUrl)) throw Error('未收到有效图片，未写入历史')
+      const item = createStudio4Record(request)
+      setUnsaved({ item, dataUrl })
+      await persist(item, dataUrl)
+      setSelected(item.id)
+    } catch (failure) {
+      const message = (failure as { message?: unknown })?.message
+      setError(typeof message === 'string' ? message : '生成失败，未自动重试。')
+      setDiagnostics(androidDiagnosticSummary(failure))
+    } finally {
+      pending.current = false
+      setBusy(false)
+    }
+  }
+
+  async function retrySave() {
+    if (!unsaved || pending.current) return
+    pending.current = true
+    setBusy(true)
+    setError('')
+    try { await persist(unsaved.item, unsaved.dataUrl) }
+    finally { pending.current = false; setBusy(false) }
+  }
+
+  function reuse(item: Studio4History) {
+    update({ prompt: item.prompt })
+    setSelected(undefined)
+    requestAnimationFrame(() => textarea.current?.focus())
+  }
+
+  const rows = unsaved ? [unsaved.item, ...(history ?? [])] : history ?? []
+  const index = rows.findIndex(row => row.id === selected)
+  const current = rows[index]
+  const preview = useStudio4Image(current?.id, unsaved?.item.id === current?.id ? unsaved?.dataUrl : undefined)
+  return <>
+    <header>
+      <h1 className="text-xl font-semibold">合成台 4 · 通用文生图</h1>
+      <p className="mt-1 text-sm text-muted-foreground">只发送你输入的文字，不发送参考图，也不添加人物模板。</p>
+    </header>
+    <section className="min-w-0 space-y-3 rounded-xl border bg-card p-3" aria-labelledby="studio4-prompt-label">
+      <div className="flex items-center justify-between gap-2">
+        <label id="studio4-prompt-label" htmlFor="studio4-prompt" className="text-sm font-semibold">提示词</label>
+        <Button type="button" variant="outline" size="sm" className="min-h-11" disabled={!draft.prompt || busy}
+          onClick={() => { update({ prompt: '' }); textarea.current?.focus() }}>清空</Button>
+      </div>
+      <textarea id="studio4-prompt" ref={textarea} value={draft.prompt} onChange={event => update({ prompt: event.target.value })}
+        disabled={busy} maxLength={STUDIO4_PROMPT_LIMIT} rows={6}
+        placeholder="例如：雨后山城的清晨，雾从石阶间升起，横版风景插画"
+        className="block min-h-36 w-full min-w-0 resize-y rounded-md border bg-background p-3 text-base" />
+      <details className="rounded-lg border p-2">
+        <summary className="flex min-h-10 cursor-pointer flex-wrap items-center justify-between gap-1 text-sm">
+          <span className="font-medium">生成设置</span>
+          <span className="text-muted-foreground">{ANDROID_IMAGE_MODELS.find(row => row.value === draft.model)?.label}</span>
+        </summary>
+        <div className="space-y-2 pt-2">
+          <p className="text-xs text-muted-foreground">使用设置中配置的 OpenAI API Key。</p>
+          <label className="block text-sm">生图模型<select className="mt-1 block min-h-11 w-full rounded-md border bg-background px-2"
+            value={draft.model} disabled={busy} onChange={event => update({ model: event.target.value })}>
+            {ANDROID_IMAGE_MODELS.map(model => <option key={model.value} value={model.value}>{model.label}</option>)}
+          </select></label>
+          <fieldset disabled={busy} className="min-w-0 space-y-2">
+            <AndroidImageOptions params={draft} onChange={({ size, quality }) => update({ size: size ?? draft.size, quality: quality ?? draft.quality })} />
+          </fieldset>
+        </div>
+      </details>
+      <Button type="button" className="min-h-11 w-full" onClick={() => void generate()} disabled={busy || !!unsaved || !draft.prompt.trim()}>
+        {busy ? '处理中…' : '生成图片'}
+      </Button>
+      {error && <p role="alert" className="break-words text-sm text-destructive">{error}</p>}
+      {diagnostics && <AndroidDiagnosticCopy text={diagnostics} />}
+      {unsaved && <div className="flex flex-wrap gap-2">
+        <Button type="button" variant="outline" onClick={() => void retrySave()} disabled={busy}>重试保存到历史</Button>
+        <AndroidSaveImage dataUrl={unsaved.dataUrl} name={'studio4-' + unsaved.item.id + '.png'} />
+      </div>}
+    </section>
+    <section className="min-w-0 space-y-2" aria-labelledby="studio4-history">
+      <h2 id="studio4-history" className="text-base font-semibold">生成历史</h2>
+      {readError && <p role="alert" className="text-sm">未能读取已有历史。请重新打开合成台 4 后重试。</p>}
+      {!readError && !history && <p role="status" className="text-sm">正在读取本机历史…</p>}
+      {history && !rows.length && <p className="text-sm text-muted-foreground">还没有生成结果。</p>}
+      {rows.slice(0, limit).map(item => <article key={item.id} tabIndex={-1}
+        ref={item.id === revealId ? revealResultCard : undefined} className="min-w-0 scroll-mt-16 space-y-2 rounded-xl border bg-card p-3">
+        <h3 className="truncate text-sm font-medium">{studio4Title(item)}</h3>
+        <p className="text-xs text-muted-foreground">{new Date(item.createdAt).toLocaleString()} · {item.model}</p>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="outline" onClick={() => setSelected(item.id)}>预览图片</Button>
+          <Button type="button" variant="outline" onClick={() => void copy(item.prompt)}>复制提示词</Button>
+          <Button type="button" variant="outline" disabled={busy} onClick={() => reuse(item)}>再次使用</Button>
+        </div>
+        <details className="text-sm"><summary className="min-h-8 cursor-pointer">查看完整提示词</summary><p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{item.prompt}</p></details>
+      </article>)}
+      {rows.length > limit && <Button type="button" variant="outline" onClick={() => setLimit(n => n + PAGE_SIZE)}>加载更多</Button>}
+    </section>
+    {current && <AndroidImageViewer open imageUrl={preview ?? ''} onOpenChange={open => { if (!open) setSelected(undefined) }}
+      albumKey={'studio4:' + current.id} loadStatus={preview === undefined ? '正在读取本机图片…' : !preview ? '本机原图不可用' : undefined}
+      sequence={{ index, count: rows.length, onStep: direction => setSelected(rows[index + direction]?.id),
+        onCopy: () => void copy(current.prompt), label: studio4Title(current) }}
+      primaryAction={<Button type="button" variant="outline" disabled={busy} onClick={() => reuse(current)}>再次使用</Button>} />}
+  </>
+}
+
+async function copy(prompt: string) {
+  try { await copyStudioPrompt(prompt); toast.success('已复制提示词') }
+  catch { toast.error('复制失败，可以展开完整提示词手动复制') }
+}
+
+function useStudio4Image(id?: string, unsaved?: string) {
+  const [loaded, setLoaded] = useState<{ id: string; url: string }>()
+  useEffect(() => {
+    if (!id || unsaved) return
+    let live = true
+    void readStudio4HistoryImage(id).then(url => { if (live) setLoaded({ id, url: isAndroidLocalImage(url) ? url : '' }) },
+      () => { if (live) setLoaded({ id, url: '' }) })
+    return () => { live = false }
+  }, [id, unsaved])
+  return unsaved ?? (loaded?.id === id ? loaded?.url : undefined)
+}

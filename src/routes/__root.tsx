@@ -26,10 +26,10 @@ function AndroidTopBar() {
   const active = { className: 'bg-primary/10 font-semibold text-primary' }
   return <header className="sticky top-0 z-40 border-b bg-background/95 px-2 py-1 backdrop-blur sm:px-4">
     <nav aria-label="主要页面" className="mx-auto flex max-w-5xl min-w-0 items-center gap-1">
-      <span className="mr-0.5 shrink-0 whitespace-nowrap text-sm font-semibold sm:mr-2">合成台</span>
+      <span className="mr-0.5 hidden shrink-0 whitespace-nowrap text-sm font-semibold min-[360px]:inline sm:mr-2">合成台</span>
       {ANDROID_WORKSPACES.map(({ to, number, name }) => <Link key={to} to={to} aria-label={`合成台 ${number}：${name}`}
-        className={action + ' sm:px-3'} activeOptions={{ exact: true, includeSearch: false }} activeProps={active}>
-        <span className="sm:hidden">{number}</span><span className="hidden sm:inline">{name}</span>
+        className={action + ' lg:px-3'} activeOptions={{ exact: true, includeSearch: false }} activeProps={active}>
+        <span className="lg:hidden">{number}</span><span className="hidden lg:inline">{name}</span>
       </Link>)}
       <Link to="/results" className={action + ' ml-auto px-2'} activeProps={active}>成果</Link>
       <DropdownMenu>

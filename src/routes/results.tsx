@@ -12,6 +12,7 @@ import { ZoomViewport } from '@/components/common/ZoomViewport'
 import { isAndroidStudio } from '@/lib/androidStudio'
 import { readStudio2, readStudio2Image, stageStudio2Image, type Studio2History } from '@/lib/androidFixedCharacter'
 import { readStudio3History, readStudio3HistoryImage, type Studio3History } from '@/lib/androidStudio3'
+import { readStudio4History, readStudio4HistoryImage, type Studio4History } from '@/lib/androidStudio4'
 import { isAndroidLocalImage } from '@/lib/androidReferenceFavorites'
 import { archivePanelBounds, ARCHIVE_ANGLES } from '@/lib/androidCharacterArchive'
 import { listAndroidResults, RESULT_SOURCE_LABEL, RESULT_SOURCES, resultKey, resultTitle, type ResultRow, type ResultSource } from '@/lib/androidResults'
@@ -24,7 +25,7 @@ export const Route = createFileRoute('/results')({
 
 const PAGE_SIZE = 12
 type Filter = 'all' | ResultSource
-type Sources = { fixed: Studio2History[]; views: Studio3History[]; failed: ResultSource[] }
+type Sources = { fixed: Studio2History[]; views: Studio3History[]; text: Studio4History[]; failed: ResultSource[] }
 const day = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 
 function ResultsPage() {
@@ -43,22 +44,23 @@ function ResultsPage() {
   }, [router])
   useEffect(() => {
     let live = true
-    void Promise.allSettled([readStudio2(), readStudio3History({ migrateLegacy: false })]).then(([fixed, views]) => {
+    void Promise.allSettled([readStudio2(), readStudio3History({ migrateLegacy: false }), readStudio4History()]).then(([fixed, views, text]) => {
       if (!live) return
       const readyFixed = fixed.status === 'fulfilled' && (!fixed.value || Array.isArray(fixed.value.history))
       const readyViews = views.status === 'fulfilled' && Array.isArray(views.value)
       setMore({
         fixed: readyFixed && fixed.status === 'fulfilled' ? fixed.value?.history ?? [] : [],
         views: readyViews && views.status === 'fulfilled' ? views.value : [],
-        failed: [...(readyFixed ? [] : ['studio2'] as const), ...(readyViews ? [] : ['studio3'] as const)],
+        text: text.status === 'fulfilled' ? text.value : [],
+        failed: [...(text.status === 'fulfilled' ? [] : ['studio4'] as const), ...(readyFixed ? [] : ['studio2'] as const), ...(readyViews ? [] : ['studio3'] as const)],
       })
     })
     return () => { live = false }
   }, [revision])
-  const rows = useMemo(() => listAndroidResults(history, more?.fixed ?? [], more?.views ?? []), [history, more])
+  const rows = useMemo(() => listAndroidResults(history, more?.fixed ?? [], more?.views ?? [], more?.text ?? []), [history, more])
   const matching = useMemo(() => filter === 'all' ? rows : rows.filter(row => row.source === filter), [filter, rows])
   const counts = useMemo(() => {
-    const counts = { all: rows.length, studio: 0, studio2: 0, studio3: 0 }
+    const counts = { all: rows.length, studio: 0, studio2: 0, studio3: 0, studio4: 0 }
     rows.forEach(row => counts[row.source]++)
     return counts
   }, [rows])
@@ -133,7 +135,7 @@ function ResultTile({ row, onOpen }: { row: ResultRow; onOpen: () => void }) {
           const url = await readStudio2Image(row.item.result, true)
           if (active && isAndroidLocalImage(url)) setThumb(url)
         } else {
-          const original = await readStudio3HistoryImage(row.item.id, true)
+          const original = row.source === 'studio4' ? await readStudio4HistoryImage(row.item.id) : await readStudio3HistoryImage(row.item.id, true)
           if (!active || !isAndroidLocalImage(original)) return
           const image = await stageStudio2Image(original, true)
           if (active) setThumb(image.thumb)
@@ -179,7 +181,7 @@ function ResultPreview({ row, count, index, onClose, onStep }: {
   useEffect(() => {
     let active = true
     const load = async () => {
-      const data = row.source === 'studio' ? row.item.imageUrl : row.source === 'studio2' ? await readStudio2Image(row.item.result) : await readStudio3HistoryImage(row.item.id, true)
+      const data = row.source === 'studio' ? row.item.imageUrl : row.source === 'studio2' ? await readStudio2Image(row.item.result) : row.source === 'studio4' ? await readStudio4HistoryImage(row.item.id) : await readStudio3HistoryImage(row.item.id, true)
       return isAndroidLocalImage(data) ? data : ''
     }
     void load().then(url => { if (active) setLoaded({ key, url }) }, () => { if (active) setLoaded({ key, url: '' }) })
@@ -208,7 +210,7 @@ function ResultPreview({ row, count, index, onClose, onStep }: {
     return () => { active = false }
   }, [isTurnaround, original, key, angle])
   const view = angle === -1 ? original : crop?.key === key && crop.index === angle ? crop.url : undefined
-  const goto = row.source === 'studio' ? '/studio' : row.source === 'studio2' ? '/studio2' : '/studio3'
+  const goto = row.source === 'studio' ? '/studio' : row.source === 'studio2' ? '/studio2' : row.source === 'studio3' ? '/studio3' : '/studio4'
 
   return <Dialog open onOpenChange={open => { if (!open) onClose() }}>
     <DialogContent className="flex h-[88dvh] w-[94vw] flex-col gap-2 p-3 sm:max-w-4xl">
@@ -233,7 +235,7 @@ function ResultPreview({ row, count, index, onClose, onStep }: {
           <Button type="button" variant="outline" size="sm" className="min-h-11" disabled={index + 1 >= count} onClick={() => onStep(1)} aria-label="下一张"><span aria-hidden>›</span></Button>
         </div>
         <div className="flex gap-1">
-          {view && (row.source !== 'studio3' || angle === 0) && <StudioResultActions subject={resultTitle(row)} label="更多">
+          {view && row.source !== 'studio4' && (row.source !== 'studio3' || angle === 0) && <StudioResultActions subject={resultTitle(row)} label="更多">
             {close => <Button type="button" variant="outline" onClick={() => close(() => setFrontFace(view))}>存为正脸资源</Button>}
           </StudioResultActions>}
         <Button asChild size="sm" className="min-h-11"><Link to={goto} search={{ result: row.item.id }}>去原记录</Link></Button>

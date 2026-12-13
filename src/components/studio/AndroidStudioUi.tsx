@@ -122,7 +122,7 @@ export function AndroidReferenceSlots({ recipe, busy, count, limit, onPick, onHi
   </div>
 }
 
-export function AndroidImageOptions({ params, onChange }: { params: GptParams; onChange: (value: Partial<GptParams>) => void }) {
+export function AndroidImageOptions({ params, onChange }: { params: Pick<GptParams, 'size' | 'quality'>; onChange: (value: Partial<GptParams>) => void }) {
   return <>
     <Field label="输出尺寸">
       <Select value={params.size} onValueChange={value => onChange({ size: value as GptParams['size'] })}>
