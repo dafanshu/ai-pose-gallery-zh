@@ -25,6 +25,7 @@ export function Studio4TemplatePicker({ currentPrompt, onClose, onApply, onResto
   const [readError, setReadError] = useState(false)
   const [error, setError] = useState('')
   const pending = useRef(false)
+  const promptEditor = useRef<HTMLTextAreaElement>(null)
   const previewPanel = useRef<HTMLDivElement>(null)
   const selected = rows?.find(row => row.id === preview?.id)
   useEffect(() => {
@@ -119,10 +120,17 @@ export function Studio4TemplatePicker({ currentPrompt, onClose, onApply, onResto
             <input value={editor.name} maxLength={STUDIO4_TEMPLATE_NAME_LIMIT} disabled={busy}
               onChange={event => setEditor({ ...editor, name: event.target.value })} className="mt-1 block min-h-11 w-full rounded-md border bg-background px-2 text-base" />
           </label>
-          <label className="block text-sm">模板提示词
-            <textarea rows={5} value={editor.prompt} maxLength={STUDIO4_PROMPT_LIMIT} disabled={busy}
-              onChange={event => setEditor({ ...editor, prompt: event.target.value })} className="mt-1 block w-full min-w-0 rounded-md border bg-background p-2 text-base" />
-          </label>
+          <div className="flex items-center justify-between gap-2">
+            <label htmlFor="studio4-template-prompt" className="text-sm">模板提示词</label>
+            <Button type="button" variant="outline" size="sm" className="min-h-11" disabled={busy || !editor.prompt}
+              onClick={() => {
+                setEditor({ ...editor, prompt: '' })
+                promptEditor.current?.focus()
+              }}>清空</Button>
+          </div>
+          <textarea id="studio4-template-prompt" ref={promptEditor} rows={5} value={editor.prompt}
+            maxLength={STUDIO4_PROMPT_LIMIT} disabled={busy} onChange={event => setEditor({ ...editor, prompt: event.target.value })}
+            className="block w-full min-w-0 rounded-md border bg-background p-2 text-base" />
           <div className="flex flex-wrap gap-2">
             <Button type="submit" disabled={busy || !editor.name.trim() || !editor.prompt.trim()}>保存模板</Button>
             <Button type="button" variant="outline" disabled={busy} onClick={() => { setEditor(undefined); setError('') }}>取消编辑</Button>

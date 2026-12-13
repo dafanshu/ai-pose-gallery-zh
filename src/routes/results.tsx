@@ -1,5 +1,4 @@
 import { AndroidFrontFaceResource } from '@/components/studio/AndroidFrontFaceResource'
-import { Studio4SaveResultTemplate } from '@/components/studio/Studio4SaveResultTemplate'
 import { StudioResultActions } from '@/components/studio/StudioResultActions'
 import { toast } from 'sonner'
 import { useResultsPullBack } from '@/components/studio/useResultsPullBack'
@@ -178,7 +177,6 @@ function ResultPreview({ row, count, index, onClose, onStep }: {
   const [crop, setCrop] = useState<{ key: string; index: number; url: string }>()
   const [canSplit, setCanSplit] = useState('')
   const [frontFace, setFrontFace] = useState<string>()
-  const [resultTemplate, setResultTemplate] = useState<string>()
   const angle = angled?.key === key ? angled.index : -1
   useEffect(() => {
     let active = true
@@ -217,8 +215,8 @@ function ResultPreview({ row, count, index, onClose, onStep }: {
   return <Dialog open onOpenChange={open => { if (!open) onClose() }}>
     <DialogContent className="flex h-[88dvh] w-[94vw] flex-col gap-2 p-3 sm:max-w-4xl">
       <div className="min-w-0 pr-9">
-        <DialogTitle className="truncate">{resultTitle(row)}</DialogTitle>
-        <DialogDescription>{RESULT_SOURCE_LABEL[row.source]} · {index + 1} / {count}</DialogDescription>
+        <DialogTitle className="truncate">{row.source === 'studio4' ? '图片预览' : resultTitle(row)}</DialogTitle>
+        <DialogDescription>{RESULT_SOURCE_LABEL[row.source]}{row.source !== 'studio4' && ` · ${index + 1} / ${count}`}</DialogDescription>
       </div>
       {isTurnaround && original && canSplit === key && <div className="flex shrink-0 flex-wrap gap-1" role="group" aria-label="选择预览视角">
         {['整张', ...ARCHIVE_ANGLES.map(view => view.label)].map((label, i) => <Button key={label} size="sm"
@@ -232,20 +230,17 @@ function ResultPreview({ row, count, index, onClose, onStep }: {
         </p>}
       {isTurnaround && canSplit === key && <p className="text-xs text-muted-foreground">单视角按三格切分，仅预览，不保存为参考图。</p>}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-1">
-        <div className="flex gap-1">
+        {row.source !== 'studio4' && <div className="flex gap-1">
           <Button type="button" variant="outline" size="sm" className="min-h-11" disabled={index <= 0} onClick={() => onStep(-1)} aria-label="上一张"><span aria-hidden>‹</span></Button>
           <Button type="button" variant="outline" size="sm" className="min-h-11" disabled={index + 1 >= count} onClick={() => onStep(1)} aria-label="下一张"><span aria-hidden>›</span></Button>
-        </div>
-        <div className="flex gap-1">
-          {row.source === 'studio4' && !!row.item.prompt.trim() && <Button type="button" variant="outline" size="sm" className="min-h-11"
-            onClick={() => setResultTemplate(row.item.prompt)}>存为模板</Button>}
+        </div>}
+        <div className="ml-auto flex gap-1">
           {view && row.source !== 'studio4' && (row.source !== 'studio3' || angle === 0) && <StudioResultActions subject={resultTitle(row)} label="更多">
             {close => <Button type="button" variant="outline" onClick={() => close(() => setFrontFace(view))}>存为正脸资源</Button>}
           </StudioResultActions>}
         <Button asChild size="sm" className="min-h-11"><Link to={goto} search={{ result: row.item.id }}>去原记录</Link></Button>
         </div>
       </div>
-      {resultTemplate !== undefined && <Studio4SaveResultTemplate prompt={resultTemplate} onClose={() => setResultTemplate(undefined)} />}
       {frontFace && <AndroidFrontFaceResource url={frontFace} onClose={() => setFrontFace(undefined)} onSaved={() => {
         setFrontFace(undefined)
         toast.success('已保存到「人像图库 → 我的素材」')

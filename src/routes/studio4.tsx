@@ -133,8 +133,7 @@ function Studio4Page() {
   }
 
   const rows = unsaved ? [unsaved.item, ...(history ?? [])] : history ?? []
-  const index = rows.findIndex(row => row.id === selected)
-  const current = rows[index]
+  const current = rows.find(row => row.id === selected)
   const preview = useStudio4Image(current?.id, unsaved?.item.id === current?.id ? unsaved?.dataUrl : undefined)
   return <>
     <header>
@@ -178,9 +177,6 @@ function Studio4Page() {
           </fieldset>
         </div>
       </details>
-      <Button type="button" className="min-h-11 w-full" onClick={() => void generate()} disabled={busy || !!unsaved || !attachments || !draft.prompt.trim()}>
-        {busy ? '处理中…' : '生成图片'}
-      </Button>
       {error && <p role="alert" className="break-words text-sm text-destructive">{error}</p>}
       {diagnostics && <AndroidDiagnosticCopy text={diagnostics} />}
       {unsaved && <div className="flex flex-wrap gap-2">
@@ -188,7 +184,7 @@ function Studio4Page() {
         <AndroidSaveImage dataUrl={unsaved.dataUrl} name={'studio4-' + unsaved.item.id + '.png'} />
       </div>}
     </section>
-    <section className="min-w-0 space-y-2" aria-labelledby="studio4-history">
+    <section className="min-w-0 space-y-2 pb-16" aria-labelledby="studio4-history">
       <h2 id="studio4-history" className="text-base font-semibold">生成历史</h2>
       {readError && <p role="alert" className="text-sm">未能读取已有历史。请重新打开合成台 4 后重试。</p>}
       {!readError && !history && <p role="status" className="text-sm">正在读取本机历史…</p>}
@@ -211,6 +207,13 @@ function Studio4Page() {
       </article>)}
       {rows.length > limit && <Button type="button" variant="outline" onClick={() => setLimit(n => n + PAGE_SIZE)}>加载更多</Button>}
     </section>
+    <section aria-label="生成操作" className="fixed inset-x-0 bottom-0 z-20 border-t bg-background pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_14px_-8px_rgba(0,0,0,0.4)] [html[data-role-studio-ime=true]_&]:invisible">
+      <div className="mx-auto max-w-5xl px-4">
+        <Button type="button" className="min-h-11 w-full" onClick={() => void generate()} disabled={busy || !!unsaved || !attachments || !draft.prompt.trim()}>
+          {busy ? '处理中…' : '生成图片'}
+        </Button>
+      </div>
+    </section>
     {templatesOpen && <Studio4TemplatePicker currentPrompt={draft.prompt} onClose={() => setTemplatesOpen(false)}
       onApply={prompt => {
         update({ prompt })
@@ -221,13 +224,7 @@ function Studio4Page() {
       }} />}
     {resultTemplate !== undefined && <Studio4SaveResultTemplate prompt={resultTemplate} onClose={() => setResultTemplate(undefined)} />}
     {current && <AndroidImageViewer open imageUrl={preview ?? ''} onOpenChange={open => { if (!open) setSelected(undefined) }}
-      albumKey={'studio4:' + current.id} loadStatus={preview === undefined ? '正在读取本机图片…' : !preview ? '本机原图不可用' : undefined}
-      sequence={{ index, count: rows.length, onStep: direction => setSelected(rows[index + direction]?.id),
-        onCopy: () => void copy(current.prompt), label: studio4Title(current) }}
-      primaryAction={<>
-        <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => reuse(current)}>再次使用</Button>
-        {!!current.prompt.trim() && <Button type="button" variant="outline" size="sm" onClick={() => setResultTemplate(current.prompt)}>存为模板</Button>}
-      </>} />}
+      albumKey={'studio4:' + current.id} loadStatus={preview === undefined ? '正在读取本机图片…' : !preview ? '本机原图不可用' : undefined} />}
   </>
 }
 

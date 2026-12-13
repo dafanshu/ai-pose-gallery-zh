@@ -5,6 +5,8 @@ import android.os.Bundle;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebViewClient;
 import com.getcapacitor.Plugin;
@@ -38,6 +40,22 @@ public final class MainActivity extends BridgeActivity {
     @Override protected void load() {
         super.load();
         WebView web = getBridge().getWebView();
+        // Observe the native IME without replacing Capacitor's inset handling.
+        // Only Studio 4 reads this attribute; the focused field can still scroll above the keyboard.
+        web.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
+            private boolean wasVisible;
+            @Override public boolean onPreDraw() {
+                var insets = ViewCompat.getRootWindowInsets(web);
+                if (insets != null) {
+                    boolean visible = insets.isVisible(WindowInsetsCompat.Type.ime());
+                    if (wasVisible != visible) {
+                        wasVisible = visible;
+                        web.evaluateJavascript("document.documentElement?.setAttribute('data-role-studio-ime','" + visible + "')", null);
+                    }
+                }
+                return true;
+            }
+        });
         WebView.setWebContentsDebuggingEnabled(false);
         web.getSettings().setAllowFileAccess(false);
         web.getSettings().setAllowContentAccess(false);
