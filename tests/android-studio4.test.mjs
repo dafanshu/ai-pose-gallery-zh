@@ -54,3 +54,18 @@ test('custom templates preserve exact text and retain identity when edited', asy
   assert.ok(STUDIO4_EXTRA_TEMPLATES.some(row => row.id === 'wallpaper'))
   for (const { prompt } of STUDIO4_EXTRA_TEMPLATES) assert.deepEqual(planStudio4({ ...studio4DefaultDraft, prompt }).images, [])
 })
+
+test('Studio 4 submits only the effective attachments in displayed order and keeps history text-only apart from count', () => {
+  const draft = { ...studio4DefaultDraft, prompt: '  图 1 的色调，图 2 的构图。\n保留留白。  ' }
+  const image = (type, data) => `data:image/${type};base64,${data}`
+  const first = { id: 'first', name: '本机备注不进请求', url: image('png', 'AAAA'), cropUrl: image('png', 'BBBB') }
+  const second = { id: 'second', name: '从历史选的图', url: image('jpeg', 'CCCC') }
+  const request = planStudio4(draft, [first, second])
+  assert.equal(request.prompt, draft.prompt)
+  assert.deepEqual(request.images, [first.cropUrl, second.url])
+  assert.equal(createStudio4Record(request).attachmentCount, 2)
+  assert.ok(!JSON.stringify(createStudio4Record(request)).includes('base64'))
+  assert.deepEqual(planStudio4(draft, []).images, [])
+  assert.throws(() => planStudio4(draft, [{ ...first, cropUrl: 'https://example.test/image.png' }]), /本机 PNG 或 JPEG/)
+  assert.throws(() => planStudio4(draft, Array(7).fill(second)), /附件最多 6 张/)
+})

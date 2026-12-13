@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { AndroidImageOptions, AndroidImageViewer, AndroidSaveImage } from '@/components/studio/AndroidStudioUi'
 import { AndroidDiagnosticCopy } from '@/components/studio/AndroidDiagnosticCopy'
 import { Button } from '@/components/ui/button'
+import { Studio4Attachments } from '@/components/studio/Studio4Attachments'
 import { Studio4SaveResultTemplate } from '@/components/studio/Studio4SaveResultTemplate'
 import { StudioResultActions } from '@/components/studio/StudioResultActions'
 import { Studio4TemplatePicker } from '@/components/studio/Studio4TemplatePicker'
@@ -13,7 +14,8 @@ import { isAndroidLocalImage } from '@/lib/androidReferenceFavorites'
 import { copyStudioPrompt } from '@/lib/copyStudioPrompt'
 import { toast } from '@/lib/notifications'
 import { createStudio4Record, planStudio4, readStudio4Draft, readStudio4History, readStudio4HistoryImage,
-  saveStudio4History, STUDIO4_PROMPT_LIMIT, studio4Title, writeStudio4Draft, type Studio4Draft, type Studio4History } from '@/lib/androidStudio4'
+  readStudio4Attachments, saveStudio4History, STUDIO4_PROMPT_LIMIT, studio4Title, writeStudio4Attachments, writeStudio4Draft,
+  type Studio4Attachment, type Studio4Draft, type Studio4History } from '@/lib/androidStudio4'
 
 export const Route = createFileRoute('/studio4')({
   validateSearch: (search: Record<string, unknown>): { result?: string } => ({ result: resultSearchId(search.result) }),
@@ -26,6 +28,9 @@ function Studio4Page() {
   const { result } = Route.useSearch()
   const [templatesOpen, setTemplatesOpen] = useState(false)
   const [draft, setDraft] = useState(() => readStudio4Draft(localStorage))
+  const [attachments, setAttachments] = useState<Studio4Attachment[]>()
+  const [attachmentReadError, setAttachmentReadError] = useState(false)
+  const [attachmentAttempt, setAttachmentAttempt] = useState(0)
   const [history, setHistory] = useState<Studio4History[]>()
   const [readError, setReadError] = useState(false)
   const [limit, setLimit] = useState(PAGE_SIZE)
@@ -49,6 +54,12 @@ function Studio4Page() {
       () => { if (live) setReadError(true) })
     return () => { live = false }
   }, [])
+  useEffect(() => {
+    let live = true
+    void readStudio4Attachments().then(rows => { if (live) setAttachments(rows) },
+      () => { if (live) setAttachmentReadError(true) })
+    return () => { live = false }
+  }, [attachmentAttempt])
   useEffect(() => {
     if (!result) { attempted.current = undefined; return }
     if (!history || attempted.current === result) return
@@ -76,14 +87,19 @@ function Studio4Page() {
     }
   }
 
+  function updateAttachments(items: Studio4Attachment[]) {
+    setAttachments(items)
+    void writeStudio4Attachments(items).catch(() => toast.error('附件未能保存到草稿，本次仍可使用'))
+  }
+
   async function generate() {
-    if (pending.current || unsaved || !draft.prompt.trim()) return
+    if (pending.current || unsaved || !attachments || !draft.prompt.trim()) return
     pending.current = true
     setBusy(true)
     setError('')
     setDiagnostics('')
     try {
-      const request = planStudio4(draft)
+      const request = planStudio4(draft, attachments)
       const { dataUrl } = await androidStudio.generate(request)
       if (!isAndroidLocalImage(dataUrl)) throw Error('未收到有效图片，未写入历史')
       const item = createStudio4Record(request)
@@ -111,6 +127,7 @@ function Studio4Page() {
 
   function reuse(item: Studio4History) {
     update({ prompt: item.prompt })
+    if (item.attachmentCount || attachments?.length) toast.info('已填入历史提示词，当前附件不变')
     setSelected(undefined)
     requestAnimationFrame(() => textarea.current?.focus())
   }
@@ -122,7 +139,7 @@ function Studio4Page() {
   return <>
     <header>
       <h1 className="text-xl font-semibold">合成台 4 · 通用文生图</h1>
-      <p className="mt-1 text-sm text-muted-foreground">只发送你输入的文字，不发送参考图，也不添加人物模板。</p>
+      <p className="mt-1 text-sm text-muted-foreground">不加附件时只发送提示词；有附件时连同提示词一起发送，不自动添加人物模板。</p>
     </header>
     <section className="min-w-0 space-y-3 rounded-xl border bg-card p-3" aria-labelledby="studio4-prompt-label">
       <div className="flex items-center justify-between gap-2">
@@ -138,6 +155,13 @@ function Studio4Page() {
         disabled={busy} maxLength={STUDIO4_PROMPT_LIMIT} rows={6}
         placeholder="例如：雨后山城的清晨，雾从石阶间升起，横版风景插画"
         className="block min-h-36 w-full min-w-0 resize-y rounded-md border bg-background p-3 text-base" />
+      {attachments ? <Studio4Attachments items={attachments} history={history} disabled={busy} onChange={updateAttachments} />
+        : attachmentReadError ? <div className="flex flex-wrap items-center gap-2">
+          <p role="alert" className="text-sm text-destructive">无法读取附件草稿，未发送任何内容。</p>
+          <Button type="button" variant="outline" size="sm" onClick={() => {
+            setAttachmentReadError(false); setAttachmentAttempt(n => n + 1)
+          }}>重试读取附件</Button>
+        </div> : <p role="status" className="text-xs text-muted-foreground">正在读取附件草稿…</p>}
       <details className="rounded-lg border p-2">
         <summary className="flex min-h-10 cursor-pointer flex-wrap items-center justify-between gap-1 text-sm">
           <span className="font-medium">生成设置</span>
@@ -154,7 +178,7 @@ function Studio4Page() {
           </fieldset>
         </div>
       </details>
-      <Button type="button" className="min-h-11 w-full" onClick={() => void generate()} disabled={busy || !!unsaved || !draft.prompt.trim()}>
+      <Button type="button" className="min-h-11 w-full" onClick={() => void generate()} disabled={busy || !!unsaved || !attachments || !draft.prompt.trim()}>
         {busy ? '处理中…' : '生成图片'}
       </Button>
       {error && <p role="alert" className="break-words text-sm text-destructive">{error}</p>}
@@ -172,7 +196,7 @@ function Studio4Page() {
       {rows.slice(0, limit).map(item => <article key={item.id} tabIndex={-1}
         ref={item.id === revealId ? revealResultCard : undefined} className="min-w-0 scroll-mt-16 space-y-2 rounded-xl border bg-card p-3">
         <h3 className="truncate text-sm font-medium">{studio4Title(item)}</h3>
-        <p className="text-xs text-muted-foreground">{new Date(item.createdAt).toLocaleString()} · {item.model}</p>
+        <p className="text-xs text-muted-foreground">{new Date(item.createdAt).toLocaleString()} · {item.model}{item.attachmentCount ? ` · ${item.attachmentCount} 张附件` : ''}</p>
         <div className="flex flex-wrap gap-2">
           <Button type="button" variant="outline" onClick={() => setSelected(item.id)}>预览图片</Button>
           <Button type="button" variant="outline" disabled={busy} onClick={() => reuse(item)}>再次使用</Button>

@@ -13,7 +13,7 @@ function allowed(entry: ReferenceFavorite, safeMode: boolean): boolean {
   return !safeMode || !(entry.slot === 'costume' && isNsfwCostume(entry.item) || entry.slot === 'pose' && isNsfwPose(entry.item))
 }
 
-export function AndroidReferenceFavoritesDialog({ slot, current, canUse, safeMode, onClose, onSelect, onGallery, onPickExtra }: {
+export function AndroidReferenceFavoritesDialog({ slot, current, canUse, safeMode, onClose, onSelect, onGallery, onPickExtra, extraDescription }: {
   slot: FavoriteSlot
   current: ReferenceFavorite | null
   canUse: boolean
@@ -22,6 +22,7 @@ export function AndroidReferenceFavoritesDialog({ slot, current, canUse, safeMod
   onSelect: (entry: ReferenceFavorite) => void
   onGallery?: () => void
   onPickExtra?: () => void
+  extraDescription?: string
 }) {
   const [entries, setEntries] = useState<ReferenceFavorite[] | null>(null)
   const [busy, setBusy] = useState(false)
@@ -57,7 +58,7 @@ export function AndroidReferenceFavoritesDialog({ slot, current, canUse, safeMod
     <DialogContent className="flex max-h-[85dvh] w-[calc(100%-1.5rem)] flex-col gap-3 p-4">
       <DialogHeader className="pr-8">
         <DialogTitle>{label}收藏</DialogTitle>
-        <DialogDescription>{slot === 'extra' ? '点选后会添加到当前配方，保留裁剪和参考规则。' : `点选一项即可填入${label}槽。`}收藏只保存在本机，不会上传。</DialogDescription>
+        <DialogDescription>{extraDescription ?? ((slot === 'extra' ? '点选后会添加到当前配方，保留裁剪和参考规则。' : `点选一项即可填入${label}槽。`) + '收藏只保存在本机，不会上传。')}</DialogDescription>
       </DialogHeader>
       <div className="flex flex-wrap gap-2">
         {(slot !== 'extra' || current) && <Button type="button" size="sm" className="min-h-11" disabled={!savable || !entries || busy || Boolean(saved)}
