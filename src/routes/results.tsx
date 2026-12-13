@@ -224,7 +224,7 @@ function ResultPreview({ row, count, index, onClose, onStep }: {
           onClick={() => setAngled({ key, index: i - 1 })}>{label}</Button>)}
       </div>}
       {view ? <ZoomViewport imageUrl={view} alt={angle === -1 ? '本机生成原图' : ARCHIVE_ANGLES[angle].label}
-        onStepImage={count > 1 ? onStep : undefined} resetKey={key + ':' + angle} className="min-h-0 flex-1" />
+        onStepImage={count > 1 ? onStep : undefined} onDismiss={row.source === 'studio4' ? onClose : undefined} resetKey={key + ':' + angle} className="min-h-0 flex-1" />
         : <p className="grid flex-1 place-content-center text-sm text-muted-foreground" role="status">
           {view === undefined ? '正在读取本机图片…' : angle !== -1 ? '该视角读取失败，可以切回整张。' : '本机原图不可用。'}
         </p>}

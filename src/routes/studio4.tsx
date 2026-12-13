@@ -33,6 +33,7 @@ function Studio4Page() {
   const [attachmentAttempt, setAttachmentAttempt] = useState(0)
   const [history, setHistory] = useState<Studio4History[]>()
   const [readError, setReadError] = useState(false)
+  const [historyOpen, setHistoryOpen] = useState(false)
   const [limit, setLimit] = useState(PAGE_SIZE)
   const [selected, setSelected] = useState<string>()
   const [resultTemplate, setResultTemplate] = useState<string>()
@@ -66,6 +67,7 @@ function Studio4Page() {
     attempted.current = result
     const index = history.findIndex(item => item.id === result)
     if (index < 0) { toast.error('这条本机记录已不可用'); return }
+    setHistoryOpen(true)
     setLimit(n => Math.max(n, index + 1))
     setRevealId(result)
   }, [result, history])
@@ -133,7 +135,8 @@ function Studio4Page() {
   }
 
   const rows = unsaved ? [unsaved.item, ...(history ?? [])] : history ?? []
-  const current = rows.find(row => row.id === selected)
+  const index = rows.findIndex(row => row.id === selected)
+  const current = rows[index]
   const preview = useStudio4Image(current?.id, unsaved?.item.id === current?.id ? unsaved?.dataUrl : undefined)
   return <>
     <header>
@@ -184,29 +187,34 @@ function Studio4Page() {
         <AndroidSaveImage dataUrl={unsaved.dataUrl} name={'studio4-' + unsaved.item.id + '.png'} />
       </div>}
     </section>
-    <section className="min-w-0 space-y-2 pb-16" aria-labelledby="studio4-history">
-      <h2 id="studio4-history" className="text-base font-semibold">生成历史</h2>
-      {readError && <p role="alert" className="text-sm">未能读取已有历史。请重新打开合成台 4 后重试。</p>}
-      {!readError && !history && <p role="status" className="text-sm">正在读取本机历史…</p>}
-      {history && !rows.length && <p className="text-sm text-muted-foreground">还没有生成结果。</p>}
-      {rows.slice(0, limit).map(item => <article key={item.id} tabIndex={-1}
-        ref={item.id === revealId ? revealResultCard : undefined} className="min-w-0 scroll-mt-16 space-y-2 rounded-xl border bg-card p-3">
-        <h3 className="truncate text-sm font-medium">{studio4Title(item)}</h3>
-        <p className="text-xs text-muted-foreground">{new Date(item.createdAt).toLocaleString()} · {item.model}{item.attachmentCount ? ` · ${item.attachmentCount} 张附件` : ''}</p>
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="outline" onClick={() => setSelected(item.id)}>预览图片</Button>
-          <Button type="button" variant="outline" disabled={busy} onClick={() => reuse(item)}>再次使用</Button>
-          <StudioResultActions subject={studio4Title(item)}>
-            {close => <>
-              <Button type="button" variant="outline" onClick={() => close(() => void copy(item.prompt))}>复制提示词</Button>
-              {!!item.prompt.trim() && <Button type="button" variant="outline" onClick={() => close(() => setResultTemplate(item.prompt))}>存为模板</Button>}
-            </>}
-          </StudioResultActions>
-        </div>
-        <details className="text-sm"><summary className="min-h-8 cursor-pointer">查看完整提示词</summary><p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{item.prompt}</p></details>
-      </article>)}
-      {rows.length > limit && <Button type="button" variant="outline" onClick={() => setLimit(n => n + PAGE_SIZE)}>加载更多</Button>}
-    </section>
+    <div className="min-w-0 pb-16">
+      <details open={historyOpen} onToggle={event => setHistoryOpen(event.currentTarget.open)}
+        className="min-w-0 rounded-xl border bg-card px-3">
+        <summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold">生成历史（{rows.length}）</summary>
+        {historyOpen && <div className="min-w-0 space-y-2 pb-3">
+          {readError && <p role="alert" className="text-sm">未能读取已有历史。请重新打开合成台 4 后重试。</p>}
+          {!readError && !history && <p role="status" className="text-sm">正在读取本机历史…</p>}
+          {history && !rows.length && <p className="text-sm text-muted-foreground">还没有生成结果。</p>}
+          {rows.slice(0, limit).map(item => <article key={item.id} tabIndex={-1}
+            ref={item.id === revealId ? revealResultCard : undefined} className="min-w-0 scroll-mt-16 space-y-2 rounded-xl border bg-card p-3">
+            <h3 className="truncate text-sm font-medium">{studio4Title(item)}</h3>
+            <p className="text-xs text-muted-foreground">{new Date(item.createdAt).toLocaleString()} · {item.model}{item.attachmentCount ? ` · ${item.attachmentCount} 张附件` : ''}</p>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="outline" onClick={() => setSelected(item.id)}>预览图片</Button>
+              <Button type="button" variant="outline" disabled={busy} onClick={() => reuse(item)}>再次使用</Button>
+              <StudioResultActions subject={studio4Title(item)}>
+                {close => <>
+                  <Button type="button" variant="outline" onClick={() => close(() => void copy(item.prompt))}>复制提示词</Button>
+                  {!!item.prompt.trim() && <Button type="button" variant="outline" onClick={() => close(() => setResultTemplate(item.prompt))}>存为模板</Button>}
+                </>}
+              </StudioResultActions>
+            </div>
+            <details className="text-sm"><summary className="min-h-8 cursor-pointer">查看完整提示词</summary><p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{item.prompt}</p></details>
+          </article>)}
+          {rows.length > limit && <Button type="button" variant="outline" onClick={() => setLimit(n => n + PAGE_SIZE)}>加载更多</Button>}
+        </div>}
+      </details>
+    </div>
     <section aria-label="生成操作" className="fixed inset-x-0 bottom-0 z-20 border-t bg-background pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-4px_14px_-8px_rgba(0,0,0,0.4)] [html[data-role-studio-ime=true]_&]:invisible">
       <div className="mx-auto max-w-5xl px-4">
         <Button type="button" className="min-h-11 w-full" onClick={() => void generate()} disabled={busy || !!unsaved || !attachments || !draft.prompt.trim()}>
@@ -224,7 +232,11 @@ function Studio4Page() {
       }} />}
     {resultTemplate !== undefined && <Studio4SaveResultTemplate prompt={resultTemplate} onClose={() => setResultTemplate(undefined)} />}
     {current && <AndroidImageViewer open imageUrl={preview ?? ''} onOpenChange={open => { if (!open) setSelected(undefined) }}
-      albumKey={'studio4:' + current.id} loadStatus={preview === undefined ? '正在读取本机图片…' : !preview ? '本机原图不可用' : undefined} />}
+      albumKey={'studio4:' + current.id} loadStatus={preview === undefined ? '正在读取本机图片…' : !preview ? '本机原图不可用' : undefined}
+      sequence={{ index, count: rows.length, hideControls: true, onStep: direction => {
+        const next = rows[index + direction]
+        if (next) setSelected(next.id)
+      } }} />}
   </>
 }
 

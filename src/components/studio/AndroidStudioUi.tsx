@@ -53,7 +53,7 @@ export function AndroidSaveImage({ dataUrl, name = 'character.png', compact = fa
 
 export function AndroidImageViewer({ imageUrl, open, onOpenChange, albumKey, sequence, loadStatus, compactActions, primaryAction }: {
   imageUrl: string; open: boolean; onOpenChange: (open: boolean) => void; albumKey?: string
-  sequence?: { index: number; count: number; onStep: (direction: -1 | 1) => void; onCopy?: () => void; onContinue?: () => void; label?: string; groupLabel?: string }
+  sequence?: { index: number; count: number; onStep: (direction: -1 | 1) => void; onCopy?: () => void; onContinue?: () => void; label?: string; groupLabel?: string; hideControls?: boolean }
   loadStatus?: string
   compactActions?: boolean
   primaryAction?: ReactNode
@@ -69,7 +69,7 @@ export function AndroidImageViewer({ imageUrl, open, onOpenChange, albumKey, seq
         </>}</StudioResultActions> : <AndroidSaveImage key={albumKey} dataUrl={imageUrl} albumKey={albumKey} />}
         <DialogClose asChild><Button variant="ghost" size="icon" className="min-h-11 min-w-11" aria-label="关闭图片预览"><XIcon className="size-4" /></Button></DialogClose>
       </div>
-      {sequence && <div className="flex shrink-0 flex-wrap items-center justify-center gap-2" aria-label={sequence.groupLabel ?? "历史图片切换"}>
+      {sequence && !sequence.hideControls && <div className="flex shrink-0 flex-wrap items-center justify-center gap-2" aria-label={sequence.groupLabel ?? "历史图片切换"}>
         <Button type="button" size="sm" variant="outline" className="min-h-11"
           disabled={sequence.index === 0} onClick={() => sequence.onStep(-1)}>上一张</Button>
         <span className="text-sm tabular-nums" aria-live="polite">{sequence.label && sequence.label + ' · '}{sequence.index + 1} / {sequence.count}</span>
