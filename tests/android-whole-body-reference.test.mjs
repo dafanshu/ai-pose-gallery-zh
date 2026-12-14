@@ -3,7 +3,7 @@ import test from 'node:test'
 import { androidReferencePlan, androidReferenceSummary } from '../src/lib/androidReferencePlan.ts'
 import { androidGenerationRequest, androidFormConfig } from '../src/lib/androidStudio.ts'
 import { defaultBodyProfile } from '../src/lib/bodyProfile.ts'
-import { buildAndroidStudioPrompt } from '../src/services/aiGenerator.ts'
+import { buildAndroidStudioPrompt, prepareAndroidStudioRequest } from '../src/services/aiGenerator.ts'
 import { uploadedReferences } from '../src/lib/recipeImages.ts'
 import { serializeAndroidBackup, parseAndroidBackup, androidBackupPreferences } from '../src/lib/androidBackup.ts'
 import { prepareHistoryRestore, snapshotGeneration } from '../src/lib/generationSnapshot.ts'
@@ -21,6 +21,38 @@ const recipe={...refs,wholeBodyReferenceId:'whole',extraImages:[local,whole],bod
   ...defaultBodyProfile(true),headRatio:8.1,legRatio:'偏长',waistHipRatio:'曲线明显',
 }}
 const promptFor=(r=recipe)=>buildAndroidStudioPrompt(r,'realistic',null)
+
+const galleryPortrait={...refs.portrait, 分区:'本机图库', 原图:img('headshot'), 缩略图:img('headshot')}
+
+test('gallery headshot is an identity reference, not a face overlay or head scale guide', () => {
+  const useGallery={...recipe, portrait:galleryPortrait}
+  const custom='柔和窗光，衣料质感清晰。'
+  const prompt=buildAndroidStudioPrompt(useGallery, config.stylePreset, custom)
+  const request=prepareAndroidStudioRequest(useGallery, config, custom)
+  assert.equal(request.prompt,prompt)
+  assert.deepEqual(request.images,[img('headshot'),img('slots'),img('slots'),whole.url])
+  assert.match(prompt,/图1仅提供脸型、五官、面部内部比例/)
+  assert.match(prompt,/不要沿用头像在原图中的大小、头肩比例.*布光/)
+  assert.match(prompt,/按图4能可靠判断的头身关系定头部尺度/)
+  assert.doesNotMatch(prompt,/按形体表单的头身比例/)
+  assert.match(prompt,/脸、耳、下颌、颈肩与身体作为同一个人物连续绘制/)
+  assert.match(prompt,/同一光源和白平衡.*保留自然明暗差异/)
+  assert.match(prompt,/避免接缝、硬边、光晕和肤色或质感突变/)
+  assert.match(prompt,/柔和窗光，衣料质感清晰。/)
+})
+
+test('gallery-only recipe uses natural head scaling, or the enabled body form when present', () => {
+  const solo={portrait:galleryPortrait,costume:null,pose:null}
+  const brief='半身取景，穿米色上衣。'
+  const auto=buildAndroidStudioPrompt(solo,'realistic',brief)
+  assert.match(auto,/按目标人物的肩宽、颈长、景别与透视确定头部尺度/)
+  assert.match(auto,/半身取景，穿米色上衣。/)
+  assert.doesNotMatch(auto,/保留图1人物原有可见服装|图2|整图保体型/)
+  const form={...solo,bodyProfile:{...defaultBodyProfile(true),headRatio:8.1}}
+  assert.match(promptFor(form),/按形体表单的头身比例定头部尺度/)
+  assert.match(promptFor(form),/8\.1 头身比例/)
+  assert.doesNotMatch(promptFor({...recipe, portrait:null}),/颈肩与身体作为同一个人物连续绘制/)
+})
 
 test('four-photo mode sends the full body source, never its crop or competing shape parameters',()=>{
   const p=androidReferencePlan(recipe)

@@ -291,6 +291,12 @@ function androidBodyStyle(stylePreset: string, hasPose: boolean): string {
   }
 }
 
+// The Android gallery materializes both imported and generated assets as local
+// portrait references. They may be tightly cropped headshots, not body guides.
+function isAndroidGalleryPortrait(recipe: RecipeState): boolean {
+  return recipe.portrait?.source === 'upload' && recipe.portrait.分区 === '本机图库'
+}
+
 /** Android's request order is portrait, costume, pose, then supplemental images, omitting empty slots. */
 function buildAndroidPromptModules(recipe: RecipeState, profile: BodyProfile | undefined, stylePreset: string, customPrompt: string | null, plan: ReturnType<typeof androidReferencePlan>, facePrompt: string | null) {
   const { portrait, costume, outfitText, poseText } = plan
@@ -300,6 +306,11 @@ function buildAndroidPromptModules(recipe: RecipeState, profile: BodyProfile | u
   const localSources = plan.sources
   const wholeBody = plan.wholeBody?.index
   const useForm = plan.useBodyForm && profile?.enabled
+  const galleryPortrait = portrait !== null && isAndroidGalleryPortrait(recipe)
+  const headScale = wholeBody !== undefined
+    ? `按图${wholeBody}能可靠判断的头身关系定头部尺度；图${wholeBody}看不清时，按目标人物的肩宽、颈长和透视自然匹配。`
+    : useForm ? '按形体表单的头身比例定头部尺度，并结合目标动作与透视表现。'
+    : '按目标人物的肩宽、颈长、景别与透视确定头部尺度。'
   const bodyPrompt = wholeBody !== undefined ? [
     '【整图保体型】',
     `图${wholeBody}是可确认形体的唯一基准。保留能可靠确认的肩宽、腰线、腰胯比例、躯干和四肢骨段比例及各部位轮廓和体量。只有从头到脚完整可见且透视、遮挡不妨碍判断时，才保留该图的全身头身比和腿身比。以人体结构为准，不照抄像素尺寸，不套用独立形体参数或其他图的局部轮廓。`,
@@ -324,7 +335,9 @@ function buildAndroidPromptModules(recipe: RecipeState, profile: BodyProfile | u
       ...extras,
     ].filter(Boolean).join('\n'),
     IDENTITY_PROMPT: '【人物身份】\n' + (portrait
-      ? `图${portrait}仅提供脸型、五官、面部比例、发型、发色及基础肤色。裸露皮肤与面部基础肤色一致，允许自然光影变化。不继承图${portrait}原有的服饰、姿势及摄影风格。`
+      ? galleryPortrait
+        ? `图${portrait}仅提供脸型、五官、面部内部比例、发型、发色和不含原图光影的基础肤色。不要沿用头像在原图中的大小、头肩比例、颈肩轮廓、裁切边界、服饰、姿势或布光。${headScale}不要为贴合头像去缩放或拉伸躯干。\n根据目标动作、机位和光线，将脸、耳、下颌、颈肩与身体作为同一个人物连续绘制，不直接贴合原图头部。所有可见皮肤沿用同一基础肤色，在同一光源和白平衡下呈现；保留自然明暗差异，不把参考头像的阴影、色偏或磨皮质感带到成品。`
+        : `图${portrait}仅提供脸型、五官、面部比例、发型、发色及基础肤色。裸露皮肤与面部基础肤色一致，允许自然光影变化。不继承图${portrait}原有的服饰、姿势及摄影风格。`
        : facePrompt ?? (faceless ? '未提供人物身份图。使用成年展示人物，脸部保留无五官的自然肤色表面，不添加具体身份；裸露皮肤颜色统一，不复制参考图的灰白人台材质。'
         : '未提供人物身份图。按创作要求建立独立的人物，不从其他槽位取得身份。')),
     BODY_PROMPT: bodyPrompt,
@@ -348,6 +361,7 @@ function buildAndroidPromptModules(recipe: RecipeState, profile: BodyProfile | u
         : useForm && '另按形体模块核对画面内可见的比例和局部属性，不用姿势图校正体型。',
       outfitText && '核对穿搭按款式文字呈现，且衣物没有改变已确认的人体比例与体量。',
       costume && `出图前核对穿搭与图${costume}一致；只允许因姿态、体型、布料垂坠及遮挡产生自然变化。`,
+      galleryPortrait && '只检查画面内可见部位：头部尺度与肩颈协调，下颌、耳后至颈肩过渡自然；避免接缝、硬边、光晕和肤色或质感突变。不为展示这些部位改变裁切或遮挡。',
       `${pose ? '画面内可见的' : ''}人体解剖与关节动作自然，${pose ? '可见的' : ''}手部细节准确，${faceless ? '脸部不添加五官，' : ''}光影统一。画面中没有任何文字、标志或水印。`,
     ].filter(Boolean).join('\n'),
   }
@@ -372,7 +386,7 @@ export function buildAndroidStudioPrompt(recipe: RecipeState, stylePreset: strin
   }
   // A pose slot must remain authoritative even with independent body settings
   // off or when the editor is filled with a custom generation prompt.
-  if (hasRefs && (plan.useBodyForm || plan.wholeBody || plan.pose || plan.outfitText !== null || plan.poseText !== null || stylePreset === 'clean_cel_anime')) {
+  if (hasRefs && (plan.useBodyForm || plan.wholeBody || plan.pose || plan.outfitText !== null || plan.poseText !== null || stylePreset === 'clean_cel_anime' || isAndroidGalleryPortrait(recipe))) {
     return Object.values(buildAndroidPromptModules(recipe, recipe.bodyProfile, stylePreset, text, plan, facePrompt)).filter(Boolean).join('\n\n')
   }
   if (!recipe.extraImages?.length) return withFace(text ?? buildRecipePrompt(recipe, stylePreset))
