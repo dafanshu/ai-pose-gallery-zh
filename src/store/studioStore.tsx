@@ -1,12 +1,12 @@
 import { androidDiagnosticSummary, androidGenerationError } from '@/lib/androidGenerationDiagnostics'
-import { readAndroidHistory, writeAndroidHistory } from '@/lib/androidHistoryRecords'
+import { HISTORY_READ_BATCH, historySummary, readAndroidHistoryIndex, readAndroidHistoryPage, readAndroidHistorySummaries, readLegacyAndroidHistory, writeAndroidHistoryIndex, type AndroidHistorySummary } from '@/lib/androidHistoryRecords'
 import { remoteBackupEntries, startRemoteBackupWorker, wakeRemoteBackups } from '@/lib/androidRemoteBackup'
 import { studioBackupMetadata } from '@/lib/remoteBackupMetadata'
 import { referenceFavoritesKey, type ReferenceFavorite } from '@/lib/androidReferenceFavorites'
 import { androidReferencePlan, selectExtraPose } from '@/lib/androidReferencePlan'
 import { defaultBodyProfile, normalizeBodyProfile, selectLocalBodySource, type BodyPreset, type BodyProfile, type LocalBodyField } from '@/lib/bodyProfile'
 import { createAndroidPromptDraft } from '@/lib/androidPromptDraft'
-import { ANDROID_FAVORITE_SLOTS, androidBackupPreferences, restoreAndroidPreferences, validateAndroidDraftSettings, type AndroidBackup, type AndroidDraftSettings } from '@/lib/androidBackup'
+import { ANDROID_BACKUP_HISTORY_LIMIT, ANDROID_BACKUP_MAX_BYTES, ANDROID_FAVORITE_SLOTS, androidBackupPreferences, restoreAndroidPreferences, validateAndroidDraftSettings, type AndroidBackup, type AndroidDraftSettings } from '@/lib/androidBackup'
 import { androidFormConfig, androidStudio, getAndroidProvider, isAndroidStudio } from '@/lib/androidStudio'
 import { connectHarnessKeyMemory, noteHarnessKeyEdit, rememberHarnessKeys } from '@/lib/harnessKeyMemory'
 import { storageKey, persistedValue } from '@/lib/runtime'
@@ -79,6 +79,13 @@ interface StudioContextValue {
   recipe: RecipeState
   apiConfig: ApiConfig
   history: GenerationHistoryItem[]
+  androidHistoryIds: readonly string[] | null
+  androidHistoryFailed: boolean
+  ensureAndroidHistory: () => Promise<readonly string[]>
+  loadHistoryPage: (ids: readonly string[]) => Promise<(GenerationHistoryItem | undefined)[]>
+  loadHistorySummaries: (ids: readonly string[]) => Promise<(AndroidHistorySummary | undefined)[]>
+  loadHistoryItem: (id: string) => Promise<GenerationHistoryItem | undefined>
+  exportHistory: () => Promise<GenerationHistoryItem[]>
   safeMode: boolean
   toggleSafeMode: () => void
   requestUnlockNsfw: (onUnlocked?: () => void) => void
@@ -132,7 +139,7 @@ interface StudioContextValue {
   updateComfyUiParams: (patch: Partial<ComfyUiParams>) => void
   addHistory: (item: Omit<GenerationHistoryItem, 'id' | 'createdAt'>) => Promise<void>
   removeHistoryItem: (id: string) => void
-  restoreHistoryForm: (id: string) => 'full' | 'prompt-only'
+  restoreHistoryForm: (id: string, loaded?: GenerationHistoryItem) => Promise<'full' | 'prompt-only'>
   captureFormEdit: () => () => boolean
   importBackup: (recipe: RecipeState, history: GenerationHistoryItem[]) => Promise<void>
   importAndroidBackup: (backup: AndroidBackup) => Promise<void>
@@ -189,6 +196,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   }, [apiConfig])
 
   const [history, setHistory] = useState<GenerationHistoryItem[]>(() => {
+    if (isAndroidStudio()) return []
     try {
       const raw = localStorage.getItem(HISTORY_KEY)
       return raw ? JSON.parse(raw) : []
@@ -231,6 +239,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     } catch { /* No large IndexedDB recipe writes on prompt edits. */ }
   }, [customPrompt])
   const [previewUrl, setPreviewUrl] = useState<string>(() => {
+    if (isAndroidStudio()) return ''
     try {
       const raw = localStorage.getItem(HISTORY_KEY)
       const list = raw ? JSON.parse(raw) : []
@@ -249,7 +258,90 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const activeTaskRef = useRef<ActiveTask | null>(null)
   const trackingRef = useRef<AbortController | null>(null)
   const historyRef = useRef(history)
-  const historyIsSplit = useRef(false)
+  const [androidHistoryIds, setAndroidHistoryIds] = useState<readonly string[] | null>(null)
+  const [androidHistoryFailed, setAndroidHistoryFailed] = useState(false)
+  const historyCatalog = useRef<{ ids: readonly string[]; legacy?: Map<string, GenerationHistoryItem> }>(undefined)
+  const indexRead = useRef<Promise<string[] | undefined>>(undefined)
+  const catalogRead = useRef<Promise<readonly string[]>>(undefined)
+  const publishCatalog = useCallback((ids: readonly string[], legacy?: Map<string, GenerationHistoryItem>) => {
+    historyCatalog.current = { ids, legacy }
+    setAndroidHistoryIds(ids)
+    setAndroidHistoryFailed(false)
+  }, [])
+  const getIndex = useCallback(() => {
+    if (!indexRead.current) {
+      indexRead.current = readAndroidHistoryIndex(HISTORY_KEY).catch(error => {
+        indexRead.current = undefined
+        setAndroidHistoryFailed(true)
+        throw error
+      })
+    }
+    return indexRead.current
+  }, [])
+  const ensureAndroidHistory = useCallback(() => {
+    if (historyCatalog.current) return Promise.resolve(historyCatalog.current.ids)
+    if (!catalogRead.current) {
+      catalogRead.current = (async () => {
+        const index = await getIndex()
+        if (historyCatalog.current) return historyCatalog.current.ids
+        if (index !== undefined) { publishCatalog(index); return index }
+        const rows = await readLegacyAndroidHistory(HISTORY_KEY)
+        const legacy = new Map(rows.map(row => [row.id, row]))
+        const ids = [...legacy.keys()]
+        publishCatalog(ids, legacy)
+        return ids
+      })().catch(error => {
+        setAndroidHistoryFailed(true)
+        throw error
+      }).finally(() => { catalogRead.current = undefined })
+    }
+    return catalogRead.current
+  }, [getIndex, publishCatalog])
+  useEffect(() => {
+    if (!isAndroidStudio()) return
+    let active = true
+    void getIndex().then(ids => {
+      if (active && ids !== undefined && !historyCatalog.current) publishCatalog(ids)
+    }, () => {})
+    return () => { active = false }
+  }, [getIndex, publishCatalog])
+  const loadHistoryPage = useCallback(async (ids: readonly string[]) => {
+    if (!isAndroidStudio()) return ids.map(id => historyRef.current.find(row => row.id === id))
+    await ensureAndroidHistory()
+    const legacy = historyCatalog.current?.legacy
+    return legacy ? ids.map(id => legacy.get(id)) : readAndroidHistoryPage(ids, HISTORY_KEY)
+  }, [ensureAndroidHistory])
+  const loadHistorySummaries = useCallback(async (ids: readonly string[]) => {
+    await ensureAndroidHistory()
+    const legacy = historyCatalog.current?.legacy
+    return legacy ? ids.map(id => { const row = legacy.get(id); return row && historySummary(row) }) : readAndroidHistorySummaries(ids, HISTORY_KEY)
+  }, [ensureAndroidHistory])
+  const loadHistoryItem = useCallback(async (id: string) => (await loadHistoryPage([id]))[0], [loadHistoryPage])
+  const exportHistory = useCallback(async () => {
+    if (!isAndroidStudio()) return historyRef.current
+    const ids = await ensureAndroidHistory()
+    if (ids.length > ANDROID_BACKUP_HISTORY_LIMIT) throw new Error('当前本机备份格式最多支持 30 条历史；未导出或删除任何记录')
+    const rows: GenerationHistoryItem[] = []
+    let size = 0
+    const images = new Set<string>()
+    for (let offset = 0; offset < ids.length; offset += HISTORY_READ_BATCH) {
+      const batch = await loadHistoryPage(ids.slice(offset, offset + HISTORY_READ_BATCH))
+      for (const row of batch) {
+        if (!row) throw new Error('历史中有记录无法读取，未生成不完整的备份文件')
+        const count = (value: unknown): void => {
+          if (typeof value === 'string' && value.startsWith('data:image/') && !images.has(value)) {
+            images.add(value)
+            size += value.length
+          } else if (value && typeof value === 'object') Object.values(value).forEach(count)
+        }
+        count(row)
+        if (size > ANDROID_BACKUP_MAX_BYTES) throw new Error('完整备份超过 50 MiB，未生成备份文件')
+        rows.push(row)
+      }
+    }
+    if (historyCatalog.current?.ids !== ids) throw new Error('历史在导出时发生变化，请重新导出')
+    return rows
+  }, [ensureAndroidHistory, loadHistoryPage])
   const importingRef = useRef(false)
   const historyWrites = useRef<Promise<void>>(Promise.resolve())
   const draftWrites = useRef<Promise<void>>(Promise.resolve())
@@ -265,10 +357,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     let active = true
     Promise.all([
       idbRead<RecipeState>(RECIPE_KEY),
-      isAndroidStudio() ? readAndroidHistory(HISTORY_KEY) : idbRead<GenerationHistoryItem[]>(HISTORY_KEY).then(rows => ({ rows, split: false })),
-      idbRead<ActiveTask | null>(TASK_KEY),
+      isAndroidStudio() ? undefined : idbRead<GenerationHistoryItem[]>(HISTORY_KEY),
+      isAndroidStudio() ? undefined : idbRead<ActiveTask | null>(TASK_KEY),
       isAndroidStudio() ? idbRead<AndroidDraftSettings>(ANDROID_DRAFT_SETTINGS_KEY) : undefined,
-    ]).then(([savedRecipe, historyStorage, savedTask, savedDraft]) => {
+    ]).then(([savedRecipe, savedHistory, savedTask, savedDraft]) => {
       if (!active) return
       if (savedRecipe) {
         if (savedRecipe.pose?.useDepth !== undefined) {
@@ -289,8 +381,6 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           extraImages: Array.isArray(savedRecipe.extraImages) ? savedRecipe.extraImages : [],
         })
       }
-      historyIsSplit.current = historyStorage.split
-      const savedHistory = historyStorage.rows
       if (Array.isArray(savedHistory)) {
         historyRef.current = savedHistory
         setHistory(savedHistory)
@@ -620,10 +710,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     if (importingRef.current) return Promise.reject(new Error('正在导入备份，请稍后修改历史记录'))
     const write = historyWrites.current.catch(() => {}).then(async () => {
       const next = update(historyRef.current)
-      if (isAndroidStudio()) {
-        await writeAndroidHistory(HISTORY_KEY, historyIsSplit.current ? historyRef.current : undefined, next, entries)
-        historyIsSplit.current = true
-      } else if (entries.length) await idbWriteMany([[HISTORY_KEY, next], ...entries])
+      if (entries.length) await idbWriteMany([[HISTORY_KEY, next], ...entries])
       else await idbWrite(HISTORY_KEY, next)
       historyRef.current = next
       setHistory(next)
@@ -631,15 +718,37 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     historyWrites.current = write
     return write
   }
+  const mutateAndroidHistory = (operation: { add?: GenerationHistoryItem; remove?: string; clear?: true },
+    entries: [string, unknown][] = [], signal?: AbortSignal) => {
+    if (importingRef.current) return Promise.reject(new Error('正在导入备份，请稍后修改历史记录'))
+    const write = historyWrites.current.catch(() => {}).then(async () => {
+      const ids = await ensureAndroidHistory()
+      const legacy = historyCatalog.current?.legacy
+      signal?.throwIfAborted()
+      const remove = operation.clear ? ids : operation.remove ? [operation.remove] : []
+      const add = operation.add
+      const next = operation.clear ? [] : ids.filter(id => id !== operation.remove && id !== add?.id)
+      if (add) next.unshift(add.id)
+      const rows = legacy ? next.flatMap(id => id === add?.id ? [add] : legacy.get(id) ?? []) : add ? [add] : []
+      await writeAndroidHistoryIndex(next, rows, remove, entries, Boolean(legacy), HISTORY_KEY)
+      publishCatalog(next)
+    })
+    historyWrites.current = write
+    return write
+  }
   const addHistory = (item: Omit<GenerationHistoryItem, 'id' | 'createdAt'>) => {
-    return persistHistory((current) => [{ ...item, id: crypto.randomUUID(), createdAt: Date.now() }, ...current])
+    const add = { ...item, id: crypto.randomUUID(), createdAt: Date.now() }
+    return isAndroidStudio() ? mutateAndroidHistory({ add }) : persistHistory(current => [add, ...current])
   }
   const removeHistoryItem = (id: string) => {
-    void persistHistory((current) => current.filter((x) => x.id !== id)).then(() => toast.success('已删除该条记录')).catch(() => toast.error('删除失败'))
+    const write = isAndroidStudio() ? mutateAndroidHistory({ remove: id }) : persistHistory(current => current.filter(x => x.id !== id))
+    void write.then(() => toast.success('已删除该条记录')).catch(() => toast.error('删除失败'))
   }
-  const restoreHistoryForm = (id: string) => {
+  const restoreHistoryForm = async (id: string, loaded?: GenerationHistoryItem) => {
     if (!idbHydrated || importingRef.current || isGeneratingRef.current || activeTaskRef.current) throw new Error('请等待当前任务结束或停止跟踪，再还原表单')
-    const item = historyRef.current.find((row) => row.id === id)
+    const stillCurrent = captureFormEdit()
+    const item = loaded && loaded.id === id && isAndroidStudio() ? (historyCatalog.current?.ids.includes(id) ? loaded : undefined) : await loadHistoryItem(id)
+    if (!stillCurrent() || importingRef.current || isGeneratingRef.current || activeTaskRef.current) throw new Error('当前表单或任务已变化，未还原表单')
     if (!item) throw new Error('此生成记录已不存在')
     if (isAndroidStudio() && !getAndroidProvider(item.provider)) throw new Error('安卓版暂不支持还原该服务商的表单')
     const restored = prepareHistoryRestore(item)
@@ -689,12 +798,17 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           [referenceFavoritesKey(slot), favorites.filter(entry => entry.slot === slot)])),
       ]
       if (isAndroidStudio()) {
-        await writeAndroidHistory(HISTORY_KEY, historyIsSplit.current ? historyRef.current : undefined, nextHistory, entries)
-        historyIsSplit.current = true
-      } else await idbWriteMany([[HISTORY_KEY, nextHistory], ...entries])
+        const current = await ensureAndroidHistory()
+        const ids = nextHistory.map(row => row.id)
+        const keep = new Set(ids)
+        await writeAndroidHistoryIndex(ids, nextHistory, current.filter(id => !keep.has(id)), entries, Boolean(historyCatalog.current?.legacy), HISTORY_KEY)
+        publishCatalog(ids)
+      } else {
+        await idbWriteMany([[HISTORY_KEY, nextHistory], ...entries])
+        historyRef.current = nextHistory
+        setHistory(nextHistory)
+      }
       formEpoch.current++
-      historyRef.current = nextHistory
-      setHistory(nextHistory)
       setRecipe(nextRecipe)
       setPoseDepthModeState(androidDraft?.poseDepthMode ?? Boolean(nextRecipe.pose?.useDepth))
       if (androidDraft) {
@@ -714,7 +828,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   }
 
   const clearHistory = () => {
-    void persistHistory(() => []).then(() => { localStorage.removeItem(HISTORY_KEY); toast.success('已清空记录') }).catch(() => toast.error('清空记录失败'))
+    void (isAndroidStudio() ? mutateAndroidHistory({ clear: true }) : persistHistory(() => [])).then(() => { localStorage.removeItem(HISTORY_KEY); toast.success('已清空记录') }).catch(() => toast.error('清空记录失败'))
   }
 
   const refreshStitchPreview = async () => {
@@ -750,10 +864,11 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       signal.throwIfAborted()
       return [item, ...current.filter((x) => x.id !== id)]
     }
-    try { await persistHistory(update, entries) }
+    const saveResult = (extra: [string, unknown][] = []) => isAndroidStudio() ? mutateAndroidHistory({ add: item }, extra, signal) : persistHistory(update, extra)
+    try { await saveResult(entries) }
     catch (failure) {
       if (!entries.length || signal.aborted) throw failure
-      await persistHistory(update)
+      await saveResult()
       backupProblem = true
     }
     if (backupProblem) toast.error('已保存本机历史，但这张图未加入远程备份队列')
@@ -859,7 +974,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         activeTask, resumeGeneration, stopTracking,
         recipe,
         apiConfig,
-        history,
+        history, androidHistoryIds, androidHistoryFailed, ensureAndroidHistory, loadHistoryPage, loadHistorySummaries, loadHistoryItem, exportHistory,
         safeMode,
         toggleSafeMode,
         requestUnlockNsfw,

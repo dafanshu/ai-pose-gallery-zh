@@ -12,7 +12,7 @@ const INLINE = /^data:image\/(png|jpeg);base64,/
 const TOKEN = /^img\/([0-9]{1,4})$/
 const outputMaxBytes = 16 * 1024 * 1024
 const MAX_IMAGES = 1024
-const MAX_HISTORY = 30
+export const ANDROID_BACKUP_HISTORY_LIMIT = 30
 const MAX_EXPANDED_IMAGE_CHARACTERS = 256 * 1024 * 1024
 
 export type AndroidPreferences = {
@@ -119,7 +119,7 @@ function mapRecipe(recipe: RecipeState, image: (value: string) => string): Recip
   }
 }
 function mapHistory(history: GenerationHistoryItem[], image: (value: string) => string) {
-  if (history.length > MAX_HISTORY) return invalid()
+  if (history.length > ANDROID_BACKUP_HISTORY_LIMIT) return invalid()
   return history.map(item => ({
     ...item, imageUrl: image(item.imageUrl),
     ...(item.snapshot && { snapshot: { ...item.snapshot, recipe: mapRecipe(item.snapshot.recipe, image) } }),

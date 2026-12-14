@@ -110,3 +110,19 @@ export async function idbDeleteMany(keys: string[]): Promise<void> {
     })
   } finally { db.close() }
 }
+
+/** One readonly transaction for a bounded batch. Missing keys are not transport errors. */
+export async function idbReadMany<T>(keys: readonly string[]): Promise<(T | undefined)[]> {
+  if (!keys.length) return []
+  const db = await openDb()
+  try {
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readonly')
+      const store = tx.objectStore(STORE_NAME)
+      const rows = new Array<T | undefined>(keys.length)
+      keys.forEach((key, i) => { const req = store.get(key); req.onsuccess = () => { rows[i] = req.result as T | undefined } })
+      tx.oncomplete = () => resolve(rows)
+      tx.onerror = tx.onabort = () => reject(tx.error || new Error('浏览器存储读取失败'))
+    })
+  } finally { db.close() }
+}

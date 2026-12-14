@@ -1,25 +1,37 @@
-import test from 'node:test'
+import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { androidHistoryChanges } from '../src/lib/androidHistoryRecords.ts'
+import { androidHistoryWritePlan, historySummary } from '../src/lib/androidHistoryRecords.ts'
 
-test('migrates an entire legacy history without clipping older results, and deletes only the old array', () => {
-  const history = Array.from({ length: 54 }, (_, i) => ({ id: 'history-' + i, imageUrl: 'original-' + i }))
-  const { entries, deletes } = androidHistoryChanges('history', undefined, history)
-  assert.deepEqual(entries[0], ['history:index', history.map(x => x.id)])
-  assert.deepEqual(entries.slice(1).map(x => x[1]), history)
-  assert.deepEqual(deletes, ['history'])
+const makeRow = (id, createdAt = 1) => ({
+  id, createdAt, recipeSummary: '姓名', imageUrl: 'data:image/png;base64,AA==',
+  provider: 'gpt', model: 'image', prompt: 'original prompt',
+  snapshot: { recipe: { extraImages: [{ url: 'data:image/png;base64,BB==' }] } },
+})
+test('large index append never reads or replaces old rows, snapshots or thumbnails', () => {
+  const old = Array.from({ length: 10_000 }, (_, i) => 'history-' + i)
+  const item = makeRow('newest', 2)
+  const extra = [['queued-backup', {}]]
+  const { entries, deletes } = androidHistoryWritePlan('history', [item.id, ...old], [item], [], extra)
+  assert.deepEqual(entries, [['history:index', [item.id, ...old]], ['history:item:newest', item],
+    ['history:summary:newest', historySummary(item)], ...extra])
+  assert.deepEqual(deletes, [])
 })
 
-test('new result comes first and does not rewrite prior images; removal does not touch other data', () => {
-  const older = { id: 'older' }
-  const newer = { id: 'newer' }
-  const existing = { id: 'existing' }
-  assert.deepEqual(androidHistoryChanges('history', [existing, older], [newer, existing]), {
-    entries: [['history:index', ['newer', 'existing']], ['history:item:newer', newer]],
-    deletes: ['history:item:older'],
+test('summary carries no image, prompt or snapshot; deleting one ID removes only its row and summary', () => {
+  const row = makeRow('old')
+  assert.deepEqual(historySummary(row), { id: 'old', createdAt: 1, recipeSummary: '姓名', localImage: true, captionImage: true })
+  assert.deepEqual(androidHistoryWritePlan('history', ['other'], [], ['old']), {
+    entries: [['history:index', ['other']]], deletes: ['history:item:old', 'history:summary:old'],
   })
-  assert.deepEqual(androidHistoryChanges('history', [existing, older], []), {
-    entries: [['history:index', []]],
-    deletes: ['history:item:existing', 'history:item:older'],
-  })
+  const summary = historySummary({ ...row, imageUrl: 'data:image/gif;base64,AA==' })
+  assert.equal(summary.localImage, true)
+  assert.equal(summary.captionImage, false)
+})
+
+test('the monolithic fallback is removed only in the same commit as every migrated record', () => {
+  const rows = Array.from({ length: 54 }, (_, i) => makeRow('previous-' + i))
+  const { entries, deletes } = androidHistoryWritePlan('history', rows.map(x => x.id), rows, [], [], true)
+  assert.deepEqual(entries[0], ['history:index', rows.map(x => x.id)])
+  assert.deepEqual(entries.filter(x => x[0].startsWith('history:item:')).map(x => x[1]), rows)
+  assert.deepEqual(deletes, ['history'])
 })

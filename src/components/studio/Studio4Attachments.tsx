@@ -10,7 +10,6 @@ import { readStudio3History, readStudio3HistoryImage } from '@/lib/androidStudio
 import { isStudio4Reference, readStudio4HistoryImage, studio4AttachmentImage, studio4Title,
   type Studio4Attachment, type Studio4History } from '@/lib/androidStudio4'
 import { toast } from '@/lib/notifications'
-import { useStudio } from '@/store/studioStore'
 
 export function Studio4Attachments({ items, history, disabled, onChange }: {
   items: Studio4Attachment[]; history: Studio4History[] | undefined; disabled: boolean;
@@ -129,7 +128,6 @@ export function Studio4Attachments({ items, history, disabled, onChange }: {
 function Studio4AttachmentHistory({ own, onClose, onPick }: {
   own: Studio4History[] | undefined; onClose: () => void; onPick: (url: string, item: HistoryImageOption) => void
 }) {
-  const { history: ordinary } = useStudio()
   const [views, setViews] = useState<HistoryImageOption[]>([])
   useEffect(() => {
     let live = true
@@ -142,14 +140,11 @@ function Studio4AttachmentHistory({ own, onClose, onPick }: {
     return () => { live = false }
   }, [])
   const options = [
-    ...ordinary.filter(item => isStudio4Reference(item.imageUrl)).map(item => ({
-      id: item.id, createdAt: item.createdAt, label: item.recipeSummary, preview: item.imageUrl, read: async () => item.imageUrl,
-    })),
     ...views,
     ...(own ?? []).map(item => {
       const read = async () => (await readStudio4HistoryImage(item.id)) ?? ''
       return { id: 'studio4:' + item.id, createdAt: item.createdAt, label: studio4Title(item), read, readPreview: read }
     }),
   ].sort((a, b) => b.createdAt - a.createdAt)
-  return <AndroidHistoryImagePicker includeStudio2 options={options} onClose={onClose} onPick={onPick} />
+  return <AndroidHistoryImagePicker includeOrdinary ordinaryPngJpegOnly includeStudio2 options={options} onClose={onClose} onPick={onPick} />
 }

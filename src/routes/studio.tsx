@@ -93,6 +93,8 @@ import {
 import { BODY_OPTIONS, LOCAL_BODY_FIELDS } from '@/lib/bodyProfile'
 import { androidReferencePlan, androidReferenceSummary, extraRuleHasReservedLabels } from '@/lib/androidReferencePlan'
 import { EXTRA_REFERENCE_RULE_MAX, poseImagePath, poseThumbPath, referenceImageUrl, uploadedReferences } from '@/lib/recipeImages'
+import { NO_HISTORY_IDS, useAndroidHistoryRows } from '@/lib/useAndroidHistory'
+import { HISTORY_READ_BATCH } from '@/lib/androidHistoryRecords'
 import { captionIndex, isCaptionImage } from '@/lib/androidCaptionSource'
 import { copyStudioPrompt } from '@/lib/copyStudioPrompt'
 import { androidAlbumKey } from '@/lib/androidAlbumMarks'
@@ -123,6 +125,11 @@ function androidRestoreNotice(item: GenerationHistoryItem): string | null {
   return null
 }
 
+function hasLocalComparisonReferences(item: GenerationHistoryItem): boolean {
+  try { return comparisonReferences(item).every(ref => isAndroidLocalImage(ref.url)) }
+  catch { return false }
+}
+
 const ANDROID_HISTORY_PAGE_SIZE = 6
 
 function StudioPage() {
@@ -132,7 +139,7 @@ function StudioPage() {
     hydrated, safeMode, activeTask, resumeGeneration, stopTracking,
     recipe,
     apiConfig,
-    history,
+    history, androidHistoryIds, androidHistoryFailed, ensureAndroidHistory, loadHistoryItem, loadHistoryPage,
     customPrompt,
     androidPrompt,
     setBodyProfile, bodyPresets, setBodyPresets,
@@ -185,11 +192,18 @@ function StudioPage() {
   const [comparison, setComparison] = useState<{ result: GenerationHistoryItem; wholeBody: boolean } | null>(null)
   const setComparisonResult = (result: GenerationHistoryItem, wholeBody = false) => setComparison({ result, wholeBody })
   const canCompareWholeBody = (result: GenerationHistoryItem) => {
-    const reference = wholeBodyComparisonReference(result)
-    return Boolean(reference && (!android || (isAndroidLocalImage(result.imageUrl) && isAndroidLocalImage(reference.url))))
+    try {
+      const reference = wholeBodyComparisonReference(result)
+      return Boolean(reference && (!android || (isAndroidLocalImage(result.imageUrl) && isAndroidLocalImage(reference.url))))
+    } catch { return false }
   }
   const [historyOpen, setHistoryOpen] = useState(false)
   const [historyPage, setHistoryPage] = useState(0)
+  useEffect(() => {
+    if (android) void ensureAndroidHistory().catch(() => {})
+  }, [android, ensureAndroidHistory])
+  const ordinaryIds = androidHistoryIds ?? NO_HISTORY_IDS
+  const historyCount = android ? ordinaryIds.length : history.length
   const [revealId, setRevealId] = useState<string>()
   const handledResult = useRef<string>(undefined)
   useEffect(() => {
@@ -198,9 +212,9 @@ function StudioPage() {
       setRevealId(undefined)
       return
     }
-    if (!android || !hydrated || handledResult.current === targetResult) return
+    if (!android || !androidHistoryIds || handledResult.current === targetResult) return
     handledResult.current = targetResult
-    const index = history.findIndex(item => item.id === targetResult)
+    const index = androidHistoryIds.indexOf(targetResult)
     if (index < 0) {
       toast.error('这条本机记录已不可用。')
       return
@@ -208,18 +222,18 @@ function StudioPage() {
     setHistoryPage(Math.floor(index / ANDROID_HISTORY_PAGE_SIZE))
     setHistoryOpen(true)
     setRevealId(targetResult)
-  }, [android, hydrated, targetResult, history])
+  }, [android, androidHistoryIds, targetResult])
 
-  const captionSource = useRef(history)
-  useEffect(() => { captionSource.current = history }, [history])
   useEffect(() => {
     if (!android) return
     let active = true
     let remove: (() => Promise<void>) | undefined
     void androidStudio.addListener('captionImageRequested', async event => {
       if (!active) return
-      const image = captionSource.current.find(row => row.id === event.id && String(row.createdAt) === event.version)?.imageUrl
       try {
+        const row = await loadHistoryItem(event.id)
+        if (!active) return
+        const image = row && String(row.createdAt) === event.version ? row.imageUrl : undefined
         const dataUrl = isCaptionImage(image) && image && event.purpose !== 'export'
           ? await reduceCaptionImage(image, event.purpose === 'preview' ? 360 : 1024) : image
         await androidStudio.provideCaptionImage({token: event.token, dataUrl: isCaptionImage(dataUrl) ? dataUrl : undefined})
@@ -229,24 +243,45 @@ function StudioPage() {
       else void handle.remove()
     }).catch(() => {})
     return () => { active = false; void remove?.() }
-  }, [android])
-  const openCaptions = (selectedId?: string) => {
-    void androidStudio.openCaptionWorkbench({images: captionIndex(captionSource.current), selectedId})
-      .catch(() => toast.error('无法打开安卓批量配文工作台'))
+  }, [android, loadHistoryItem])
+  const openingCaptions = useRef(false)
+  const openCaptions = async (selectedId?: string) => {
+    if (openingCaptions.current) return
+    openingCaptions.current = true
+    try {
+      const ids = await ensureAndroidHistory()
+      const images: ReturnType<typeof captionIndex> = []
+      // The native caption workbench supports at most 30 images per session.
+      const captionIds = selectedId ? [selectedId, ...ids.filter(id => id !== selectedId).slice(0, 29)] : ids.slice(0, 30)
+      for (let offset = 0; offset < captionIds.length; offset += HISTORY_READ_BATCH) {
+        const rows = await loadHistoryPage(captionIds.slice(offset, offset + HISTORY_READ_BATCH))
+        images.push(...captionIndex(rows.flatMap(item => item ? [item] : [])))
+      }
+      await androidStudio.openCaptionWorkbench({ images, selectedId })
+    } catch { toast.error('无法打开安卓批量配文工作台') }
+    finally { openingCaptions.current = false }
   }
-  const previewResult = useMemo(() => history.find(item => item.imageUrl === previewUrl), [history, previewUrl])
-  const historyPages = Math.max(1, Math.ceil(history.length / ANDROID_HISTORY_PAGE_SIZE))
+  const latestId = ordinaryIds[0]
+  const latestIds = useMemo(() => android && !targetResult && latestId ? [latestId] : NO_HISTORY_IDS, [android, targetResult, latestId])
+  const latest = useAndroidHistoryRows(latestIds).rows?.[0]
+  const previewResult = useMemo(() => android ? (previewUrl && latest?.imageUrl !== previewUrl ? undefined : latest)
+    : history.find(item => item.imageUrl === previewUrl), [android, latest, history, previewUrl])
+  const historyPages = Math.max(1, Math.ceil(historyCount / ANDROID_HISTORY_PAGE_SIZE))
   const historyPageIndex = Math.min(historyPage, historyPages - 1)
-  const historyRows = useMemo(() => {
+  const visibleIds = useMemo(() => {
     const start = historyPageIndex * ANDROID_HISTORY_PAGE_SIZE
-    const visible = android ? (historyOpen ? history.slice(start, start + ANDROID_HISTORY_PAGE_SIZE) : []) : history
+    return android && historyOpen ? ordinaryIds.slice(start, start + ANDROID_HISTORY_PAGE_SIZE) : NO_HISTORY_IDS
+  }, [android, ordinaryIds, historyOpen, historyPageIndex])
+  const visibleHistory = useAndroidHistoryRows(visibleIds)
+  const historyRows = useMemo(() => {
+    const visible = android ? (visibleHistory.rows?.flatMap(item => item ? [item] : []) ?? []) : history
     return visible.map(item => {
       const showImage = !android || isAndroidLocalImage(item.imageUrl)
       const restoreNotice = android ? androidRestoreNotice(item) : null
-      const missingReferences = android && Boolean(item.snapshot) && comparisonReferences(item).some(ref => !isAndroidLocalImage(ref.url))
+      const missingReferences = android && Boolean(item.snapshot) && !hasLocalComparisonReferences(item)
       return { item, showImage, restoreNotice, missingReferences }
     })
-  }, [android, history, historyOpen, historyPageIndex])
+  }, [android, history, visibleHistory.rows])
   const qc = useQueryClient()
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const comfyFileInputRef = useRef<HTMLInputElement | null>(null)
@@ -294,11 +329,10 @@ function StudioPage() {
   const [stitchModalUrl, setStitchModalUrl] = useState<string | null>(null)
   const [zoomImageUrl, setZoomUrl] = useState<string | null>(null)
   const [zoomHistoryId, setZoomHistoryId] = useState<string>()
-  const historyPreviewOpen = android && Boolean(zoomHistoryId)
-  const previewableHistory = useMemo(() => historyPreviewOpen
-    ? history.filter(item => isAndroidLocalImage(item.imageUrl)) : [], [historyPreviewOpen, history])
-  const zoomHistoryIndex = zoomHistoryId ? previewableHistory.findIndex(item => item.id === zoomHistoryId) : -1
-  const zoomHistoryItem = previewableHistory[zoomHistoryIndex]
+  const zoomIds = useMemo(() => android && zoomHistoryId ? [zoomHistoryId] : NO_HISTORY_IDS, [android, zoomHistoryId])
+  const zoomHistory = useAndroidHistoryRows(zoomIds)
+  const zoomHistoryIndex = zoomHistoryId ? ordinaryIds.indexOf(zoomHistoryId) : -1
+  const zoomHistoryItem = zoomHistory.rows?.[0]
   const setZoomImageUrl = (url: string | null) => {
     setZoomHistoryId(undefined)
     setZoomUrl(url)
@@ -310,8 +344,8 @@ function StudioPage() {
     } else setZoomImageUrl(url)
   }
   const stepZoomHistory = (direction: -1 | 1) => setZoomHistoryId(current => {
-    const index = previewableHistory.findIndex(item => item.id === current)
-    return index >= 0 ? previewableHistory[index + direction]?.id ?? current : current
+    const index = current ? ordinaryIds.indexOf(current) : -1
+    return index >= 0 ? ordinaryIds[index + direction] ?? current : current
   })
   const [showComfyJsonModal, setShowComfyJsonModal] = useState(false)
   const [isDragging, setIsDragging] = useState(false)
@@ -551,8 +585,9 @@ function StudioPage() {
     } catch { toast.error('内置示例加载失败') }
   }
   const canComparePreview = useMemo(() => Boolean(previewResult && (!android ||
-    (isAndroidLocalImage(previewResult.imageUrl) && comparisonReferences(previewResult).every(ref => isAndroidLocalImage(ref.url))))), [android, previewResult])
-  const displayPreviewUrl = useMemo(() => !android || isAndroidLocalImage(previewUrl) ? previewUrl : null, [android, previewUrl])
+    (isAndroidLocalImage(previewResult.imageUrl) && hasLocalComparisonReferences(previewResult)))), [android, previewResult])
+  const displayedPreview = previewUrl || (android ? latest?.imageUrl || '' : '')
+  const displayPreviewUrl = !android || isAndroidLocalImage(displayedPreview) ? displayedPreview : null
   const hasStitchRefs = Boolean(recipe.portrait || recipe.costume || recipe.pose || extraImages.length > 0)
   const hasAnyRef = hasStitchRefs || activeWorkflowImages.length > 0
 
@@ -667,14 +702,13 @@ function StudioPage() {
     }
   }
 
-  const handleHistoryRestore = (id: string) => {
-    const item = history.find(entry => entry.id === id)
+  const handleHistoryRestore = async (id: string, item?: GenerationHistoryItem) => {
     if (android && item) {
       const notice = androidRestoreNotice(item)
       if (notice) { toast.error(notice); return }
     }
     try {
-      if (restoreHistoryForm(id) === 'full') {
+      if (await restoreHistoryForm(id, item) === 'full') {
         setRestoreVersion((version) => version + 1)
         setUploadingSlot(null)
         setRandomizingSlot(null)
@@ -2060,10 +2094,11 @@ function StudioPage() {
       </details>}
 
       {/* 生成历史记录 */}
-      {history.length > 0 && (
+      {android && androidHistoryFailed && <p role="status" className="text-sm">暂时无法读取本机生成记录。配方仍可编辑。<Button variant="ghost" onClick={() => void ensureAndroidHistory().catch(() => {})}>重新读取</Button></p>}
+      {historyCount > 0 && (
         <div ref={historyRef} className="min-w-0 scroll-mt-24">
         <Section
-          title={`生成记录 (${history.length})`}
+          title={`生成记录 (${historyCount})`}
           bodyId={historyBodyId}
           collapsed={android && !historyOpen}
           className="grid-cols-2 @lg/section:grid-cols-3 @3xl/section:grid-cols-4"
@@ -2094,6 +2129,10 @@ function StudioPage() {
             </>
           }
         >
+          {android && historyOpen && !visibleHistory.settled && <p role="status">正在读取本页记录…</p>}
+          {android && historyOpen && visibleHistory.settled && !visibleHistory.rows && <p role="status">本页暂时无法读取，请重新打开记录。</p>}
+          {android && historyOpen && visibleHistory.rows?.map((item, i) => !item && <p key={visibleIds[i]} role="status"
+            ref={revealId === visibleIds[i] ? revealResultCard : undefined}>此条本机记录无法读取，其他记录不受影响。</p>)}
           {historyRows.map(({ item: h, showImage, restoreNotice, missingReferences }) => (
             <div
               key={h.id}
@@ -2136,7 +2175,7 @@ function StudioPage() {
                   {!restoreNotice && missingReferences && <p className="text-xs text-muted-foreground">还原后，缺失的参考图需要重选。</p>}
                   <Button type="button" variant="outline"
                     disabled={!hydrated || isGenerating || activeTask !== null || Boolean(restoreNotice)}
-                    onClick={() => close(() => handleHistoryRestore(h.id))}>还原表单</Button>
+                    onClick={() => close(() => handleHistoryRestore(h.id, h))}>还原表单</Button>
                   <Button type="button" variant="outline" onClick={() => {
                     void copyStudioPrompt(h.prompt).then(() => toast.success('已复制提示词'), () => toast.error('无法写入剪贴板'))
                   }}>复制提示词</Button>
@@ -2173,7 +2212,7 @@ function StudioPage() {
                   {showImage && canCompareWholeBody(h) && <Button type="button" variant="outline" className="min-h-11 w-full" onClick={() => setComparisonResult(h, true)}>对比体型</Button>}
                   {showImage && !missingReferences && <Button variant="outline" className="min-h-11 w-full" onClick={() => setComparisonResult(h)}>对比参考</Button>}
                   <div className="grid grid-cols-2 gap-1.5">
-                    <button type="button" onClick={() => handleHistoryRestore(h.id)}
+                    <button type="button" onClick={() => handleHistoryRestore(h.id, h)}
                       disabled={!hydrated || isGenerating || activeTask !== null || Boolean(restoreNotice)}
                       className="flex h-7 items-center justify-center rounded-lg bg-muted text-[11px] font-medium whitespace-nowrap text-foreground transition hover:bg-muted/70 disabled:opacity-50">还原表单</button>
                     <a href={h.imageUrl} download={`character-${h.id}.png`}
@@ -2202,7 +2241,7 @@ function StudioPage() {
           <div className="flex flex-wrap gap-1">
             {(displayPreviewUrl || isGenerating || generationError) && <Button type="button" variant="ghost" size="sm" className="min-h-11"
               onClick={() => resultRef.current?.scrollIntoView({ block: "start" })}>查看结果</Button>}
-            {history.length > 0 && <Button type="button" variant="ghost" size="sm" className="min-h-11" aria-controls={historyBodyId}
+            {historyCount > 0 && <Button type="button" variant="ghost" size="sm" className="min-h-11" aria-controls={historyBodyId}
               onClick={() => { setHistoryOpen(true); historyRef.current?.scrollIntoView({ block: "start" }) }}>生成记录</Button>}
           </div>
         </div>
@@ -2211,10 +2250,7 @@ function StudioPage() {
           prepare={() => prepareAndroidStudioRequest(recipe, apiConfig, androidPrompt.read())}>{generateButton}</StudioModerationControl> : generateButton}
       </section>}
 
-      {android && historyPick && <AndroidHistoryImagePicker includeStudio2 onClose={() => setHistoryPick(undefined)}
-        options={history.filter(item => isAndroidLocalImage(item.imageUrl)).map(item => ({
-          id: item.id, createdAt: item.createdAt, label: item.recipeSummary, preview: item.imageUrl, read: async () => item.imageUrl,
-        }))}
+      {android && historyPick && <AndroidHistoryImagePicker includeOrdinary includeStudio2 options={[]} onClose={() => setHistoryPick(undefined)}
         onPick={(url, item) => { if (putHistoryReference(historyPick, url, item.label)) setHistoryPick(undefined) }} />}
       {android && reuseImage && <Dialog open onOpenChange={open => { if (!open) setReuseImage(undefined) }}>
         <DialogContent aria-describedby={undefined}>
@@ -2236,15 +2272,15 @@ function StudioPage() {
       {android ? <AndroidImageViewer albumKey={androidAlbumKey(zoomHistoryItem)}
         imageUrl={zoomHistoryItem?.imageUrl ?? zoomImageUrl ?? ''}
         open={Boolean(zoomHistoryId || zoomImageUrl)} onOpenChange={open => { if (!open) setZoomImageUrl(null) }}
-        loadStatus={zoomHistoryId && !zoomHistoryItem ? '本机图片读取失败' : undefined}
+        loadStatus={zoomHistoryId && !isAndroidLocalImage(zoomHistoryItem?.imageUrl) ? (zoomHistory.settled ? '本机图片读取失败' : '正在读取图片…') : undefined}
         compactActions={Boolean(zoomHistoryItem)}
         primaryAction={zoomHistoryItem && <Button type="button" className="min-h-11" onClick={() => {
           setZoomImageUrl(null)
           setReuseImage(zoomHistoryItem)
         }}>用作参考图</Button>}
-        sequence={zoomHistoryItem ? { index: zoomHistoryIndex, count: previewableHistory.length, onStep: stepZoomHistory,
-          onCopy: () => void copyStudioPrompt(zoomHistoryItem.prompt).then(
-            () => toast.success('已复制提示词'), () => toast.error('无法写入剪贴板，请从历史记录手动复制')),
+        sequence={zoomHistoryIndex >= 0 ? { index: zoomHistoryIndex, count: ordinaryIds.length, onStep: stepZoomHistory,
+          onCopy: zoomHistoryItem ? () => void copyStudioPrompt(zoomHistoryItem.prompt).then(
+            () => toast.success('已复制提示词'), () => toast.error('无法写入剪贴板，请从历史记录手动复制')) : undefined,
         } : undefined} />
         : <ImageViewer imageUrl={zoomImageUrl || ''} open={Boolean(zoomImageUrl)} onOpenChange={(open) => !open && setZoomImageUrl(null)} />}
 

@@ -76,7 +76,7 @@ function Studio2Thumb({ image, label, onOpen }: { image: StoredImage; label: str
 }
 
 function Studio2Page() {
-  const { history, hydrated, bodyPresets, apiConfig } = useStudio()
+  const { loadHistoryItem, hydrated, bodyPresets, apiConfig } = useStudio()
   const { source, result: targetResult } = Route.useSearch()
   const [historyPick, setHistoryPick] = useState<PickTarget | 'promote'>()
   const [sourcePicker, setSourcePicker] = useState<{ target: PickTarget; label: string;
@@ -275,19 +275,20 @@ function Studio2Page() {
     if (!source) { autoSource.current = ''; return }
     if (!state || !hydrated || autoSource.current === source) return
     autoSource.current = source
-    const item = history.find(entry => entry.id === source)
-    if (item && isAndroidLocalImage(item.imageUrl)) void run(async () => {
+    void run(async () => {
+      const item = await loadHistoryItem(source)
+      if (!item || !isAndroidLocalImage(item.imageUrl)) throw Error('找不到所选历史图片，请从历史或相册重新选择')
       const photo = await stageStudio2Image(item.imageUrl)
       if (!active.current) return
       const { assetId, version } = latest.current!.draft
       setSketchForm(undefined)
       setPresets(bodyPresets)
       setEditor(importedEditor(photo, item.id, item.snapshot?.recipe.bodyProfile, { assetId, version }))
+    }).finally(() => {
+      if (active.current) void navigate({ search: previous => previous.source === source ? { ...previous, source: undefined } : previous, replace: true })
     })
-    else setError('找不到所选历史图片，请从历史或相册重新选择')
-    void navigate({ search: previous => ({ ...previous, source: undefined }), replace: true })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source, state, history, hydrated])
+  }, [source, state, loadHistoryItem, hydrated])
   const pickImportTarget = (selection?: CharacterVersionSelection) => {
     if (!editor?.imported) return
     setEditor(importedEditor(editor.imported.photo, editor.sourceHistoryId, editor.sourceHistoryId ? editor.imported.body : undefined, selection, editor.master))
@@ -994,20 +995,15 @@ function Studio2Page() {
         </div>
       </DialogContent>
     </Dialog>}
-    {historyPick && <AndroidHistoryImagePicker onClose={() => setHistoryPick(undefined)}
-      options={[
-        ...history.filter(item => isAndroidLocalImage(item.imageUrl)).map(item => ({
-          id: item.id, createdAt: item.createdAt, label: item.recipeSummary, preview: item.imageUrl, read: async () => item.imageUrl,
-        })),
-        ...state.history.map(item => ({
+    {historyPick && <AndroidHistoryImagePicker includeOrdinary onClose={() => setHistoryPick(undefined)}
+      options={state.history.map(item => ({
           id: 'studio2:' + item.id, createdAt: item.createdAt, label: '合成台 2 · ' + item.id.slice(0, 8),
           read: () => readStudio2Image(item.result), readPreview: () => readStudio2Image(item.result, true),
-        })),
-      ].sort((a, b) => b.createdAt - a.createdAt)}
+        }))}
       onPick={async (url, row) => {
         const target = historyPick
         if (target === 'promote') {
-          const regular = history.find(item => item.id === row.id)
+          const regular = row.id.startsWith('studio2:') ? undefined : await loadHistoryItem(row.id)
           const fromStudio2 = state.history.find(item => 'studio2:' + item.id === row.id)
           await promote(async () => url, regular?.snapshot?.recipe.bodyProfile ?? fromStudio2?.version.body, regular?.id ?? fromStudio2?.id)
         } else await run(() => setReferencePhoto(target, url))

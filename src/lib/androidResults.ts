@@ -9,7 +9,7 @@ export const RESULT_SOURCE_LABEL: Record<ResultSource, string> = {
   studio: '普通合成台', studio2: '合成台 2', studio3: '合成台 3', studio4: '合成台 4',
 }
 export type ResultRow =
-  | { source: 'studio'; item: GenerationHistoryItem }
+  | { source: 'studio'; item: Pick<GenerationHistoryItem, 'id' | 'createdAt' | 'recipeSummary'> }
   | { source: 'studio2'; item: Studio2History }
   | { source: 'studio3'; item: Studio3History }
   | { source: 'studio4'; item: Studio4History }
@@ -17,7 +17,7 @@ export type ResultRow =
 export const resultKey = ({ source, item }: ResultRow) => source + ':' + item.id
 export const resultTitle = (row: ResultRow) => (row.source === 'studio' ? row.item.recipeSummary : row.source === 'studio4' ? studio4Title(row.item) : row.item.assetName)?.trim() || '未命名结果'
 
-export function listAndroidResults(ordinary: readonly GenerationHistoryItem[], fixed: readonly Studio2History[], views: readonly Studio3History[], text: readonly Studio4History[] = []): ResultRow[] {
+export function listAndroidResults(ordinary: readonly Pick<GenerationHistoryItem, 'id' | 'createdAt' | 'recipeSummary'>[], fixed: readonly Studio2History[], views: readonly Studio3History[], text: readonly Studio4History[] = []): ResultRow[] {
   const rows: ResultRow[] = [
     ...ordinary.map(item => ({ source: 'studio' as const, item })),
     ...fixed.map(item => ({ source: 'studio2' as const, item })),

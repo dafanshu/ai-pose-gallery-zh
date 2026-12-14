@@ -16,6 +16,7 @@ import { readStudio4History, readStudio4HistoryImage, type Studio4History } from
 import { isAndroidLocalImage } from '@/lib/androidReferenceFavorites'
 import { archivePanelBounds, ARCHIVE_ANGLES } from '@/lib/androidCharacterArchive'
 import { listAndroidResults, RESULT_SOURCE_LABEL, RESULT_SOURCES, resultKey, resultTitle, type ResultRow, type ResultSource } from '@/lib/androidResults'
+import { useAndroidHistoryPrefix } from '@/lib/useAndroidHistory'
 import { useStudio } from '@/store/studioStore'
 
 export const Route = createFileRoute('/results')({
@@ -29,11 +30,14 @@ type Sources = { fixed: Studio2History[]; views: Studio3History[]; text: Studio4
 const day = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 
 function ResultsPage() {
-  const { history, hydrated } = useStudio()
   const [more, setMore] = useState<Sources>()
   const [revision, reload] = useState(0)
   const [filter, setFilter] = useState<Filter>('all')
   const [page, setPage] = useState(0)
+  // Load ordinary results only for the merged/ordinary view. Read one additional
+  // summary so preview swipes can cross a page boundary without exposing buttons.
+  const [previewDepth, setPreviewDepth] = useState(0)
+  const ordinary = useAndroidHistoryPrefix(Math.max((page + 1) * PAGE_SIZE + 1, previewDepth), filter === 'all' || filter === 'studio', revision)
   const [selected, setSelected] = useState<string>()
   const grid = useRef<HTMLDivElement>(null)
   const surface = useRef<HTMLElement>(null)
@@ -57,19 +61,21 @@ function ResultsPage() {
     })
     return () => { live = false }
   }, [revision])
-  const rows = useMemo(() => listAndroidResults(history, more?.fixed ?? [], more?.views ?? [], more?.text ?? []), [history, more])
+  const rows = useMemo(() => listAndroidResults(ordinary.rows ?? [], more?.fixed ?? [], more?.views ?? [], more?.text ?? []), [ordinary.rows, more])
   const matching = useMemo(() => filter === 'all' ? rows : rows.filter(row => row.source === filter), [filter, rows])
   const counts = useMemo(() => {
     const counts = { all: rows.length, studio: 0, studio2: 0, studio3: 0, studio4: 0 }
     rows.forEach(row => counts[row.source]++)
+    counts.all += (ordinary.failed ? 0 : ordinary.count) - counts.studio
+    counts.studio = ordinary.failed ? 0 : ordinary.count
     return counts
-  }, [rows])
-  const pageCount = Math.max(1, Math.ceil(matching.length / PAGE_SIZE))
+  }, [rows, ordinary.count, ordinary.failed])
+  const pageCount = Math.max(1, Math.ceil(counts[filter] / PAGE_SIZE))
   const index = Math.min(page, pageCount - 1)
   const current = selected ? matching.findIndex(row => resultKey(row) === selected) : -1
   const preview = matching[current]
   const pullHint = useResultsPullBack(surface, !preview, goBack)
-  const busy = !hydrated || !more
+  const busy = !more || ((filter === 'all' || filter === 'studio') && ordinary.pending)
   const turnPage = (next: number) => {
     setPage(next)
     grid.current?.scrollIntoView({ block: 'start' })
@@ -91,11 +97,12 @@ function ResultsPage() {
       <div className="flex flex-wrap gap-2" role="group" aria-label="按合成台筛选" data-no-pull-back>
         {(['all', ...RESULT_SOURCES] as const).map(key => <Button key={key} type="button"
           variant={filter === key ? 'default' : 'outline'} className="min-h-11" aria-pressed={filter === key}
-          onClick={() => { setFilter(key); setPage(0) }}>
+          onClick={() => { setFilter(key); setPage(0); setPreviewDepth(0) }}>
           {key === 'all' ? '全部' : RESULT_SOURCE_LABEL[key]}
           {!busy && (key === 'all' ? !more?.failed.length : !more?.failed.includes(key)) && <span className="tabular-nums opacity-75">{counts[key]}</span>}
         </Button>)}
       </div>
+      {ordinary.failed && (filter === 'studio' || filter === 'all') && <div role="status">普通合成台历史暂时无法读取。<Button variant="ghost" onClick={() => reload(n => n + 1)}>重新读取</Button></div>}
       {more?.failed.length ? <div role="status" className="flex flex-wrap items-center gap-2 text-sm">
         <p>暂时读不到{more.failed.map(source => RESULT_SOURCE_LABEL[source]).join('、')}的记录，其他结果仍可查看。</p>
         <Button type="button" variant="outline" onClick={() => { setMore(undefined); reload(n => n + 1) }}>重新读取</Button>
@@ -105,19 +112,22 @@ function ResultsPage() {
         {filter !== 'all' && more.failed.includes(filter) ? '这组本机记录暂无法读取。' : '这里还没有生成结果。'}
       </p>}
       <div ref={grid} className="grid scroll-mt-36 grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
-        {matching.slice(index * PAGE_SIZE, (index + 1) * PAGE_SIZE).map(row => <ResultTile key={resultKey(row)} row={row}
+        {!busy && matching.slice(index * PAGE_SIZE, (index + 1) * PAGE_SIZE).map(row => <ResultTile key={resultKey(row)} row={row}
           onOpen={() => setSelected(resultKey(row))} />)}
       </div>
       {pageCount > 1 && <div className="flex items-center justify-between gap-2" aria-label="成果分页" data-no-pull-back>
-        <Button type="button" variant="outline" disabled={index === 0} onClick={() => turnPage(index - 1)}>上一页</Button>
+        <Button type="button" variant="outline" disabled={busy || index === 0} onClick={() => turnPage(index - 1)}>上一页</Button>
         <span className="text-sm tabular-nums" aria-live="polite">{index + 1} / {pageCount} 页</span>
-        <Button type="button" variant="outline" disabled={index >= pageCount - 1} onClick={() => turnPage(index + 1)}>下一页</Button>
+        <Button type="button" variant="outline" disabled={busy || index >= pageCount - 1} onClick={() => turnPage(index + 1)}>下一页</Button>
       </div>}
     </section>
-    {preview && <ResultPreview row={preview} index={current} count={matching.length} onClose={() => setSelected(undefined)}
+    {preview && <ResultPreview row={preview} index={current} count={counts[filter]} onClose={() => { setSelected(undefined); setPreviewDepth(0) }}
       onStep={direction => {
         const next = matching[current + direction]
-        if (next) setSelected(resultKey(next))
+        if (next) {
+          setSelected(resultKey(next))
+          if (direction > 0 && current + 1 >= matching.length - 2) setPreviewDepth(previous => Math.max(previous, matching.length + PAGE_SIZE))
+        }
       }} />}
   </>
 }
@@ -125,13 +135,15 @@ function ResultsPage() {
 function ResultTile({ row, onOpen }: { row: ResultRow; onOpen: () => void }) {
   const target = useRef<HTMLButtonElement>(null)
   const [thumb, setThumb] = useState<string>()
-  const direct = row.source === 'studio' && isAndroidLocalImage(row.item.imageUrl) ? row.item.imageUrl : ''
+  const { loadHistoryItem } = useStudio()
   useEffect(() => {
-    if (row.source === 'studio') return
     let active = true
     const load = async () => {
       try {
-        if (row.source === 'studio2') {
+        if (row.source === 'studio') {
+          const url = (await loadHistoryItem(row.item.id))?.imageUrl
+          if (active && isAndroidLocalImage(url)) setThumb(url)
+        } else if (row.source === 'studio2') {
           const url = await readStudio2Image(row.item.result, true)
           if (active && isAndroidLocalImage(url)) setThumb(url)
         } else {
@@ -152,11 +164,11 @@ function ResultTile({ row, onOpen }: { row: ResultRow; onOpen: () => void }) {
       observer.observe(target.current)
     } else { void load() }
     return () => { active = false; observer?.disconnect() }
-  }, [row])
+  }, [row, loadHistoryItem])
   return <button type="button" ref={target} onClick={onOpen} aria-label={`预览：${resultTitle(row)} · ${RESULT_SOURCE_LABEL[row.source]}`}
     className="min-w-0 space-y-2 rounded-xl border bg-card p-2 text-left focus-visible:outline-2 focus-visible:outline-ring">
     <div className="relative grid aspect-square min-w-0 place-items-center overflow-hidden rounded-lg bg-muted">
-      {direct || thumb ? <img className="size-full object-contain" loading="lazy" decoding="async" src={direct || thumb} alt="" />
+      {thumb ? <img className="size-full object-contain" loading="lazy" decoding="async" src={thumb} alt="" />
         : <ImageIcon className="size-6 text-muted-foreground" aria-hidden="true" />}
       {row.source === 'studio3' && <span className="absolute bottom-1 right-1 rounded bg-background/90 px-1.5 py-0.5 text-xs">{row.item.kind === 'character_card' ? '角色卡' : '视角组'}</span>}
     </div>
@@ -171,6 +183,7 @@ function ResultPreview({ row, count, index, onClose, onStep }: {
   row: ResultRow; count: number; index: number; onClose: () => void; onStep: (direction: -1 | 1) => void
 }) {
   const key = resultKey(row)
+  const { loadHistoryItem } = useStudio()
   const isTurnaround = row.source === 'studio3' && row.item.kind !== 'character_card'
   const [loaded, setLoaded] = useState<{ key: string; url: string }>()
   const [angled, setAngled] = useState<{ key: string; index: number }>()
@@ -181,12 +194,12 @@ function ResultPreview({ row, count, index, onClose, onStep }: {
   useEffect(() => {
     let active = true
     const load = async () => {
-      const data = row.source === 'studio' ? row.item.imageUrl : row.source === 'studio2' ? await readStudio2Image(row.item.result) : row.source === 'studio4' ? await readStudio4HistoryImage(row.item.id) : await readStudio3HistoryImage(row.item.id, true)
+      const data = row.source === 'studio' ? (await loadHistoryItem(row.item.id))?.imageUrl : row.source === 'studio2' ? await readStudio2Image(row.item.result) : row.source === 'studio4' ? await readStudio4HistoryImage(row.item.id) : await readStudio3HistoryImage(row.item.id, true)
       return isAndroidLocalImage(data) ? data : ''
     }
     void load().then(url => { if (active) setLoaded({ key, url }) }, () => { if (active) setLoaded({ key, url: '' }) })
     return () => { active = false }
-  }, [key, row])
+  }, [key, row, loadHistoryItem])
   const original = loaded?.key === key ? loaded.url : undefined
   useEffect(() => {
     if (!isTurnaround || !original) return
