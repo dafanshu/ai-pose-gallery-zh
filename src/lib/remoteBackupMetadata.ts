@@ -96,6 +96,7 @@ export async function studio2BackupMetadata(item: Studio2History, version: numbe
     kind: 'studio2', changes: draft.changes.filter(key => edits.includes(key)),
     outfitMode: draft.outfitMode ?? (draft.changes.includes('outfit') ? 'image' : null),
     followPoseFraming: draft.followPoseFraming === true,
+    ...(draft.changes.includes('pose') && draft.uprightPose === true ? { uprightPose: true } : {}),
     descriptions: Object.fromEntries(edits.flatMap(key => typeof draft.descriptions[key] === 'string' ? [[key, draft.descriptions[key]]] : [])),
     outfitStyle: draft.outfitStyle ? { description: draft.outfitStyle } : null,
     character: { assetId: await identifier(draft.assetId), version: item.version.number, bodyProfile: bodySnapshot(item.version.body) },

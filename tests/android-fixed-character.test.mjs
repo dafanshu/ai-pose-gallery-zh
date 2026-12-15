@@ -464,3 +464,29 @@ test('saving a Studio 2 result targets its original role and version, not the ne
   assert.equal(studio2ResultMasterTarget([assets[0], { ...assets[1], versions: [newer] }], result), undefined)
   assert.equal(studio2ResultMasterTarget(assets, { ...result, version: { ...version, master: other.master } }), undefined)
 })
+
+test('upright is opt-in and keeps the selected camera, facing and image roles', () => {
+  const base = draft({ changes: ['pose'], pose: ref('pose'), poseFacing: 'rear',
+    followPoseFraming: true, descriptions: { pose: '手臂自然下垂' } })
+  const off = planFixedEdit(base, version)
+  const on = planFixedEdit({ ...base, uprightPose: true }, version)
+  assert.doesNotMatch(off.prompt, /人物直立（独立站立）/)
+  assert.deepEqual(off.references, on.references)
+  assert.equal(on.request.prompt, on.prompt)
+  assert.match(on.prompt, /人物直立（独立站立）.*不再倚靠.*不拉长腿/)
+  assert.match(on.prompt, /不覆盖直立与落地支撑.*手臂自然下垂/)
+  assert.match(on.prompt, /镜头与构图跟随图2/)
+  assert.match(on.prompt, /人物朝向：正背面/)
+  assert.match(on.prompt, /保持图1的服饰与配饰/)
+  const restored = restoreStudio2Draft({ draft: { ...base, uprightPose: true }, references: on.references })
+  assert.equal(planFixedEdit(restored, version).prompt, on.prompt)
+})
+
+test('upright alone supplies an action without an image and is ignored when action is off', () => {
+  const on = planFixedEdit(draft({ changes: ['pose'], uprightPose: true, followPoseFraming: true }), version)
+  assert.deepEqual(on.references.map(row => row.image.id), ['master'])
+  assert.match(on.prompt, /镜头与构图沿用图1/)
+  assert.match(on.prompt, /人物直立（独立站立）/)
+  const inactive = draft({ outfit: ref('outfit'), uprightPose: true })
+  assert.equal(planFixedEdit(inactive, version).prompt, planFixedEdit({ ...inactive, uprightPose: false }, version).prompt)
+})

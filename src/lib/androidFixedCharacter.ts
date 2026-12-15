@@ -29,10 +29,13 @@ const POSE_FACING_RULES: Record<Exclude<Studio2PoseFacing, 'auto'>, string> = {
   'rear-lookback': '人物朝向：背面回眸。肩胸和骨盆仍背向镜头，只转动头部自然回眸。只呈现自然转头角度下可见的脸部，不转动躯干来露出正脸。',
 }
 
+const UPRIGHT_POSE_RULE = '人物直立（独立站立）：让人物离开原支撑物，躯干自然直立，重心落在承重脚或两脚之间；画内可见的承重脚鞋底实踩地面。背、臀和手肘不再倚靠墙面、椅背或台面。与姿势参考或动作文字冲突时，以独立直立和落地支撑为准；保留相容的朝向、脚位和自然屈膝。只改关节角度与支撑，不拉长腿、不抬高髋位、不收窄臀胯，不为展示站姿改变机位或裁切。'
+
 export type Studio2Draft = {
   assetId: string; version: number; changes: Change[]; outfit?: StoredImage; pose?: StoredImage
   outfitMode?: 'image' | 'style-only'; outfitStyle?: string
   followPoseFraming?: boolean
+  uprightPose?: boolean
   poseFacing?: Studio2PoseFacing
   modestCoverage?: boolean
   extras: ExtraReference[]; descriptions: Partial<Record<Change, string>>
@@ -169,12 +172,13 @@ export function planFixedEdit(draft: Studio2Draft, version?: CharacterVersion) {
   const poseOutfitConflict = studio2OutfitPoseConflict(draft)
   if (poseOutfitConflict) throw Error(poseOutfitConflict)
   const outfitAndPose = has('outfit') && has('pose')
+  const uprightPose = has('pose') && draft.uprightPose === true
   const notes = (key: Change) => (draft.descriptions[key] || '').trim()
   const styleOnly = has('outfit') && draft.outfitMode === 'style-only'
   const outfitStyle = styleOnly ? draft.outfitStyle?.trim() : undefined
   if (styleOnly && !outfitStyle) throw Error('请先填写款式描述；「只取款式」不会从参考图自动提取')
   for (const key of Object.keys(CHANGES) as Change[]) {
-    if (key === 'outfit' && styleOnly) continue
+    if ((key === 'outfit' && styleOnly) || (key === 'pose' && uprightPose)) continue
     const hasImage = (key === 'outfit' && draft.outfit) || (key === 'pose' && draft.pose) || draft.extras.some(item => item.kind === key)
     if (has(key) && !notes(key) && !hasImage) throw Error(`请为「${CHANGES[key]}」填写目标或选择参考图`)
   }
@@ -243,9 +247,10 @@ export function planFixedEdit(draft: Studio2Draft, version?: CharacterVersion) {
         ? `图${pose}是动作的视觉来源。落实其主要关节姿态、${facing ? '' : '身体朝向、'}重心和支撑关系，不回退到母版原动作。`
         : `落实下方动作目标的主要关节姿态、${facing ? '' : '朝向、'}重心和支撑关系，不回退到母版原动作。`),
       facing && `${facing} 人物相对镜头的朝向以此为准；优先于母版、身份图、服饰图、姿势图和动作文字中的不同朝向。不通过转动相机或改变取景来满足朝向；在相容时保留其余动作、左右关系、重心和支撑点。`,
+      uprightPose && UPRIGHT_POSE_RULE,
       followFraming ? `镜头与构图跟随图${pose}：保留机位、透视、景别和可见范围；半身不补全全身，不为展示服装而拉远或扩大裁切。` :
         `镜头与构图沿用图${master}的机位、透视、景别和取景范围，不采用姿势参考的裁切或镜头，不因动作变化主动拉近或拉远。`,
-      has('pose') && (notes('pose') ? `动作目标（${facing ? '不覆盖上面选定的人物朝向；' : ''}只描述动作，不改已确定的镜头或构图）：${notes('pose')}。` : '')],
+      has('pose') && (notes('pose') ? `动作目标（${facing ? '不覆盖上面选定的人物朝向；' : ''}${uprightPose ? '不覆盖直立与落地支撑；' : ''}只描述动作，不改已确定的镜头或构图）：${notes('pose')}。` : '')],
     STYLE_PROMPT: ['【背景、光影与画风】', ...(['background', 'light', 'style'] as const).flatMap(key =>
       has(key) ? [alts(key), target(key)] : [preserve(key)]), '表现方式不得改动已确定的比例、可见范围或镜头透视。'],
     OUTPUT_PROMPT: ['【最终输出约束】', separateIdentity

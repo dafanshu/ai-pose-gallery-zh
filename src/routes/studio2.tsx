@@ -549,7 +549,7 @@ function Studio2Page() {
       onChange={e => {
         const checked = e.currentTarget.checked
         updateDraft({ changes: checked ? [...draft.changes, key] : draft.changes.filter(k => k !== key),
-          ...(!checked && key === 'pose' ? { followPoseFraming: false } : {}) })
+          ...(!checked && key === 'pose' ? { followPoseFraming: false, uprightPose: false } : {}) })
       }} />
       {shotLabel(key)}
       <span className="ml-auto text-xs font-normal text-muted-foreground">{draft.changes.includes(key) ? '本次修改' : '沿用母版'}</span>
@@ -613,7 +613,7 @@ function Studio2Page() {
           maxLength={1000} onChange={e => editText('pose', e.currentTarget.value)} />
         <details className="space-y-2 rounded-lg border px-2 pb-1">
           <summary className="min-h-11 cursor-pointer py-3 text-xs">
-            朝向与取景 · {STUDIO2_POSE_FACINGS[draft.poseFacing ?? 'auto']} · {draft.pose && draft.followPoseFraming ? '跟随姿势图' : '沿用母版'}
+            朝向与取景 · {STUDIO2_POSE_FACINGS[draft.poseFacing ?? 'auto']} · {draft.pose && draft.followPoseFraming ? '跟随姿势图' : '沿用母版'}{draft.uprightPose === true ? ' · 人物直立' : ''}
           </summary>
         <label className="grid gap-1 text-sm">人物朝向
           <select className={field} value={draft.poseFacing ?? 'auto'} onChange={e => {
@@ -632,6 +632,12 @@ function Studio2Page() {
         <p className="text-xs text-muted-foreground">{draft.pose && draft.followPoseFraming
           ? '保留姿势图的机位、景别及裁切，半身不补全。'
           : '仅换动作，保留母版机位、景别和裁切。'}</p>
+        <label className="flex min-h-9 items-center gap-2 text-sm">
+          <input type="checkbox" checked={draft.uprightPose === true}
+            onChange={e => updateDraft({ uprightPose: e.currentTarget.checked })} />
+          人物直立（不倚靠）
+        </label>
+        <p className="text-xs text-muted-foreground">只约束站姿与落地支撑，不改变人物朝向或取景。</p>
         <p className="text-xs text-muted-foreground">参考图未展示、但新视角会看到的衣面会按当前款式保守补全，不额外露肤，不扩大取景。</p>
         </details>
       </>}
