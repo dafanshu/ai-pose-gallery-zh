@@ -645,7 +645,15 @@ function Studio2Page() {
   </div>
   return <>
     <header className="space-y-1">
-      <h1 className="text-xl font-semibold">合成台 2</h1>
+      <div className="flex items-center justify-between gap-2">
+        <h1 className="min-w-0 text-xl font-semibold">合成台 2</h1>
+        <Button type="button" variant="outline" className="min-h-11 shrink-0" aria-controls="studio2-generation-history" onClick={() => {
+          const history = resultHistory.current
+          if (!history) return
+          history.open = true
+          history.scrollIntoView({ block: 'start' })
+        }}>生成历史</Button>
+      </div>
       <p className="text-sm text-muted-foreground">用同一人物母版，换姿势、服饰和背景。</p>
     </header>
     {error && <p role="alert" className="rounded-lg border border-destructive/50 p-2 text-sm text-destructive">{error}</p>}
@@ -899,7 +907,7 @@ function Studio2Page() {
       <p className="text-xs text-muted-foreground">点击生成仅将上方列出的参考图和提示词发送给 {provider.name}，可能产生费用。</p>
       {lastRun && state.history[0]?.id === lastRun && <div className="w-28">{thumb(state.history[0].result, '最新结果', () => showHistory(lastRun))}</div>}
     </section>
-    <details ref={resultHistory} className={panel}>
+    <details id="studio2-generation-history" ref={resultHistory} className={panel + " scroll-mt-24"}>
       <summary className="cursor-pointer font-semibold">合成台 2 的生成历史（{state.history.length}）</summary>
       {state.history.length === 0 && <p className="text-sm text-muted-foreground">暂无生成记录。</p>}
       {state.history.slice(0, historyLimit).map(item => <article key={item.id}

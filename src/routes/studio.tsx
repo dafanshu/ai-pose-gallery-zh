@@ -323,6 +323,10 @@ function StudioPage() {
   const [androidModelParamsOpen, setAndroidModelParamsOpen] = useState(false)
   const modelParamsId = useId()
   const historyBodyId = useId()
+  const openGenerationHistory = () => {
+    setHistoryOpen(true)
+    historyRef.current?.scrollIntoView({ block: 'start' })
+  }
   const [extraCropId, setExtraCropId] = useState<string | null>(null)
   const [extraUrlInput, setExtraUrlInput] = useState('')
   const [showUrlInput, setShowUrlInput] = useState(false)
@@ -823,10 +827,12 @@ function StudioPage() {
       <PageHeader
         title="AI 角色合成台"
         actions={
+          android ? <Button type="button" variant="outline" className="min-h-11 shrink-0"
+            aria-controls={historyBodyId} onClick={openGenerationHistory}>生成历史</Button> :
           activeProvider === 'comfyui' ? <ComfyConnectionStatus compact /> : <Button variant="outline" size="sm" asChild>
             <Link to="/settings">
               <KeyRoundIcon className="size-4" />
-              {android ? '厂商设置' : providerCfg.apiKey.trim() ? `${providerMeta.shortName} 已配置` : '配置 API Key'}
+              {providerCfg.apiKey.trim() ? `${providerMeta.shortName} 已配置` : '配置 API Key'}
             </Link>
           </Button>
         }
@@ -2094,9 +2100,9 @@ function StudioPage() {
       </details>}
 
       {/* 生成历史记录 */}
-      {android && androidHistoryFailed && <p role="status" className="text-sm">暂时无法读取本机生成记录。配方仍可编辑。<Button variant="ghost" onClick={() => void ensureAndroidHistory().catch(() => {})}>重新读取</Button></p>}
-      {historyCount > 0 && (
+      {(android || historyCount > 0) && (
         <div ref={historyRef} className="min-w-0 scroll-mt-24">
+        {android && androidHistoryFailed && <p role="status" className="text-sm">暂时无法读取本机生成记录。配方仍可编辑。<Button variant="ghost" onClick={() => void ensureAndroidHistory().catch(() => {})}>重新读取</Button></p>}
         <Section
           title={`生成记录 (${historyCount})`}
           bodyId={historyBodyId}
@@ -2108,7 +2114,7 @@ function StudioPage() {
                 aria-expanded={historyOpen} aria-controls={historyBodyId} onClick={() => setHistoryOpen(open => !open)}>
                 {historyOpen ? '收起记录' : '查看记录'}
               </Button>}
-              {(!android || historyOpen) && <AlertDialog>
+              {(!android || (historyOpen && historyCount > 0)) && <AlertDialog>
                 <AlertDialogTrigger asChild>
                   <Button type="button" variant="ghost" size="sm" aria-label="清空生成记录">
                     <Trash2Icon className="size-3.5" />
@@ -2129,8 +2135,10 @@ function StudioPage() {
             </>
           }
         >
-          {android && historyOpen && !visibleHistory.settled && <p role="status">正在读取本页记录…</p>}
-          {android && historyOpen && visibleHistory.settled && !visibleHistory.rows && <p role="status">本页暂时无法读取，请重新打开记录。</p>}
+          {android && historyOpen && !androidHistoryFailed && androidHistoryIds == null && <p role="status">正在读取本机历史…</p>}
+          {android && historyOpen && androidHistoryIds != null && !historyCount && <p className="text-sm text-muted-foreground">暂无生成记录。</p>}
+          {android && historyOpen && historyCount > 0 && !visibleHistory.settled && <p role="status">正在读取本页记录…</p>}
+          {android && historyOpen && historyCount > 0 && visibleHistory.settled && !visibleHistory.rows && <p role="status">本页暂时无法读取，请重新打开记录。</p>}
           {android && historyOpen && visibleHistory.rows?.map((item, i) => !item && <p key={visibleIds[i]} role="status"
             ref={revealId === visibleIds[i] ? revealResultCard : undefined}>此条本机记录无法读取，其他记录不受影响。</p>)}
           {historyRows.map(({ item: h, showImage, restoreNotice, missingReferences }) => (
@@ -2242,7 +2250,7 @@ function StudioPage() {
             {(displayPreviewUrl || isGenerating || generationError) && <Button type="button" variant="ghost" size="sm" className="min-h-11"
               onClick={() => resultRef.current?.scrollIntoView({ block: "start" })}>查看结果</Button>}
             {historyCount > 0 && <Button type="button" variant="ghost" size="sm" className="min-h-11" aria-controls={historyBodyId}
-              onClick={() => { setHistoryOpen(true); historyRef.current?.scrollIntoView({ block: "start" }) }}>生成记录</Button>}
+              onClick={openGenerationHistory}>生成记录</Button>}
           </div>
         </div>
         {activeProvider === 'gpt' ? <StudioModerationControl scope={[recipe, apiConfig]} subscribe={androidPrompt.subscribe}

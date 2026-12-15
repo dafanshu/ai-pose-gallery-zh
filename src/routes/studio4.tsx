@@ -46,6 +46,7 @@ function Studio4Page() {
   const templateApplied = useRef(false)
   const templateButton = useRef<HTMLButtonElement>(null)
   const textarea = useRef<HTMLTextAreaElement>(null)
+  const historySection = useRef<HTMLDetailsElement>(null)
   const attempted = useRef<string>(undefined)
 
   useBlocker({ shouldBlockFn: ({ current, next }) => pending.current && current.pathname !== next.pathname, enableBeforeUnload: () => pending.current })
@@ -140,7 +141,13 @@ function Studio4Page() {
   const preview = useStudio4Image(current?.id, unsaved?.item.id === current?.id ? unsaved?.dataUrl : undefined)
   return <>
     <header>
-      <h1 className="text-xl font-semibold">合成台 4 · 通用文生图</h1>
+      <div className="flex items-center justify-between gap-2">
+        <h1 className="min-w-0 text-xl font-semibold">合成台 4 · 通用文生图</h1>
+        <Button type="button" variant="outline" className="min-h-11 shrink-0" aria-controls="studio4-generation-history" onClick={() => {
+          setHistoryOpen(true)
+          historySection.current?.scrollIntoView({ block: 'start' })
+        }}>生成历史</Button>
+      </div>
       <p className="mt-1 text-sm text-muted-foreground">不加附件时只发送提示词；有附件时连同提示词一起发送，不自动添加人物模板。</p>
     </header>
     <section className="min-w-0 space-y-3 rounded-xl border bg-card p-3" aria-labelledby="studio4-prompt-label">
@@ -188,8 +195,8 @@ function Studio4Page() {
       </div>}
     </section>
     <div className="min-w-0 pb-16">
-      <details open={historyOpen} onToggle={event => setHistoryOpen(event.currentTarget.open)}
-        className="min-w-0 rounded-xl border bg-card px-3">
+      <details id="studio4-generation-history" ref={historySection} open={historyOpen} onToggle={event => setHistoryOpen(event.currentTarget.open)}
+        className="min-w-0 scroll-mt-24 rounded-xl border bg-card px-3">
         <summary className="min-h-11 cursor-pointer py-3 text-sm font-semibold">生成历史（{rows.length}）</summary>
         {historyOpen && <div className="min-w-0 space-y-2 pb-3">
           {readError && <p role="alert" className="text-sm">未能读取已有历史。请重新打开合成台 4 后重试。</p>}
