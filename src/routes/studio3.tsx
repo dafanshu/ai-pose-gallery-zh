@@ -1,3 +1,4 @@
+import { AndroidStudioGenerateDock } from '@/components/studio/AndroidStudioGenerateDock'
 import { AndroidDiagnosticCopy } from '@/components/studio/AndroidDiagnosticCopy'
 import { androidDiagnosticSummary } from '@/lib/androidGenerationDiagnostics'
 import { StudioModerationControl } from '@/components/studio/StudioModerationControl'
@@ -303,13 +304,6 @@ function Studio3Page() {
         </div>
         <p className="text-xs text-muted-foreground">切换只替换提示词，母版和生图设置不变。每次只生成当前版本。</p>
       </fieldset>}
-      {(() => {
-        const disabled = !master || busy || loading || !historyReady
-        const button = <Button type="button" className="min-h-11 w-full sm:w-auto" disabled={disabled}
-          onClick={() => void generate()}>{busy ? `正在生成${outputLabel}…` : `生成${outputLabel}`}</Button>
-        return provider.id === 'gpt' ? <StudioModerationControl scope={[master, settings, currentPrompt]} disabled={disabled}
-          prepare={() => prepareStudio3Request(planStudio3(master, settings, promptVersion, output), readStudio2Image)}>{button}</StudioModerationControl> : button
-      })()}
       {error && <p role="alert" className="whitespace-pre-wrap break-words text-sm text-destructive">{error}</p>}
       {error && <AndroidDiagnosticCopy text={generationDiagnostic} />}
     </section>
@@ -412,6 +406,15 @@ function Studio3Page() {
       <Button type="button" variant="outline" size="sm" className="my-2 min-h-11" onClick={() => copyPrompt(currentPrompt)}>复制提示词</Button>
       <p className="whitespace-pre-wrap text-sm text-muted-foreground">{currentPrompt}</p>
     </details>
+    <AndroidStudioGenerateDock>
+      {(() => {
+        const disabled = !master || busy || loading || !historyReady
+        const button = <Button type="button" className="min-h-11 w-full sm:w-auto" disabled={disabled}
+          onClick={() => void generate()}>{busy ? `正在生成${outputLabel}…` : `生成${outputLabel}`}</Button>
+        return provider.id === 'gpt' ? <StudioModerationControl scope={[master, settings, currentPrompt]} disabled={disabled}
+          prepare={() => prepareStudio3Request(planStudio3(master, settings, promptVersion, output), readStudio2Image)}>{button}</StudioModerationControl> : button
+      })()}
+    </AndroidStudioGenerateDock>
   </>
 }
 

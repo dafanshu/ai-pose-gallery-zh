@@ -1,3 +1,4 @@
+import { AndroidStudioGenerateDock } from '@/components/studio/AndroidStudioGenerateDock'
 import { AndroidFaceTemplates } from '@/components/studio/AndroidFaceTemplates'
 import { readFaceTemplateDraft, writeFaceTemplateDraft } from '@/lib/androidFaceTemplate'
 import { AndroidDiagnosticCopy } from '@/components/studio/AndroidDiagnosticCopy'
@@ -2241,7 +2242,7 @@ function StudioPage() {
         </div>
       )}
 
-      {android && <section aria-label="生成操作" className="sticky bottom-0 z-20 min-w-0 space-y-1 border-t bg-background px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 shadow-[0_-4px_14px_-8px_rgba(0,0,0,0.4)]">
+      {android && <AndroidStudioGenerateDock className="space-y-1">
         <div className="flex flex-wrap items-center justify-between gap-x-2">
           <p className="min-w-0 text-xs text-muted-foreground" aria-live="polite">
             {sentReferenceCount ? `计划发送 ${sentReferenceCount} 张参考图` : "至少需要一张可发送的参考图"}
@@ -2256,7 +2257,7 @@ function StudioPage() {
         {activeProvider === 'gpt' ? <StudioModerationControl scope={[recipe, apiConfig]} subscribe={androidPrompt.subscribe}
           disabled={!hydrated || !!activeTask || isGenerating || uploadingSlot !== null || missingReferences.length > 0 || referencePlan?.outfitText === '' || referencePlan?.poseText === ''}
           prepare={() => prepareAndroidStudioRequest(recipe, apiConfig, androidPrompt.read())}>{generateButton}</StudioModerationControl> : generateButton}
-      </section>}
+      </AndroidStudioGenerateDock>}
 
       {android && historyPick && <AndroidHistoryImagePicker includeOrdinary includeStudio2 options={[]} onClose={() => setHistoryPick(undefined)}
         onPick={(url, item) => { if (putHistoryReference(historyPick, url, item.label)) setHistoryPick(undefined) }} />}

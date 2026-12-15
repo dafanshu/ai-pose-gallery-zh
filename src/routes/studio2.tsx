@@ -1,3 +1,4 @@
+import { AndroidStudioGenerateDock } from '@/components/studio/AndroidStudioGenerateDock'
 import { AndroidDiagnosticCopy } from '@/components/studio/AndroidDiagnosticCopy'
 import { androidDiagnosticSummary, androidGenerationError } from '@/lib/androidGenerationDiagnostics'
 import { StudioModerationControl } from '@/components/studio/StudioModerationControl'
@@ -954,7 +955,7 @@ function Studio2Page() {
       </article>)}
       {state.history.length > historyLimit && <Button type="button" variant="outline" onClick={() => setHistoryLimit(count => count + 6)}>加载更多</Button>}
     </details>
-    <section aria-label="生成操作" className="sticky bottom-0 z-20 mt-3 space-y-1 border-t bg-background px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2 shadow-[0_-4px_14px_-8px_rgba(0,0,0,0.4)]">
+    <AndroidStudioGenerateDock className="space-y-1">
       <p className="text-sm font-medium" aria-live="polite">本次：{editSummary.length ? '改' + editSummary.join('、') : '尚未选择修改项'}</p>
       {version && <p className="text-xs text-muted-foreground">
         {!draft.changes.includes('outfit') && (draft.modestCoverage === true ? '服饰沿用母版，仅补必要遮盖 · ' : '服饰沿用母版 · ')}
@@ -974,7 +975,7 @@ function Studio2Page() {
         return provider.id === 'gpt' ? <StudioModerationControl scope={[draft, version]} disabled={disabled}
           prepare={async () => (await prepareEdit(latest.current!.draft)).submission}>{button}</StudioModerationControl> : button
       })()}
-    </section>
+    </AndroidStudioGenerateDock>
     {sourcePicker && <Dialog open onOpenChange={open => { if (!open) setSourcePicker(undefined) }}>
       <DialogContent showCloseButton={false} className="max-h-[85dvh] gap-4 overflow-y-auto" onCloseAutoFocus={event => {
         const action = nextSourceAction.current
