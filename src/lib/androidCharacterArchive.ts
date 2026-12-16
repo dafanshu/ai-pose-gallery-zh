@@ -25,6 +25,7 @@ export const archiveVersionPrefix = ({ assetId, version, masterId }: Target) =>
   PREFIX + [assetId, version, masterId].map(value => encodeURIComponent(value)).join(':') + ':'
 
 export function archiveTarget(assets: CharacterAsset[], result: Studio3History) {
+  if (result.historySource) return undefined
   const snapshot = result.snapshot
   if (!snapshot) return
   const asset = assets.find(row => row.id === snapshot.assetId)

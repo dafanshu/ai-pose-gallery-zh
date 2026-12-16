@@ -117,8 +117,8 @@ export async function studio3BackupMetadata(item: Studio3History, version: numbe
     kind: 'studio3',
     ...(item.kind === 'character_card' ? { output: item.kind } :
       { promptVersion: snapshot?.promptVersion === 'camera_locked' ? 'camera_locked' : 'original' }),
-    character: { name: item.assetName, version: item.version,
-      ...(snapshot ? { assetId: await identifier(snapshot.assetId) } : {}) },
+    ...(item.historySource ? {} : { character: { name: item.assetName, version: item.version,
+      ...(snapshot ? { assetId: await identifier(snapshot.assetId) } : {}) } }),
     slots: { master: snapshot ? await ref({ id: snapshot.masterId }) : null },
   }, generation: {
     provider: snapshot?.provider ?? 'unknown', model: snapshot?.model ?? 'unknown', finalPrompt: item.prompt,

@@ -91,14 +91,16 @@ export type Studio3Selection = { assetId: string; version: number }
 export type Studio3Draft = Studio3Selection & { settings?: Studio3Settings; promptVersion?: Studio3PromptVersion; output?: Studio3Output }
 export type Studio3History = {
   id: string; assetName: string; version: number; createdAt: number; prompt: string; kind?: Studio3Output
+  historySource?: { id: string; label: string }
   // The old single-result slot did not record the submitted model or source ID.
   snapshot?: { assetId: string; masterId: string; provider: AndroidProvider; model: string; quality: string; size: string; promptVersion?: Studio3PromptVersion }
 }
 type LegacyResult = Omit<Studio3History, 'prompt' | 'snapshot'> & { dataUrl: string }
 
-export function createStudio3Record(assetId: string, assetName: string, version: number, plan: ReturnType<typeof planStudio3>): Studio3History {
+export function createStudio3Record(assetId: string, assetName: string, version: number, plan: ReturnType<typeof planStudio3>, historySource?: Studio3History['historySource']): Studio3History {
   const { master, prompt, kind, ...settings } = plan
   return { id: crypto.randomUUID(), assetName, version, createdAt: Date.now(), prompt,
+    ...(historySource ? { historySource } : {}),
     ...(kind === 'character_card' ? { kind } : {}),
     snapshot: { assetId, masterId: master.id, ...settings } }
 }

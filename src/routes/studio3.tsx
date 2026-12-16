@@ -1,3 +1,4 @@
+import { AndroidHistoryImagePicker, historyImageSourceLabel } from '@/components/studio/AndroidHistoryImagePicker'
 import { AndroidStudioGenerateDock } from '@/components/studio/AndroidStudioGenerateDock'
 import { AndroidDiagnosticCopy } from '@/components/studio/AndroidDiagnosticCopy'
 import { androidDiagnosticSummary } from '@/lib/androidGenerationDiagnostics'
@@ -34,6 +35,11 @@ function Studio3Page() {
   const [loading, setLoading] = useState(true)
   const [selection, setSelection] = useState<Studio3Draft>({ assetId: '', version: 0 })
   const [pickerOpen, setPickerOpen] = useState(false)
+  const [historyPickerOpen, setHistoryPickerOpen] = useState(false)
+  const [historyReference, setHistoryReference] = useState<{
+    image: Awaited<ReturnType<typeof stageStudio2Image>>
+    source: NonNullable<Studio3History['historySource']>
+  }>()
   const [history, setHistory] = useState<Studio3History[]>([])
   const [historyReady, setHistoryReady] = useState(false)
   const [historyError, setHistoryError] = useState('')
@@ -73,7 +79,8 @@ function Studio3Page() {
   const live = useRef(false)
   const asset = state?.assets.find(row => row.id === selection.assetId)
   const version = asset?.versions.find(row => row.number === selection.version)
-  const master = version?.master
+  const master = historyReference?.image.image ?? version?.master
+  const readMaster = historyReference ? async () => historyReference.image.value : readStudio2Image
   const settings = selection.settings ?? state?.draft
   const promptVersion = resolveStudio3PromptVersion(selection.promptVersion)
   const output = resolveStudio3Output(selection.output)
@@ -124,6 +131,7 @@ function Studio3Page() {
     void writeStudio3Draft(next).catch(() => toast.error('未能记住选择，本次仍可使用'))
   }
   const pick = (next: CharacterVersionSelection) => {
+    setHistoryReference(undefined)
     select({ ...next, settings: selection.settings, promptVersion, output })
     setPickerOpen(false)
   }
@@ -137,6 +145,7 @@ function Studio3Page() {
       toast.error('当时的生图模型已不可用，当前表单未更改。')
       return
     }
+    setHistoryReference(undefined)
     select({ assetId: match.id, version: item.version, output: resolveStudio3Output(item.kind), promptVersion: resolveStudio3PromptVersion(snapshot?.promptVersion), settings: snapshot &&
       { provider: snapshot.provider, model: snapshot.model, quality: snapshot.quality } })
     setPreviewId(undefined)
@@ -174,15 +183,17 @@ function Studio3Page() {
   }
 
   const generate = async () => {
-    if (!asset || !version || pending.current || !historyReady) return
+    if (!master || (!historyReference && (!asset || !version)) || pending.current || !historyReady) return
     pending.current = true
     setBusy(true)
     setError('')
     setGenerationDiagnostic('')
     try {
-      const plan = planStudio3(version.master, settings, promptVersion, output)
-      const dataUrl = await generateStudio3(plan, readStudio2Image, androidStudio.generate)
-      const item = createStudio3Record(asset.id, asset.name, version.number, plan)
+      const plan = planStudio3(master, settings, promptVersion, output)
+      const dataUrl = await generateStudio3(plan, readMaster, androidStudio.generate)
+      const item = historyReference
+        ? createStudio3Record('', historyReference.source.label, 0, plan, historyReference.source)
+        : createStudio3Record(asset!.id, asset!.name, version!.number, plan)
       if (live.current) setUnsaved({ item, dataUrl })
       let entries: [string, unknown][] = []
       let backupProblem = false
@@ -245,12 +256,28 @@ function Studio3Page() {
       {asset && version && <div className="flex flex-wrap gap-2">
         <AndroidCharacterArchive asset={asset} version={version} disabled={busy || archiving} />
       </div>}
-      {version && <div key={JSON.stringify([asset?.id, version.number])} className="grid grid-cols-3 gap-2 sm:gap-3" aria-label="当前版本的参考图">
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" variant="outline" className="min-h-11" disabled={busy || archiving || loading}
+          onClick={() => setHistoryPickerOpen(true)}>从生成历史选</Button>
+        {historyReference && <Button type="button" variant="ghost" className="min-h-11" disabled={busy || archiving}
+          onClick={() => setHistoryReference(undefined)}>移除历史参考图</Button>}
+      </div>
+      {historyPickerOpen && <AndroidHistoryImagePicker currentSource="studio3" pngJpegOnly onClose={() => setHistoryPickerOpen(false)}
+        onPick={async (url, item) => {
+          const image = await stageStudio2Image(url)
+          if (!live.current) return
+          setHistoryReference({ image, source: { id: item.id, label: historyImageSourceLabel(item.source) + ' 历史参考图' } })
+          setHistoryPickerOpen(false)
+        }} />}
+      {historyReference ? <div className="flex items-center gap-3 text-sm">
+        <img className="h-24 w-20 rounded border object-contain" src={historyReference.image.thumb} alt="当前历史参考图" />
+        <p>{historyReference.source.label}。仅用于当前生成，不替换母版。</p>
+      </div> : version && <div key={JSON.stringify([asset?.id, version.number])} className="grid grid-cols-3 gap-2 sm:gap-3" aria-label="当前版本的参考图">
         <AndroidCharacterReferencePreview label="造型母版" image={version.master} note="用于生成" />
         <AndroidCharacterReferencePreview label="身份图" image={version.identity} note={version.identity?.id === version.master.id ? '与母版同图' : '仅供核对'} />
         <AndroidCharacterReferencePreview label="形体基准" image={version.shape} note={version.shape ? '仅供核对' : undefined} />
       </div>}
-      <p className="text-xs text-muted-foreground">生成时只发送造型母版，身份图和形体基准仅供本机预览。全身母版保留头脚，半身母版不补画。</p>
+      <p className="text-xs text-muted-foreground">{historyReference ? '本次只发送选中的历史参考图。' : '生成时只发送造型母版，身份图和形体基准仅供本机预览。全身母版保留头脚，半身母版不补画。'}</p>
       <details className="space-y-2 rounded-lg border px-3 pb-2">
         <summary className="min-h-11 cursor-pointer py-2.5 text-sm font-medium">
           生成设置
@@ -309,7 +336,7 @@ function Studio3Page() {
     </section>
     {latest && <section className="min-w-0 space-y-2 rounded-lg border p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold">最近一次结果 · {latest.assetName} V{latest.version} · {studio3ResultLabel(latest)}</h2>
+        <h2 className="text-sm font-semibold">最近一次结果 · {latest.assetName}{!latest.historySource && ' V' + latest.version} · {studio3ResultLabel(latest)}</h2>
         {archiveTarget(archiveAssets, latest) && <Button type="button" variant="outline" className="min-h-11"
           disabled={busy || archiving} onClick={() => openArchive(latest)}>收录到角色档案</Button>}
         <StudioResultActions subject={latest.assetName}>{() => <>
@@ -334,10 +361,10 @@ function Studio3Page() {
         className={`flex min-w-0 scroll-mt-36 items-start gap-3 rounded-lg border p-2 ${revealId === item.id ? 'ring-2 ring-primary' : ''}`}>
         <div className="w-28 min-w-0"><HistoryThumbnail id={item.id} onOpen={() => setPreviewId(item.id)} /></div>
         <div className="min-w-0 flex-1 space-y-1 break-words">
-          <p className="break-words text-sm">{item.assetName} · V{item.version} · {studio3ResultLabel(item)} · {new Date(item.createdAt).toLocaleString()}</p>
+          <p className="break-words text-sm">{item.assetName}{!item.historySource && ' · V' + item.version} · {studio3ResultLabel(item)} · {new Date(item.createdAt).toLocaleString()}</p>
           <p className="text-xs text-muted-foreground">{item.snapshot ? `${getAndroidProvider(item.snapshot.provider)?.name ?? item.snapshot.provider} · ${item.snapshot.model}` : '旧版结果 · 未记录模型'}</p>
           <StudioResultActions subject={item.assetName}>{close => <>
-            <Button type="button" variant="outline" disabled={busy || loading} onClick={() => close(() => restore(item))}>还原当时表单</Button>
+            {!item.historySource && <Button type="button" variant="outline" disabled={busy || loading} onClick={() => close(() => restore(item))}>还原当时表单</Button>}
             {archiveTarget(archiveAssets, item) && <Button type="button" variant="outline" className="min-h-11"
               disabled={busy || archiving} onClick={() => close(() => openArchive(item))}>收录到角色档案</Button>}
             <AndroidHistoryBackupButton source="studio3" id={item.id} disabled={busy} readOriginal={async () => (await readStudio3HistoryImage(item.id)) ?? ''}
@@ -345,7 +372,7 @@ function Studio3Page() {
             <Button type="button" variant="outline" onClick={() => copyPrompt(item.prompt)}>复制提示词</Button>
             <details className="text-xs">
               <summary className="cursor-pointer">查看当时的表单和提示词</summary>
-              <p className="mt-2 text-muted-foreground">母版：{item.assetName} V{item.version}{item.snapshot ? ` · ${item.snapshot.model} · ${item.snapshot.size} · 质量 ${item.snapshot.quality}` : ' · 旧版未记录生成参数'}</p>
+              <p className="mt-2 text-muted-foreground">{item.historySource ? '参考：' + item.assetName : '母版：' + item.assetName + ' V' + item.version}{item.snapshot ? ` · ${item.snapshot.model} · ${item.snapshot.size} · 质量 ${item.snapshot.quality}` : ' · 旧版未记录生成参数'}</p>
               <pre className="mt-2 whitespace-pre-wrap break-words select-text">{item.prompt}</pre>
             </details>
             <div className="mt-1 grid border-t pt-2">
@@ -412,7 +439,7 @@ function Studio3Page() {
         const button = <Button type="button" className="min-h-11 w-full sm:w-auto" disabled={disabled}
           onClick={() => void generate()}>{busy ? `正在生成${outputLabel}…` : `生成${outputLabel}`}</Button>
         return provider.id === 'gpt' ? <StudioModerationControl scope={[master, settings, currentPrompt]} disabled={disabled}
-          prepare={() => prepareStudio3Request(planStudio3(master, settings, promptVersion, output), readStudio2Image)}>{button}</StudioModerationControl> : button
+          prepare={() => prepareStudio3Request(planStudio3(master, settings, promptVersion, output), readMaster)}>{button}</StudioModerationControl> : button
       })()}
     </AndroidStudioGenerateDock>
   </>

@@ -185,3 +185,25 @@ test('generated card uses one master and one request, labels its history and res
   assert.equal(backedUp.form.output,'character_card')
   assert.equal(backedUp.form.promptVersion,undefined)
 })
+
+test('history reference generates from one image without binding the result to an existing mother asset', async () => {
+  const { archiveTarget } = await import('../src/lib/androidCharacterArchive.ts')
+  const plan = planStudio3(otherSource, undefined, undefined, 'character_card')
+  const source = { id: 'studio4:history-a', label: '合成台 4 历史参考图' }
+  const item = createStudio3Record('', source.label, 0, plan, source)
+  assert.deepEqual(item.historySource, source)
+  assert.equal(item.snapshot.masterId, otherSource.id)
+  assert.equal(item.snapshot.assetId, '')
+  assert.equal(archiveTarget([{ id: '', versions: [{ number: 0, master: otherSource }] }], item), undefined)
+  const metadata = await studio3BackupMetadata(item, 1108)
+  assert.equal(metadata.form.character, undefined)
+  assert.equal(metadata.form.output, 'character_card')
+  await generateStudio3(plan, async image => {
+    assert.equal(image.id, otherSource.id)
+    return masterImage
+  }, async request => {
+    assert.deepEqual(request.images, [masterImage])
+    assert.equal(request.prompt, item.prompt)
+    return { dataUrl: png }
+  })
+})

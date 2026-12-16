@@ -1,18 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ImagePlusIcon, LoaderCircleIcon, StarIcon, XIcon } from 'lucide-react'
 import { AndroidExtraCrop } from '@/components/studio/AndroidExtraCrop'
-import { AndroidHistoryImagePicker, type HistoryImageOption } from '@/components/studio/AndroidHistoryImagePicker'
+import { AndroidHistoryImagePicker } from '@/components/studio/AndroidHistoryImagePicker'
 import { AndroidReferenceFavoritesDialog } from '@/components/studio/AndroidReferenceFavoritesDialog'
 import { AndroidImageViewer } from '@/components/studio/AndroidStudioUi'
 import { Button } from '@/components/ui/button'
 import { ANDROID_REFERENCE_LIMIT, androidStudio } from '@/lib/androidStudio'
-import { readStudio3History, readStudio3HistoryImage } from '@/lib/androidStudio3'
-import { isStudio4Reference, readStudio4HistoryImage, studio4AttachmentImage, studio4Title,
-  type Studio4Attachment, type Studio4History } from '@/lib/androidStudio4'
+import { isStudio4Reference, studio4AttachmentImage, type Studio4Attachment } from '@/lib/androidStudio4'
 import { toast } from '@/lib/notifications'
 
-export function Studio4Attachments({ items, history, disabled, onChange }: {
-  items: Studio4Attachment[]; history: Studio4History[] | undefined; disabled: boolean;
+export function Studio4Attachments({ items, disabled, onChange }: {
+  items: Studio4Attachment[]; disabled: boolean;
   onChange: (items: Studio4Attachment[]) => void
 }) {
   const [picking, setPicking] = useState(false)
@@ -117,34 +115,10 @@ export function Studio4Attachments({ items, history, disabled, onChange }: {
       onSelect={entry => {
         if (entry.slot === 'extra' && add(entry.item.url, entry.item.name, entry.item.cropUrl)) setFavorite(undefined)
       }} />}
-    {showHistory && <Studio4AttachmentHistory own={history} onClose={() => setShowHistory(false)}
+    {showHistory && <AndroidHistoryImagePicker currentSource="studio4" pngJpegOnly onClose={() => setShowHistory(false)}
       onPick={(url, item) => {
         if (add(url, item.label)) setShowHistory(false)
         else if (!isStudio4Reference(url)) throw Error('Unsupported image')
       }} />}
   </details>
-}
-
-function Studio4AttachmentHistory({ own, onClose, onPick }: {
-  own: Studio4History[] | undefined; onClose: () => void; onPick: (url: string, item: HistoryImageOption) => void
-}) {
-  const [views, setViews] = useState<HistoryImageOption[]>([])
-  useEffect(() => {
-    let live = true
-    void readStudio3History({ migrateLegacy: false }).then(rows => {
-      if (live) setViews(rows.map(row => {
-        const read = async () => (await readStudio3HistoryImage(row.id, true)) ?? ''
-        return { id: 'studio3:' + row.id, createdAt: row.createdAt, label: row.assetName || '合成台 3', read, readPreview: read }
-      }))
-    }, () => { if (live) toast.error('暂时无法读取合成台 3 的历史') })
-    return () => { live = false }
-  }, [])
-  const options = [
-    ...views,
-    ...(own ?? []).map(item => {
-      const read = async () => (await readStudio4HistoryImage(item.id)) ?? ''
-      return { id: 'studio4:' + item.id, createdAt: item.createdAt, label: studio4Title(item), read, readPreview: read }
-    }),
-  ].sort((a, b) => b.createdAt - a.createdAt)
-  return <AndroidHistoryImagePicker includeOrdinary ordinaryPngJpegOnly includeStudio2 options={options} onClose={onClose} onPick={onPick} />
 }

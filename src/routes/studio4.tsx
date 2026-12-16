@@ -164,7 +164,7 @@ function Studio4Page() {
         disabled={busy} maxLength={STUDIO4_PROMPT_LIMIT} rows={6}
         placeholder="例如：雨后山城的清晨，雾从石阶间升起，横版风景插画"
         className="block min-h-36 w-full min-w-0 resize-y rounded-md border bg-background p-3 text-base" />
-      {attachments ? <Studio4Attachments items={attachments} history={history} disabled={busy} onChange={updateAttachments} />
+      {attachments ? <Studio4Attachments items={attachments} disabled={busy} onChange={updateAttachments} />
         : attachmentReadError ? <div className="flex flex-wrap items-center gap-2">
           <p role="alert" className="text-sm text-destructive">无法读取附件草稿，未发送任何内容。</p>
           <Button type="button" variant="outline" size="sm" onClick={() => {
@@ -202,12 +202,14 @@ function Studio4Page() {
           {readError && <p role="alert" className="text-sm">未能读取已有历史。请重新打开合成台 4 后重试。</p>}
           {!readError && !history && <p role="status" className="text-sm">正在读取本机历史…</p>}
           {history && !rows.length && <p className="text-sm text-muted-foreground">还没有生成结果。</p>}
+          <div className="grid min-w-0 grid-cols-2 gap-2" aria-label="合成台 4 历史图片">
           {rows.slice(0, limit).map(item => <article key={item.id} tabIndex={-1}
-            ref={item.id === revealId ? revealResultCard : undefined} className="min-w-0 scroll-mt-16 space-y-2 rounded-xl border bg-card p-3">
+            ref={item.id === revealId ? revealResultCard : undefined} className="min-w-0 scroll-mt-16 space-y-2 rounded-2xl border bg-background p-2">
+            <Studio4HistoryThumbnail id={item.id} unsaved={item.id === unsaved?.item.id ? unsaved.dataUrl : undefined}
+              label={studio4Title(item)} onOpen={() => setSelected(item.id)} />
             <h3 className="truncate text-sm font-medium">{studio4Title(item)}</h3>
-            <p className="text-xs text-muted-foreground">{new Date(item.createdAt).toLocaleString()} · {item.model}{item.attachmentCount ? ` · ${item.attachmentCount} 张附件` : ''}</p>
+            <p className="break-words text-xs text-muted-foreground">{new Date(item.createdAt).toLocaleString()} · {item.model}{item.attachmentCount ? ` · ${item.attachmentCount} 张附件` : ''}</p>
             <div className="flex flex-wrap gap-2">
-              <Button type="button" variant="outline" onClick={() => setSelected(item.id)}>预览图片</Button>
               <Button type="button" variant="outline" disabled={busy} onClick={() => reuse(item)}>再次使用</Button>
               <StudioResultActions subject={studio4Title(item)}>
                 {close => <>
@@ -218,6 +220,7 @@ function Studio4Page() {
             </div>
             <details className="text-sm"><summary className="min-h-8 cursor-pointer">查看完整提示词</summary><p className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{item.prompt}</p></details>
           </article>)}
+          </div>
           {rows.length > limit && <Button type="button" variant="outline" onClick={() => setLimit(n => n + PAGE_SIZE)}>加载更多</Button>}
         </div>}
       </details>
@@ -262,4 +265,27 @@ function useStudio4Image(id?: string, unsaved?: string) {
     return () => { live = false }
   }, [id, unsaved])
   return unsaved ?? (loaded?.id === id ? loaded?.url : undefined)
+}
+
+function Studio4HistoryThumbnail({ id, unsaved, label, onOpen }: {
+  id: string; unsaved?: string; label: string; onOpen: () => void
+}) {
+  const button = useRef<HTMLButtonElement>(null)
+  const [near, setNear] = useState(() => typeof IntersectionObserver !== 'function')
+  useEffect(() => {
+    if (!button.current || typeof IntersectionObserver !== 'function') return
+    const observer = new IntersectionObserver(([entry]) => setNear(entry.isIntersecting), { rootMargin: '300px' })
+    observer.observe(button.current)
+    return () => observer.disconnect()
+  }, [])
+  return <button type="button" ref={button} aria-label={'预览图片：' + label} onClick={onOpen}
+    className="block aspect-3/4 w-full cursor-zoom-in overflow-hidden rounded-xl bg-muted text-xs text-muted-foreground">
+    {near ? <Studio4HistoryThumbnailImage id={id} unsaved={unsaved} /> : '预览图片'}
+  </button>
+}
+
+function Studio4HistoryThumbnailImage({ id, unsaved }: { id: string; unsaved?: string }) {
+  const url = useStudio4Image(id, unsaved)
+  return url ? <img className="h-full w-full object-cover" src={url} alt="" decoding="async" />
+    : url === '' ? '本机原图不可用' : '预览图片'
 }

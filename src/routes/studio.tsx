@@ -2259,7 +2259,7 @@ function StudioPage() {
           prepare={() => prepareAndroidStudioRequest(recipe, apiConfig, androidPrompt.read())}>{generateButton}</StudioModerationControl> : generateButton}
       </AndroidStudioGenerateDock>}
 
-      {android && historyPick && <AndroidHistoryImagePicker includeOrdinary includeStudio2 options={[]} onClose={() => setHistoryPick(undefined)}
+      {android && historyPick && <AndroidHistoryImagePicker currentSource="studio" onClose={() => setHistoryPick(undefined)}
         onPick={(url, item) => { if (putHistoryReference(historyPick, url, item.label)) setHistoryPick(undefined) }} />}
       {android && reuseImage && <Dialog open onOpenChange={open => { if (!open) setReuseImage(undefined) }}>
         <DialogContent aria-describedby={undefined}>

@@ -1010,15 +1010,11 @@ function Studio2Page() {
         </div>
       </DialogContent>
     </Dialog>}
-    {historyPick && <AndroidHistoryImagePicker includeOrdinary onClose={() => setHistoryPick(undefined)}
-      options={state.history.map(item => ({
-          id: 'studio2:' + item.id, createdAt: item.createdAt, label: '合成台 2 · ' + item.id.slice(0, 8),
-          read: () => readStudio2Image(item.result), readPreview: () => readStudio2Image(item.result, true),
-        }))}
+    {historyPick && <AndroidHistoryImagePicker currentSource="studio2" pngJpegOnly onClose={() => setHistoryPick(undefined)}
       onPick={async (url, row) => {
         const target = historyPick
         if (target === 'promote') {
-          const regular = row.id.startsWith('studio2:') ? undefined : await loadHistoryItem(row.id)
+          const regular = row.source === 'studio' ? await loadHistoryItem(row.id) : undefined
           const fromStudio2 = state.history.find(item => 'studio2:' + item.id === row.id)
           await promote(async () => url, regular?.snapshot?.recipe.bodyProfile ?? fromStudio2?.version.body, regular?.id ?? fromStudio2?.id)
         } else await run(() => setReferencePhoto(target, url))
