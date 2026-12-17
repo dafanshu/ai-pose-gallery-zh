@@ -490,3 +490,11 @@ test('upright alone supplies an action without an image and is ignored when acti
   const inactive = draft({ outfit: ref('outfit'), uprightPose: true })
   assert.equal(planFixedEdit(inactive, version).prompt, planFixedEdit({ ...inactive, uprightPose: false }, version).prompt)
 })
+
+test('a new character version uses the highest existing number independent of the selected base or storage order', () => {
+  const later = { ...version, number: 7 }
+  const existing = { versions: [later, version] }
+  const next = makeCharacterVersion({ master: version.master, identity: version.identity, body: version.body }, existing)
+  assert.equal(next.number, 8)
+  assert.deepEqual(existing.versions, [later, version])
+})

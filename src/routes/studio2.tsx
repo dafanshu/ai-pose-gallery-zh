@@ -52,11 +52,12 @@ type SketchSlot = 'sketch' | 'sketchPortrait' | 'sketchOutfit'
 type PendingPhoto = Awaited<ReturnType<typeof stageStudio2Image>>
 type SketchCandidate = { sources: SketchMasterSources; original: PendingPhoto; master: PendingPhoto }
 type SketchForm = Partial<Record<SketchSlot, StoredImage>> & {
+  target: Editor
   candidate?: SketchCandidate
   conversion?: { photo?: PendingPhoto; result?: Awaited<ReturnType<typeof stagePhotoLineArt>>; previewStatus?: 'ready' | 'failed' }
 }
 type PickTarget = SketchSlot | 'master' | 'identity' | 'shape' | 'outfit' | 'pose' | ExtraKind
-type Editor = { assetId?: string; name: string; description: string; master?: StoredImage; identity?: StoredImage; shape?: StoredImage;
+type Editor = { assetId?: string; baseVersion?: number; inheritedSketchSources?: SketchMasterSources; name: string; description: string; master?: StoredImage; identity?: StoredImage; shape?: StoredImage;
   confirmed: boolean; reviewShape?: boolean; reviewBody: boolean; body: BodyProfile; sourceHistoryId?: string; sketchCandidate?: SketchCandidate; imported?: { baseVersion: number; photo: PendingPhoto; body?: BodyProfile } }
 
 function Studio2Entry() {
@@ -79,7 +80,7 @@ function Studio2Thumb({ image, label, onOpen }: { image: StoredImage; label: str
 function Studio2Page() {
   const { loadHistoryItem, hydrated, bodyPresets, apiConfig } = useStudio()
   const { source, result: targetResult } = Route.useSearch()
-  const [historyPick, setHistoryPick] = useState<PickTarget | 'promote'>()
+  const [historyPick, setHistoryPick] = useState<PickTarget>()
   const [sourcePicker, setSourcePicker] = useState<{ target: PickTarget; label: string;
     library?: 'portrait' | 'costume' | 'pose'; remove?: () => void }>()
   const nextSourceAction = useRef<(() => void) | undefined>(undefined)
@@ -242,29 +243,18 @@ function Studio2Page() {
     setPresets(bodyPresets)
     setEditor({ name: '', description: '', confirmed: false, reviewBody: false, body: defaultBodyProfile(false) })
   }
-  const promote = (dataUrl: () => Promise<string>, body?: BodyProfile, sourceHistoryId?: string) => run(async () => {
-    const image = await stageStudio2Image(await dataUrl())
-    const prior = latest.current!
-    await persist(prior, [image])
-    if (!active.current) return
-    setSketchForm(undefined)
-    setPresets(bodyPresets)
-    setEditor({ name: '', description: '', master: image.image, identity: image.image, sourceHistoryId,
-      confirmed: false, reviewBody: false, body: body ?? defaultBodyProfile(false) })
-    window.scrollTo({ top: 0 })
-  })
   const importedEditor = (photo: PendingPhoto, sourceHistoryId: string | undefined, body: BodyProfile | undefined,
     selection?: CharacterVersionSelection, master = photo.image): Editor => {
     const target = latest.current?.assets.find(row => row.id === selection?.assetId)
     const base = target?.versions.find(row => row.number === selection?.version)
     const defaults = historyMasterVersionDefaults(master, base, body)
-    return { ...defaults, assetId: base ? target?.id : undefined, name: base ? target?.name ?? '' : '',
+    return { ...defaults, assetId: base ? target?.id : undefined, baseVersion: base?.number, name: base ? target?.name ?? '' : '',
       description: base ? target?.description ?? '' : '', sourceHistoryId,
       confirmed: false, reviewBody: false, imported: { baseVersion: base?.number ?? 0, photo, body } }
   }
   const promoteResultVersion = (item: Studio2History) => run(async () => {
     const selection = studio2ResultMasterTarget(latest.current!.assets, item)
-    if (!selection) throw Error('这张图生成时使用的母版版本已不可用。可从「从生成历史创建母版」手动保存，不会自动归到当前角色。')
+    if (!selection) throw Error('这张图生成时使用的母版版本已不可用。可从「管理人物资产 → 新建人物 → 选择造型母版 → 从生成历史选」手动保存，不会自动归到当前角色。')
     const photo = await stageStudio2Image(await readStudio2Image(item.result))
     if (!active.current) return
     setSketchForm(undefined)
@@ -296,7 +286,7 @@ function Studio2Page() {
     setImportTargetOpen(false)
   }
 
-  const setReferencePhoto = async (target: PickTarget, dataUrl: string) => {
+  const setReferencePhoto = async (target: PickTarget, dataUrl: string, history?: { id?: string; body?: BodyProfile }) => {
     const image = await stageStudio2Image(dataUrl)
     const prior = latest.current!
     if (target === 'sketch' || target === 'sketchPortrait' || target === 'sketchOutfit') {
@@ -310,7 +300,13 @@ function Studio2Page() {
     if (target === 'master' || target === 'identity' || target === 'shape') {
       await persist(prior, [image])
       if (active.current) setEditor(value => value && ({ ...value, [target]: image.image, confirmed: false,
-        ...(target === 'master' ? { sourceHistoryId: undefined } : {}), reviewShape: false }))
+        ...(target === 'master' ? {
+          sourceHistoryId: history?.id, inheritedSketchSources: undefined,
+          ...(!value.assetId && !value.master && history ? {
+            identity: value.identity ?? image.image,
+            body: history.body ?? value.body, reviewBody: false,
+          } : {}),
+        } : {}), reviewShape: target === 'shape' ? false : value.reviewShape }))
       return
     }
     if (target === 'outfit' && prior.draft.outfit?.id !== image.image.id) {
@@ -354,7 +350,7 @@ function Studio2Page() {
   }, true)
   const markLineArtPreview = (resultId: string, status: 'ready' | 'failed') => setSketchForm(form => {
     const conversion = form?.conversion
-    if (conversion?.result?.original.image.id !== resultId || conversion.previewStatus === status) return form
+    if (!form || conversion?.result?.original.image.id !== resultId || conversion.previewStatus === status) return form
     return { ...form, conversion: { ...conversion, previewStatus: status } }
   })
   const acceptLineArt = () => run(async () => {
@@ -384,7 +380,7 @@ function Studio2Page() {
       ...(candidate ? [candidate.sources.sketch, candidate.sources.portrait, candidate.sources.outfit] : [])]
     await Promise.all(inputs.filter(image => !photos.some(photo => photo.image.id === image.id)).map(image => readStudio2Image(image)))
     const version = makeCharacterVersion({ master: editor.master, identity: editor.identity, shape: editor.shape, body: editor.body,
-      sourceHistoryId: editor.sourceHistoryId, sketchSources: candidate?.sources }, existing)
+      sourceHistoryId: editor.sourceHistoryId, sketchSources: candidate?.sources ?? editor.inheritedSketchSources }, existing)
     const asset = { id: existing?.id ?? crypto.randomUUID(), name: editor.name.trim(), description: editor.description.trim(),
       versions: [...(existing?.versions ?? []), version] }
     await persist({ ...prior, assets: [asset, ...prior.assets.filter(a => a.id !== asset.id)],
@@ -443,7 +439,7 @@ function Studio2Page() {
     if (!version || !asset) return
     setSketchForm(undefined)
     setPresets(bodyPresets)
-    setEditor({ assetId: asset.id, name: asset.name, description: asset.description, master: version.master, identity: version.identity, shape: version.shape,
+    setEditor({ assetId: asset.id, baseVersion: version.number, inheritedSketchSources: version.sketchSources, name: asset.name, description: asset.description, master: version.master, identity: version.identity, shape: version.shape,
       body: version.body ?? defaultBodyProfile(false), confirmed: false, reviewBody: false, sourceHistoryId: version.sourceHistoryId })
   }
   const generateSketch = () => run(async () => {
@@ -459,11 +455,12 @@ function Studio2Page() {
       sketch, portrait, outfit, original: original.image, prompt: plan.prompt, model: plan.model, quality: plan.quality, size: plan.size,
     } } }))
   }, true)
-  const reviewSketch = (candidate: SketchCandidate, asNewVersion = false) => {
-    setPresets(bodyPresets)
-    setEditor({ assetId: asNewVersion ? asset?.id : undefined, name: asNewVersion ? asset?.name ?? '' : '',
-      description: asNewVersion ? asset?.description ?? '' : '', master: candidate.master.image, identity: candidate.master.image,
-      confirmed: false, reviewBody: false, body: defaultBodyProfile(false), sketchCandidate: candidate })
+  const editorTargetName = (target: Editor) => state?.assets.find(row => row.id === target.assetId)?.name ?? target.name
+  const reviewSketch = (candidate: SketchCandidate) => {
+    if (!sketchForm) return
+    const target = sketchForm.target
+    setEditor({ ...target, master: candidate.master.image, identity: target.identity ?? candidate.master.image,
+      confirmed: false, reviewBody: false, sourceHistoryId: undefined, inheritedSketchSources: undefined, sketchCandidate: candidate })
   }
   const prepareEdit = async (current: Studio2Draft) => {
     const plan = planFixedEdit(current, version)
@@ -708,32 +705,41 @@ function Studio2Page() {
     </section>
     <details ref={assetManagementPanel} className="min-w-0 space-y-2 rounded-lg border px-3 open:pb-3">
       <summary className="min-h-11 cursor-pointer py-2.5 text-sm font-semibold">管理人物资产</summary>
-      <div className="flex flex-wrap gap-2">
-        <Button type="button" disabled={busy} onClick={startEditor}>创建人物资产</Button>
-        {version && <Button type="button" disabled={busy} variant="outline" onClick={startVersion}>创建新版本</Button>}
-        <Button type="button" disabled={busy || !!editor || !!sketchForm} variant="outline" onClick={() => {
-          setGenerationError(''); setSketchForm({})
-        }}>从线稿创建母版</Button>
-      </div>
-      <Button type="button" variant="outline" disabled={busy || !hydrated}
-        onClick={() => setHistoryPick('promote')}>从生成历史创建母版</Button>
-      {asset && version && <AndroidCharacterArchive asset={asset} version={version} disabled={busy} />}
-      {asset && version && <details className="space-y-2 rounded-lg border px-2">
-        <summary className="min-h-11 cursor-pointer py-3 text-xs">身份、形体与版本</summary>
-        <p className="text-xs text-muted-foreground">{version.shape ? '该版本以单独的形体基准图为准。' : '未设单独形体基准，沿用造型母版。'}</p>
-        {version.sketchSources && <details>
-          <summary className="cursor-pointer text-sm">查看线稿与生成来源</summary>
-          <div className="grid grid-cols-2 gap-2">
-            {thumb(version.sketchSources.sketch, '生成所用线稿')}{thumb(version.sketchSources.original, '候选原图')}
-            {thumb(version.sketchSources.portrait, '原始人像参考')}{thumb(version.sketchSources.outfit, '原始服饰参考')}
+      {!editor && !sketchForm && <>
+        <div className="grid gap-2 sm:grid-cols-2">
+          <div className="space-y-1 rounded-md border p-2">
+            <Button type="button" className="min-h-11 w-full" variant={version ? 'outline' : 'default'}
+              disabled={busy} onClick={startEditor}>新建人物</Button>
+            <p className="text-xs text-muted-foreground">创建独立人物，从 V1 开始。</p>
           </div>
-          <pre className="whitespace-pre-wrap break-words text-xs">{version.sketchSources.prompt}</pre>
+          {asset && version && <div className="min-w-0 space-y-1 rounded-md border p-2">
+            <Button type="button" className="h-auto min-h-11 w-full whitespace-normal break-all text-center"
+              disabled={busy} onClick={startVersion}>给「{asset.name}」新增版本</Button>
+            <p className="text-xs text-muted-foreground">沿用当前 V{version.number} 的资料，不覆盖旧版本。</p>
+          </div>}
+        </div>
+        {!version && state.assets.length > 0 && <p className="text-xs text-muted-foreground">先在上方选择母版版本，再为已有角色新增版本。</p>}
+        {asset && version && <details className="min-w-0 space-y-2 rounded-lg border px-2 open:pb-2">
+          <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">查看当前人物</summary>
+          <AndroidCharacterArchive asset={asset} version={version} disabled={busy} />
+          <p className="text-xs font-medium">身份、形体与版本 · V{version.number}</p>
+          <p className="text-xs text-muted-foreground">{version.shape ? '该版本以单独的形体基准图为准。' : '未设单独形体基准，沿用造型母版。'}</p>
+          {version.sketchSources && <details>
+            <summary className="cursor-pointer text-sm">查看线稿与生成来源</summary>
+            <div className="grid grid-cols-2 gap-2">
+              {thumb(version.sketchSources.sketch, '生成所用线稿')}{thumb(version.sketchSources.original, '候选原图')}
+              {thumb(version.sketchSources.portrait, '原始人像参考')}{thumb(version.sketchSources.outfit, '原始服饰参考')}
+            </div>
+            <pre className="whitespace-pre-wrap break-words text-xs">{version.sketchSources.prompt}</pre>
+          </details>}
+          {asset.description && <p className="text-sm">{asset.description}</p>}
+          <div className="text-xs text-muted-foreground">{version.body?.enabled ? `本地形体快照：${version.body.headRatio.toFixed(1)} 头身 · ${version.body.bodyType}（不发送）` : '未启用形体文字快照'}</div>
         </details>}
-        {asset.description && <p className="text-sm">{asset.description}</p>}
-        <div className="text-xs text-muted-foreground">{version.body?.enabled ? `本地形体快照：${version.body.headRatio.toFixed(1)} 头身 · ${version.body.bodyType}（不发送）` : '未启用形体文字快照'}</div>
-      </details>}
+      </>}
       {editor && <fieldset ref={editorPanel} aria-label="母版编辑" disabled={busy} className="scroll-mt-24 space-y-3 rounded-lg border p-2">
-        <legend className="px-1 text-sm font-semibold">{editor.assetId ? '确认新版本' : '确认新人物母版'}</legend>
+        <legend className="px-1 text-sm font-semibold">{editor.assetId ? '新增版本' : '新建人物'}</legend>
+        {editor.assetId && <p className="break-all text-sm">基于「{editorTargetName(editor)}」V{editor.baseVersion}。只替换需要更新的图片，旧版本不受影响。</p>}
+        {!editor.assetId && <p className="text-sm">保存后会创建独立人物的 V1。</p>}
         {editor.imported && <div className="space-y-2 rounded-lg border p-2">
           <p className="text-sm">历史图已带入。{editor.assetId ? `保存到「${state.assets.find(row => row.id === editor.assetId)?.name}」的新版本（基于 V${editor.imported.baseVersion}）` : '保存为新角色'}。</p>
           {state.assets.some(row => row.versions.length) && <Button variant="outline" type="button" className="min-h-11"
@@ -745,6 +751,7 @@ function Studio2Page() {
         </div>}
         <label className="grid gap-1 text-sm">人物名称<Input value={editor.name} maxLength={60} onChange={e => setEditor({ ...editor, name: e.currentTarget.value })} /></label>
         <label className="grid gap-1 text-sm">本地描述<Input value={editor.description} maxLength={160} onChange={e => setEditor({ ...editor, description: e.currentTarget.value })} /></label>
+        {editor.assetId && <p className="text-xs text-muted-foreground">人物名称和描述由所有版本共用。</p>}
         <div className="grid grid-cols-2 gap-2">
           {editor.sketchCandidate ? <img src={editor.sketchCandidate.master.value} alt="造型母版" className="w-full rounded-md" />
             : editor.master && editorReference(editor.master, '造型母版')}
@@ -753,7 +760,7 @@ function Studio2Page() {
         <p className="text-xs text-muted-foreground">造型母版是编辑底图。选了单独的身份图，脸和发型按身份图；同图则保留母版身份。母版衣物遮挡多时，可另选形体基准。</p>
         <div className="flex flex-wrap gap-2">
           {!editor.sketchCandidate && <Button variant="outline" type="button"
-            onClick={() => setSourcePicker({ target: 'master', label: '造型母版' })}>选择造型母版</Button>}
+            onClick={() => setSourcePicker({ target: 'master', label: '造型母版' })}>{editor.master ? '更换造型母版' : '选择造型母版'}</Button>}
           <Button variant="outline" type="button"
             onClick={() => setSourcePicker({ target: 'identity', label: '身份图', library: 'portrait' })}>选择身份图</Button>
           {editor.master && <Button variant="outline" type="button" onClick={() => setEditor({ ...editor, identity: editor.master, confirmed: false })}>母版兼作身份图</Button>}
@@ -780,11 +787,16 @@ function Studio2Page() {
           onChange={e => setEditor({ ...editor, confirmed: e.currentTarget.checked })} />我确认身份图及母版可作为该版本基准</label>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={editor.reviewBody}
           onChange={e => setEditor({ ...editor, reviewBody: e.currentTarget.checked })} />我已检查形体快照（仅本地保留，不发送）</label>
-        <div className="flex gap-2"><Button type="button" onClick={() => void saveAsset()}>确认并保存</Button>
-          <Button type="button" variant="outline" onClick={() => { setEditor(undefined); setImportTargetOpen(false); setError('') }}>取消</Button></div>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" className="h-auto min-h-11 max-w-full whitespace-normal break-all text-center"
+            onClick={() => void saveAsset()}>{editor.assetId ? `保存为「${editorTargetName(editor)}」的新版本` : '保存为新人物'}</Button>
+          <Button type="button" variant="outline" onClick={() => { setEditor(undefined); setSketchForm(undefined); setImportTargetOpen(false); setError('') }}>取消</Button>
+        </div>
       </fieldset>}
       {sketchForm && !editor && <fieldset disabled={busy} className="space-y-3 rounded-lg border p-2">
-        <legend className="px-1 text-sm font-semibold">从线稿创建母版</legend>
+        <legend className="px-1 text-sm font-semibold">从线稿生成母版</legend>
+        <p className="break-all text-sm">{sketchForm.target.assetId
+          ? `用于「${editorTargetName(sketchForm.target)}」的新版本（基于 V${sketchForm.target.baseVersion}）` : '用于新人物 V1'}</p>
         <p className="text-xs text-muted-foreground">线稿只定形体，人像只定脸和发型，服饰图只定穿搭。不需要现有母版，默认生成正面全身照片。</p>
         <div className="flex flex-wrap gap-2">
           <Button type="button" variant="outline" disabled={!!sketchForm.conversion} onClick={() => void pick('sketch')}>从相册选全身线稿</Button>
@@ -837,7 +849,7 @@ function Studio2Page() {
         <div className="flex flex-wrap gap-2">
           <Button type="button" disabled={!!sketchForm.conversion || !sketchForm.sketch || !sketchForm.sketchPortrait || !sketchForm.sketchOutfit}
             onClick={() => void generateSketch()}>{busy ? '处理中…' : sketchForm.candidate ? '重新生成候选' : '生成候选母版'}</Button>
-          <Button type="button" variant="outline" onClick={() => { setSketchForm(undefined); setGenerationError('') }}>关闭</Button>
+          <Button type="button" variant="outline" onClick={() => { setEditor(sketchForm.target); setSketchForm(undefined); setGenerationError('') }}>返回母版编辑</Button>
         </div>
         {!sketchForm.conversion && generationError && <p role="alert" className="select-text whitespace-pre-wrap break-words text-sm text-destructive">{generationError}</p>}
         {!sketchForm.conversion && sketchForm.candidate && <div className="space-y-2">
@@ -845,11 +857,8 @@ function Studio2Page() {
             {sketchForm.sketch && thumb(sketchForm.sketch, '生成所用线稿')}
             <img src={sketchForm.candidate.original.value} alt="候选母版" className="w-full rounded-md object-contain" />
           </div>
-          <p className="text-xs text-muted-foreground">确认脸、体型和穿搭都满意后再保存。保存后默认用这张照片作为身份和形体基准，原线稿只留作来源。</p>
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" onClick={() => reviewSketch(sketchForm.candidate!)}>保存为新人物</Button>
-            {asset && <Button type="button" variant="outline" onClick={() => reviewSketch(sketchForm.candidate!, true)}>保存为「{asset.name}」的新版本</Button>}
-          </div>
+          <p className="text-xs text-muted-foreground">确认候选图的脸、体型和穿搭。采用后仅替换造型母版，已有身份图和形体基准保留；原线稿记录为来源。</p>
+          <Button type="button" onClick={() => reviewSketch(sketchForm.candidate!)}>使用此候选图</Button>
           <details><summary className="text-sm">本次提示词</summary><pre className="whitespace-pre-wrap break-words text-xs">{sketchForm.candidate.sources.prompt}</pre></details>
         </div>}
       </fieldset>}
@@ -1002,6 +1011,14 @@ function Studio2Page() {
             nextSourceAction.current = () => setHistoryPick(sourcePicker.target)
             setSourcePicker(undefined)
           }}>从生成历史选</Button>
+          {sourcePicker.target === 'master' && editor && <Button type="button" variant="outline" onClick={() => {
+            nextSourceAction.current = () => {
+              setGenerationError('')
+              setSketchForm({ target: editor })
+              setEditor(undefined)
+            }
+            setSourcePicker(undefined)
+          }}>从线稿生成母版</Button>}
           {sourcePicker.remove && <Button type="button" variant="ghost" onClick={() => {
             sourcePicker.remove?.()
             setSourcePicker(undefined)
@@ -1013,11 +1030,14 @@ function Studio2Page() {
     {historyPick && <AndroidHistoryImagePicker currentSource="studio2" pngJpegOnly onClose={() => setHistoryPick(undefined)}
       onPick={async (url, row) => {
         const target = historyPick
-        if (target === 'promote') {
-          const regular = row.source === 'studio' ? await loadHistoryItem(row.id) : undefined
-          const fromStudio2 = state.history.find(item => 'studio2:' + item.id === row.id)
-          await promote(async () => url, regular?.snapshot?.recipe.bodyProfile ?? fromStudio2?.version.body, regular?.id ?? fromStudio2?.id)
-        } else await run(() => setReferencePhoto(target, url))
+        await run(async () => {
+          if (target !== 'master') return setReferencePhoto(target, url)
+          const snapshotNeeded = !editor?.assetId && !editor?.master
+          const regular = snapshotNeeded && row.source === 'studio' ? await loadHistoryItem(row.id) : undefined
+          const fromStudio2 = row.source === 'studio2' ? state.history.find(item => 'studio2:' + item.id === row.id) : undefined
+          await setReferencePhoto(target, url, { id: fromStudio2?.id ?? row.id,
+            body: snapshotNeeded ? regular?.snapshot?.recipe.bodyProfile ?? fromStudio2?.version.body : undefined })
+        })
         if (active.current) setHistoryPick(undefined)
       }} />}
     {gallery && <AndroidGalleryDialog compactManagement slot={gallery.slot} onClose={() => setGallery(undefined)} onSelect={item => {

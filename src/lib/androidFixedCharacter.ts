@@ -68,7 +68,7 @@ export function emptyStudio2(model: string): Studio2State {
 
 export function makeCharacterVersion(input: Omit<CharacterVersion, 'number' | 'createdAt'>, asset?: CharacterAsset, now = Date.now()): CharacterVersion {
   return {
-    number: (asset?.versions.at(-1)?.number ?? 0) + 1, createdAt: now, identity: { ...input.identity }, master: { ...input.master },
+    number: (asset?.versions.reduce((max, version) => Math.max(max, version.number), 0) ?? 0) + 1, createdAt: now, identity: { ...input.identity }, master: { ...input.master },
     ...(input.shape && { shape: { ...input.shape } }),
     ...(input.sketchSources && { sketchSources: {
       ...input.sketchSources, sketch: { ...input.sketchSources.sketch }, portrait: { ...input.sketchSources.portrait },
