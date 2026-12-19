@@ -6,14 +6,15 @@ import { STUDIO4_PROMPT_LIMIT } from '@/lib/androidStudio4'
 import { toast } from '@/lib/notifications'
 import {
   STUDIO4_TEMPLATES, STUDIO4_EXTRA_TEMPLATES, STUDIO4_TEMPLATE_NAME_LIMIT, deleteStudio4UserTemplate,
-  makeStudio4UserTemplate, readStudio4UserTemplates, saveStudio4UserTemplate, type Studio4UserTemplate,
+  makeStudio4UserTemplate, readStudio4UserTemplates, readStudio4TemplateCover, saveStudio4UserTemplate, type Studio4UserTemplate,
 } from '@/lib/studio4Templates'
 
 type Preview = { id: string; name: string; prompt: string }
-type Editor = { name: string; prompt: string; original?: Studio4UserTemplate }
+type Editor = { name: string; prompt: string; original?: Studio4UserTemplate; cover?: string }
 
-export function Studio4TemplatePicker({ currentPrompt, onClose, onApply, onRestoreFocus }: {
+export function Studio4TemplatePicker({ currentPrompt, onClose, onApply, onRestoreFocus, onGenerateCover }: {
   currentPrompt: string; onClose: () => void; onApply: (prompt: string) => void; onRestoreFocus: () => void
+  onGenerateCover: (prompt: string) => Promise<string>
 }) {
   const [open, setOpen] = useState(true)
   const [tab, setTab] = useState<'built-in' | 'mine'>('built-in')
@@ -24,6 +25,9 @@ export function Studio4TemplatePicker({ currentPrompt, onClose, onApply, onResto
   const [busy, setBusy] = useState(false)
   const [readError, setReadError] = useState(false)
   const [error, setError] = useState('')
+  const [coverBusy, setCoverBusy] = useState<string>()
+  const [coverError, setCoverError] = useState<{ target: string; message: string }>()
+  const unsavedCovers = useRef(new Map<string, { prompt: string; url: string }>())
   const pending = useRef(false)
   const promptEditor = useRef<HTMLTextAreaElement>(null)
   const previewPanel = useRef<HTMLDivElement>(null)
@@ -45,6 +49,7 @@ export function Studio4TemplatePicker({ currentPrompt, onClose, onApply, onResto
     setEditor(undefined)
     setConfirmRemove(false)
     setError('')
+    setCoverError(undefined)
   }
 
   async function save() {
@@ -54,14 +59,50 @@ export function Studio4TemplatePicker({ currentPrompt, onClose, onApply, onResto
     setError('')
     try {
       const next = makeStudio4UserTemplate(editor.name, editor.prompt, editor.original)
-      await saveStudio4UserTemplate(next)
-      setRows([next, ...rows.filter(row => row.id !== next.id)])
-      showPreview(next)
+      const saved = await saveStudio4UserTemplate(next, editor.cover)
+      setRows([saved, ...rows.filter(row => row.id !== saved.id)])
+      showPreview(saved)
       setEditor(undefined)
       toast.success('已保存到我的模板')
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : '保存失败，请重试')
     } finally { pending.current = false; setBusy(false) }
+  }
+
+  async function generateCover(item?: Studio4UserTemplate) {
+    const prompt = item?.prompt ?? editor?.prompt
+    if (!prompt?.trim() || pending.current) return
+    const target = item?.id ?? 'editor'
+    pending.current = true
+    setBusy(true)
+    setCoverBusy(target)
+    setCoverError(undefined)
+    try {
+      const previous = item ? unsavedCovers.current.get(item.id) : undefined
+      const url = previous?.prompt === prompt ? previous.url : await onGenerateCover(prompt)
+      if (item) {
+        unsavedCovers.current.set(item.id, { prompt, url })
+        const saved = await saveStudio4UserTemplate(makeStudio4UserTemplate(item.name, prompt, item), url)
+        unsavedCovers.current.delete(item.id)
+        setRows(old => [saved, ...(old ?? []).filter(row => row.id !== item.id)])
+        toast.success('已保存模板效果图')
+      } else {
+        setEditor(old => old?.prompt === prompt ? { ...old, cover: url } : old)
+      }
+    } catch (failure) {
+      setCoverError({ target, message: item && unsavedCovers.current.has(item.id)
+        ? '效果图已生成，保存失败。点击重试保存，不必重新生图。'
+        : failure instanceof Error ? failure.message : '未能生成效果图，请重试。' })
+    } finally {
+      pending.current = false
+      setBusy(false)
+      setCoverBusy(undefined)
+    }
+  }
+
+  function updateEditorPrompt(prompt: string) {
+    setEditor(old => old ? { ...old, prompt, cover: undefined } : old)
+    setCoverError(undefined)
   }
 
   async function remove() {
@@ -71,6 +112,7 @@ export function Studio4TemplatePicker({ currentPrompt, onClose, onApply, onResto
     setError('')
     try {
       await deleteStudio4UserTemplate(selected.id)
+      unsavedCovers.current.delete(selected.id)
       setRows(rows.filter(row => row.id !== selected.id))
       setPreview(undefined)
       setConfirmRemove(false)
@@ -81,12 +123,12 @@ export function Studio4TemplatePicker({ currentPrompt, onClose, onApply, onResto
   function close() { if (!pending.current) setOpen(false) }
 
   return <Dialog open={open} onOpenChange={next => { if (!next) close() }}>
-    <DialogContent className="max-h-[85dvh] w-[94vw] min-w-0 gap-3 overflow-y-auto p-4 sm:max-w-lg" onCloseAutoFocus={() => {
+    <DialogContent onEscapeKeyDown={event => { if (pending.current) event.preventDefault() }} className="max-h-[85dvh] w-[94vw] min-w-0 gap-3 overflow-y-auto p-4 sm:max-w-lg" onCloseAutoFocus={() => {
       onClose()
       requestAnimationFrame(onRestoreFocus)
     }}>
       <DialogTitle className="pr-8">生图模板</DialogTitle>
-      <DialogDescription>挑一个起点，也可以把常用提示词存到「我的模板」。</DialogDescription>
+      <DialogDescription>从内置模板开始，或在「我的模板」保存提示词和效果图。</DialogDescription>
       <div role="group" aria-label="模板分类" className="grid grid-cols-2 gap-2">
         <Button type="button" variant={tab === 'built-in' ? 'default' : 'outline'} aria-pressed={tab === 'built-in'} disabled={busy || !!editor}
           onClick={() => switchTab('built-in')}>内置模板</Button>
@@ -102,6 +144,7 @@ export function Studio4TemplatePicker({ currentPrompt, onClose, onApply, onResto
         <TemplateGrid label="Role Studio 常用模板" items={STUDIO4_EXTRA_TEMPLATES} selected={preview?.id} onSelect={showPreview} />
       </>}
       {tab === 'mine' && <>
+        <p className="text-xs text-muted-foreground">效果图使用当前生图设置，只发送模板提示词，不带附件。</p>
         <div className="flex flex-wrap gap-2">
           <Button type="button" variant="outline" disabled={!rows || !!editor || busy}
             onClick={() => { setPreview(undefined); setError(''); setConfirmRemove(false); setEditor({ name: '', prompt: '' }) }}>新建模板</Button>
@@ -111,11 +154,22 @@ export function Studio4TemplatePicker({ currentPrompt, onClose, onApply, onResto
         {readError ? <p role="alert" className="text-sm text-destructive">未能读取我的模板，请关闭后重新打开。</p>
           : !rows ? <p role="status" className="text-sm">正在读取本机模板…</p>
           : !rows.length && !editor ? <p className="text-sm text-muted-foreground">还没有自定义模板。模板只保存在本机。</p> : null}
-        {!editor && !!rows?.length && <TemplateGrid label="本机自定义模板" items={rows} selected={preview?.id} onSelect={item => {
-          showPreview(item); setConfirmRemove(false); setError('')
-        }} />}
+        {!editor && !!rows?.length && <section aria-label="本机自定义模板" className="grid min-w-0 grid-cols-2 gap-2">
+          {rows.map(item => <article key={item.id} className="min-w-0 space-y-2 rounded-2xl border bg-background p-2">
+            <TemplateCover stored={item} disabled={busy} pending={coverBusy === item.id}
+              retrySave={unsavedCovers.current.has(item.id)}
+              onGenerate={() => void generateCover(item)}
+              onOpen={() => { showPreview(item); setConfirmRemove(false); setError('') }} />
+            <button type="button" className="block w-full truncate text-left text-sm font-medium" aria-pressed={preview?.id === item.id}
+              disabled={busy} onClick={() => { showPreview(item); setConfirmRemove(false); setError('') }}>{item.name}</button>
+            {coverError?.target === item.id && <p role="alert" className="break-words text-xs text-destructive">{coverError.message}</p>}
+          </article>)}
+        </section>}
         {editor && <form className="min-w-0 space-y-2 rounded-lg border p-3" aria-label={editor.original ? '编辑模板' : '新建模板'}
           onSubmit={event => { event.preventDefault(); void save() }}>
+          <TemplateCover stored={editor.original} image={editor.cover} disabled={busy || !editor.prompt.trim()}
+            pending={coverBusy === 'editor'} onGenerate={() => void generateCover()} eager />
+          {coverError?.target === 'editor' && <p role="alert" className="break-words text-sm text-destructive">{coverError.message}</p>}
           <label className="block text-sm">模板名称
             <input value={editor.name} maxLength={STUDIO4_TEMPLATE_NAME_LIMIT} disabled={busy}
               onChange={event => setEditor({ ...editor, name: event.target.value })} className="mt-1 block min-h-11 w-full rounded-md border bg-background px-2 text-base" />
@@ -124,12 +178,12 @@ export function Studio4TemplatePicker({ currentPrompt, onClose, onApply, onResto
             <label htmlFor="studio4-template-prompt" className="text-sm">模板提示词</label>
             <Button type="button" variant="outline" size="sm" className="min-h-11" disabled={busy || !editor.prompt}
               onClick={() => {
-                setEditor({ ...editor, prompt: '' })
+                updateEditorPrompt('')
                 promptEditor.current?.focus()
               }}>清空</Button>
           </div>
           <textarea id="studio4-template-prompt" ref={promptEditor} rows={5} value={editor.prompt}
-            maxLength={STUDIO4_PROMPT_LIMIT} disabled={busy} onChange={event => setEditor({ ...editor, prompt: event.target.value })}
+            maxLength={STUDIO4_PROMPT_LIMIT} disabled={busy} onChange={event => updateEditorPrompt(event.target.value)}
             className="block w-full min-w-0 rounded-md border bg-background p-2 text-base" />
           <div className="flex flex-wrap gap-2">
             <Button type="submit" disabled={busy || !editor.name.trim() || !editor.prompt.trim()}>保存模板</Button>
@@ -162,6 +216,45 @@ export function Studio4TemplatePicker({ currentPrompt, onClose, onApply, onResto
       {error && <p role="alert" className="break-words text-sm text-destructive">{error}</p>}
     </DialogContent>
   </Dialog>
+}
+
+function TemplateCover({ stored, image, disabled, pending, retrySave, onGenerate, onOpen, eager = false }: {
+  stored?: Studio4UserTemplate; image?: string; disabled: boolean; pending: boolean; retrySave?: boolean
+  onGenerate: () => void; onOpen?: () => void; eager?: boolean
+}) {
+  const frame = useRef<HTMLDivElement>(null)
+  const [near, setNear] = useState(eager || typeof IntersectionObserver !== 'function')
+  const [loaded, setLoaded] = useState<{ key: string; image?: string }>()
+  const key = stored?.hasCover ? stored.id + ':' + stored.updatedAt : undefined
+  const id = stored?.id
+  useEffect(() => {
+    if (near || !frame.current || !key) return
+    const observer = new IntersectionObserver(([entry]) => { if (entry.isIntersecting) setNear(true) }, { rootMargin: '240px' })
+    observer.observe(frame.current)
+    return () => observer.disconnect()
+  }, [near, key])
+  useEffect(() => {
+    if (!near || !key || !id || image) return
+    let live = true
+    void readStudio4TemplateCover(id).then(url => {
+      if (live) setLoaded({ key, image: url })
+    }, () => {
+      if (live) setLoaded({ key })
+    })
+    return () => { live = false }
+  }, [near, key, id, image])
+  const url = image ?? (loaded?.key === key ? loaded?.image : undefined)
+  const loading = !url && key !== undefined && loaded?.key !== key
+  const art = url ? <img className="h-full w-full object-cover" src={url} alt="模板效果图" decoding="async" /> : null
+  return <div ref={frame} className={eager
+    ? 'mx-auto grid aspect-3/4 w-full max-w-48 place-items-center overflow-hidden rounded-xl bg-muted'
+    : 'grid aspect-3/4 w-full place-items-center overflow-hidden rounded-xl bg-muted'}>
+    {art ? (onOpen ? <button type="button" disabled={disabled} aria-label={'查看模板：' + stored?.name}
+      className="h-full w-full overflow-hidden" onClick={onOpen}>{art}</button> : art)
+      : loading ? <span className="text-xs text-muted-foreground">读取效果图…</span>
+      : <Button type="button" variant="outline" size="sm" className="h-auto min-h-11 max-w-full whitespace-normal text-center"
+        disabled={disabled} onClick={onGenerate}>{pending ? '生成中…' : retrySave ? '重试保存' : '生成效果图'}</Button>}
+  </div>
 }
 
 function TemplateGrid({ label, items, selected, onSelect }: {

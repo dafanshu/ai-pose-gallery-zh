@@ -69,3 +69,81 @@ test('Studio 4 submits only the effective attachments in displayed order and kee
   assert.throws(() => planStudio4(draft, [{ ...first, cropUrl: 'https://example.test/image.png' }]), /本机 PNG 或 JPEG/)
   assert.throws(() => planStudio4(draft, Array(7).fill(second)), /附件最多 6 张/)
 })
+
+test('template metadata stays small and edits retain a saved cover flag without image data', async () => {
+  const { makeStudio4UserTemplate } = await import('../src/lib/studio4Templates.ts')
+  const old = { id: 'old', name: '旧模板', prompt: '旧词', updatedAt: 1 }
+  const plain = makeStudio4UserTemplate('纯文字模板', '新提示词', old)
+  assert.equal(plain.id, 'old')
+  assert.equal(plain.hasCover, undefined)
+  const covered = makeStudio4UserTemplate('有封面模板', '  新提示词  ', { ...old, hasCover: true })
+  assert.equal(covered.id, 'old')
+  assert.equal(covered.hasCover, true)
+  assert.equal(covered.prompt, '  新提示词  ')
+  assert.deepEqual(Object.keys(covered).sort(), ['hasCover', 'id', 'name', 'prompt', 'updatedAt'])
+})
+
+test('template cover writes, reads and deletes on independent keys, without touching Studio 4 history', async () => {
+  const { makeStudio4UserTemplate, saveStudio4UserTemplate, readStudio4TemplateCover,
+    readStudio4UserTemplates, deleteStudio4UserTemplate } = await import('../src/lib/studio4Templates.ts')
+  const image = 'data:image/png;base64,AAAA'
+  const studio4HistoryImage = 'android_studio4:image:result'
+  const data = new Map([[studio4HistoryImage, image]])
+  const transactions = []
+  const db = {
+    close() {},
+    transaction(_store, mode) {
+      const changed = []
+      const tx = {
+        objectStore: () => ({
+          put: (value, key) => { changed.push(['put', key, value]); data.set(key, value) },
+          delete: key => { changed.push(['delete', key]); data.delete(key) },
+          get: key => {
+            const req = { result: data.get(key) }
+            queueMicrotask(() => req.onsuccess())
+            return req
+          },
+          getAll: ([from, through]) => {
+            const req = { result: [...data].filter(([key]) => from <= key && key <= through).map(([, value]) => value) }
+            queueMicrotask(() => req.onsuccess())
+            return req
+          },
+        }),
+      }
+      queueMicrotask(() => {
+        if (mode === 'readwrite') transactions.push(changed)
+        tx.oncomplete?.()
+      })
+      return tx
+    },
+  }
+  const oldIdb = globalThis.indexedDB
+  const oldRange = globalThis.IDBKeyRange
+  globalThis.indexedDB = { open: () => {
+    const request = { result: db }
+    queueMicrotask(() => request.onsuccess())
+    return request
+  } }
+  globalThis.IDBKeyRange = { bound: (from, through) => [from, through] }
+  try {
+    const row = makeStudio4UserTemplate('从结果保存', '  原提示词  ')
+    await assert.rejects(saveStudio4UserTemplate(row, 'https://example.test/example.png'), /效果图不可用/)
+    assert.equal(transactions.length, 0)
+    const saved = await saveStudio4UserTemplate(row, image)
+    assert.equal(saved.hasCover, true)
+    assert.equal(transactions[0].length, 2)
+    assert.deepEqual(await readStudio4UserTemplates(), [saved])
+    assert.equal(await readStudio4TemplateCover(row.id), image)
+    await saveStudio4UserTemplate(makeStudio4UserTemplate('只改名字', row.prompt, saved))
+    assert.equal(await readStudio4TemplateCover(row.id), image)
+    await deleteStudio4UserTemplate(row.id)
+    assert.deepEqual(await readStudio4UserTemplates(), [])
+    assert.equal(await readStudio4TemplateCover(row.id), undefined)
+    assert.equal(data.get(studio4HistoryImage), image)
+  } finally {
+    if (oldIdb === undefined) delete globalThis.indexedDB
+    else globalThis.indexedDB = oldIdb
+    if (oldRange === undefined) delete globalThis.IDBKeyRange
+    else globalThis.IDBKeyRange = oldRange
+  }
+})

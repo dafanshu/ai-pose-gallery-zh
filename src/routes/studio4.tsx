@@ -36,7 +36,7 @@ function Studio4Page() {
   const [historyOpen, setHistoryOpen] = useState(false)
   const [limit, setLimit] = useState(PAGE_SIZE)
   const [selected, setSelected] = useState<string>()
-  const [resultTemplate, setResultTemplate] = useState<string>()
+  const [resultTemplate, setResultTemplate] = useState<{ id: string; prompt: string; unsavedImage?: string }>()
   const [revealId, setRevealId] = useState<string>()
   const [unsaved, setUnsaved] = useState<{ item: Studio4History; dataUrl: string }>()
   const [busy, setBusy] = useState(false)
@@ -117,6 +117,17 @@ function Studio4Page() {
       pending.current = false
       setBusy(false)
     }
+  }
+
+  async function generateTemplateCover(prompt: string) {
+    if (pending.current) throw Error('正在处理图片，请稍后再试')
+    pending.current = true
+    setBusy(true)
+    try {
+      const { dataUrl } = await androidStudio.generate(planStudio4({ ...draft, prompt }, []))
+      if (!isAndroidLocalImage(dataUrl)) throw Error('未收到有效效果图')
+      return dataUrl
+    } finally { pending.current = false; setBusy(false) }
   }
 
   async function retrySave() {
@@ -214,7 +225,7 @@ function Studio4Page() {
               <StudioResultActions subject={studio4Title(item)}>
                 {close => <>
                   <Button type="button" variant="outline" onClick={() => close(() => void copy(item.prompt))}>复制提示词</Button>
-                  {!!item.prompt.trim() && <Button type="button" variant="outline" onClick={() => close(() => setResultTemplate(item.prompt))}>存为模板</Button>}
+                  {!!item.prompt.trim() && <Button type="button" variant="outline" onClick={() => close(() => setResultTemplate({ id: item.id, prompt: item.prompt, unsavedImage: unsaved?.item.id === item.id ? unsaved.dataUrl : undefined }))}>存为模板</Button>}
                 </>}
               </StudioResultActions>
             </div>
@@ -232,7 +243,7 @@ function Studio4Page() {
         </Button>
       </div>
     </section>
-    {templatesOpen && <Studio4TemplatePicker currentPrompt={draft.prompt} onClose={() => setTemplatesOpen(false)}
+    {templatesOpen && <Studio4TemplatePicker currentPrompt={draft.prompt} onGenerateCover={generateTemplateCover} onClose={() => setTemplatesOpen(false)}
       onApply={prompt => {
         update({ prompt })
         templateApplied.current = true
@@ -240,7 +251,8 @@ function Studio4Page() {
         if (templateApplied.current) { templateApplied.current = false; textarea.current?.focus() }
         else templateButton.current?.focus()
       }} />}
-    {resultTemplate !== undefined && <Studio4SaveResultTemplate prompt={resultTemplate} onClose={() => setResultTemplate(undefined)} />}
+    {resultTemplate !== undefined && <Studio4SaveResultTemplate prompt={resultTemplate.prompt}
+      readImage={() => resultTemplate.unsavedImage ? Promise.resolve(resultTemplate.unsavedImage) : readStudio4HistoryImage(resultTemplate.id)} onClose={() => setResultTemplate(undefined)} />}
     {current && <AndroidImageViewer open imageUrl={preview ?? ''} onOpenChange={open => { if (!open) setSelected(undefined) }}
       albumKey={'studio4:' + current.id} loadStatus={preview === undefined ? '正在读取本机图片…' : !preview ? '本机原图不可用' : undefined}
       sequence={{ index, count: rows.length, hideControls: true, onStep: direction => {

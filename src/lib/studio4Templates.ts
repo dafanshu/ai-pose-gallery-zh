@@ -1,4 +1,5 @@
-import { idbDelete, idbListPrefix, idbWrite } from './idbStorage'
+import { idbDeleteMany, idbListPrefix, idbRead, idbWrite, idbWriteMany } from './idbStorage'
+import { isAndroidLocalImage } from './androidReferenceFavorites'
 import { STUDIO4_PROMPT_LIMIT } from './androidStudio4'
 
 // Local Chinese adaptations of public OpenAI use cases, not ChatGPT's ranking or raw presets.
@@ -36,17 +37,35 @@ export const STUDIO4_EXTRA_TEMPLATES = [
 ] as const
 
 const USER_TEMPLATE_PREFIX = 'android_studio4:template:'
+const coverKey = (id: string) => 'android_studio4:template-cover:' + id
 export const STUDIO4_TEMPLATE_NAME_LIMIT = 60
-export type Studio4UserTemplate = { id: string; name: string; prompt: string; updatedAt: number }
+export type Studio4UserTemplate = { id: string; name: string; prompt: string; updatedAt: number; hasCover?: true }
 export function makeStudio4UserTemplate(name: string, prompt: string, original?: Studio4UserTemplate): Studio4UserTemplate {
   const title = name.trim()
   if (!title || title.length > STUDIO4_TEMPLATE_NAME_LIMIT) throw Error('请输入不超过 60 字符的模板名称')
   if (!prompt.trim() || prompt.length > STUDIO4_PROMPT_LIMIT) throw Error('请输入不超过 32000 字符的提示词')
-  return { id: original?.id ?? crypto.randomUUID(), name: title, prompt, updatedAt: Date.now() }
+  return { id: original?.id ?? crypto.randomUUID(), name: title, prompt, updatedAt: Date.now(), ...(original?.hasCover ? { hasCover: true } : {}) }
 }
 export async function readStudio4UserTemplates() {
   const rows = await idbListPrefix<Studio4UserTemplate>(USER_TEMPLATE_PREFIX)
   return rows.sort((a, b) => b.updatedAt - a.updatedAt || a.name.localeCompare(b.name))
 }
-export const saveStudio4UserTemplate = (row: Studio4UserTemplate) => idbWrite(USER_TEMPLATE_PREFIX + row.id, row)
-export const deleteStudio4UserTemplate = (id: string) => idbDelete(USER_TEMPLATE_PREFIX + id)
+export async function saveStudio4UserTemplate(row: Studio4UserTemplate, cover?: string) {
+  const key = USER_TEMPLATE_PREFIX + row.id
+  if (cover === undefined) {
+    await idbWrite(key, row)
+    return row
+  }
+  if (!isAndroidLocalImage(cover)) throw Error('效果图不可用，未保存模板')
+  const next: Studio4UserTemplate = { ...row, hasCover: true }
+  // Store a standalone copy; gallery metadata reads never pull image payloads.
+  await idbWriteMany([[key, next], [coverKey(row.id), cover]])
+  return next
+}
+
+export async function readStudio4TemplateCover(id: string) {
+  const cover = await idbRead<string>(coverKey(id))
+  return isAndroidLocalImage(cover) ? cover : undefined
+}
+
+export const deleteStudio4UserTemplate = (id: string) => idbDeleteMany([USER_TEMPLATE_PREFIX + id, coverKey(id)])
