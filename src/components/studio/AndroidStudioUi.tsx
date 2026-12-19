@@ -51,15 +51,16 @@ export function AndroidSaveImage({ dataUrl, name = 'character.png', compact = fa
   </Button>
 }
 
-export function AndroidImageViewer({ imageUrl, open, onOpenChange, albumKey, sequence, loadStatus, compactActions, primaryAction }: {
+export function AndroidImageViewer({ imageUrl, open, onOpenChange, albumKey, sequence, loadStatus, compactActions, primaryAction, onCloseAutoFocus }: {
   imageUrl: string; open: boolean; onOpenChange: (open: boolean) => void; albumKey?: string
   sequence?: { index: number; count: number; onStep: (direction: -1 | 1) => void; onCopy?: () => void; onContinue?: () => void; label?: string; groupLabel?: string; hideControls?: boolean }
   loadStatus?: string
   compactActions?: boolean
   primaryAction?: ReactNode
+  onCloseAutoFocus?: (event: Event) => void
 }) {
   return <Dialog open={open} onOpenChange={onOpenChange}>
-    <DialogContent aria-describedby={undefined} showCloseButton={false} className="flex h-[90dvh] w-[96vw] max-w-none flex-col gap-3 p-3 sm:max-w-6xl">
+    <DialogContent aria-describedby={undefined} showCloseButton={false} onCloseAutoFocus={onCloseAutoFocus} className="flex h-[90dvh] w-[96vw] max-w-none flex-col gap-3 p-3 sm:max-w-6xl">
       <div className="flex flex-wrap items-center gap-2">
         <DialogTitle className="mr-auto">图片预览</DialogTitle>
         {primaryAction}
