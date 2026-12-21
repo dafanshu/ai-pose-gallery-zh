@@ -2,6 +2,11 @@ import { ARCHIVE_ANGLES, archivePanelBounds, type ArchiveAngle } from './android
 import { isAndroidLocalImage } from './androidReferenceFavorites'
 import { generateStudio3, planStudio3, type Studio3Settings } from './androidStudio3'
 
+// Both full images use the same height, bounded by whichever is wider.
+export function studio3ComparisonImageFraction(referenceRatio: number, candidateRatio?: number) {
+  return candidateRatio && candidateRatio > referenceRatio ? referenceRatio / candidateRatio : 1
+}
+
 export async function cropStudio3View(dataUrl: string, angle: ArchiveAngle) {
   if (!isAndroidLocalImage(dataUrl)) throw Error('无法读取三视图原图。')
   const source = new Image()

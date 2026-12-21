@@ -180,3 +180,12 @@ test('single-view edits crop only the selected panel, send one reference, and ap
   assert.deepEqual(added.viewEdit, { sourceId: item.id, prompt: edited.prompt, model: edited.model })
   assert.deepEqual(await readCharacterArchive(asset, master2), [])
 })
+
+test('studio three compares full previews at an equal height even if the new canvas is wider', async () => {
+  const { studio3ComparisonImageFraction } = await import('../src/lib/androidStudio3ViewEdit.ts')
+  assert.equal(studio3ComparisonImageFraction(0.5), 1)
+  assert.equal(studio3ComparisonImageFraction(0.5, 0.5), 1)
+  assert.equal(studio3ComparisonImageFraction(0.5, 0.25), 1)
+  assert.equal(studio3ComparisonImageFraction(0.5, 1), 0.5)
+  assert.equal(studio3ComparisonImageFraction(0.5, 1.5) * 1.5, 0.5)
+})
