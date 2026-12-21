@@ -10,7 +10,7 @@ type Edge = (typeof edges)[number][0]
 type Margins = Record<Edge, number>
 const full: Margins = { left: 0, right: 0, top: 0, bottom: 0 }
 
-export function AndroidExtraCrop({ url, onSave, onClose }: { url: string; onSave: (url: string) => void; onClose: () => void }) {
+export function AndroidExtraCrop({ url, description, onSave, onClose }: { url: string; description?: string; onSave: (url: string) => void; onClose: () => void }) {
   const [margins, setMargins] = useState(full)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -47,7 +47,7 @@ export function AndroidExtraCrop({ url, onSave, onClose }: { url: string; onSave
     <DialogContent className="max-h-[90dvh] overflow-y-auto">
       <DialogHeader>
         <DialogTitle>选取附图局部</DialogTitle>
-        <DialogDescription>调整四边，把要借用的纹样、材质或配饰留在亮框内。只发送框内像素，不发送框外内容。</DialogDescription>
+        <DialogDescription>{description ?? '调整四边，把要借用的纹样、材质或配饰留在亮框内。只发送框内像素，不发送框外内容。'}</DialogDescription>
       </DialogHeader>
       <div className="relative mx-auto w-fit max-w-full overflow-hidden rounded-lg">
         <img src={url} alt="附加图裁剪预览" className="block max-h-[42dvh] max-w-full w-auto object-contain" />

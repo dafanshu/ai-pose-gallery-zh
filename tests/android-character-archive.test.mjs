@@ -107,7 +107,7 @@ test('preview sequence contains only approved views in front, side, rear order',
   assert.deepEqual(orderedArchiveViews({ ...sheet, views: [back, front, side] }).map(view => view.key), ['front', 'left', 'rear'])
 })
 
-test('single-view edits crop only the selected panel, send one reference, and append only on acceptance', async t => {
+test('single-view edits crop the selected panel, accept optional local guidance, and append only on acceptance', async t => {
   const { cropStudio3View, generateStudio3ViewEdit, planStudio3ViewEdit } = await import('../src/lib/androidStudio3ViewEdit.ts')
   const { appendCharacterArchiveView } = await import('../src/lib/androidCharacterArchive.ts')
   const data = n => 'data:image/png;base64,' + btoa(String.fromCharCode(137,80,78,71,13,10,26,10,n))
@@ -165,6 +165,26 @@ test('single-view edits crop only the selected panel, send one reference, and ap
   assert.equal(writes.length, 7, 'generating does not archive a candidate')
   assert.throws(() => planStudio3ViewEdit({ image: data(1), width: 512, height: 1024 }, 'front', ' '), /请输入/)
   await assert.rejects(cropStudio3View('https://example.invalid/photo', 'front'), /原图/)
+  const rear = { image: viewImages[2], width: 512, height: 1024 }
+  const detail = data(55)
+  const pictureOnly = planStudio3ViewEdit(rear, 'rear', ' ', { provider: 'gemini' }, detail)
+  assert.match(pictureOnly.prompt, /图2仅提供局部形体参考/)
+  assert.match(pictureOnly.prompt, /不能确认部位或形体时保持图1原样/)
+  assert.doesNotMatch(pictureOnly.prompt, /局部形体调整：/)
+  const mixed = planStudio3ViewEdit(rear, 'rear', '只微调髋外侧弧度', undefined, detail)
+  assert.match(mixed.prompt, /以文字指定的部位和修改方向为准/)
+  assert.match(mixed.prompt, /只微调髋外侧弧度/)
+  for (const plan of [pictureOnly, mixed]) {
+    assert.equal(await generateStudio3ViewEdit(plan, rear.image, async request => {
+      assert.deepEqual(request.images, [rear.image, detail])
+      assert.equal(request.detailReference, undefined, 'only the ordered images carry the attachment')
+      assert.equal(request.provider, plan.provider)
+      return { dataUrl: data(99) }
+    }), data(99))
+  }
+  assert.throws(() => planStudio3ViewEdit(rear, 'rear', '微调', undefined, 'https://example.invalid/detail'), /局部参考图须/)
+  assert.throws(() => planStudio3ViewEdit(rear, 'rear', '长'.repeat(601), undefined, detail), /600 字/)
+  assert.equal(writes.length, 7, 'references and candidate results are not written before acceptance')
 
   const edited = { id: 'new-left', angle: 'left', image: data(99), prompt: '局部体型', model: 'test' }
   await assert.rejects(appendCharacterArchiveView([asset], item, { ...edited, id: item.id }), /未收录/)
