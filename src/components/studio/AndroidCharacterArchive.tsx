@@ -47,7 +47,7 @@ function ArchiveDialog({ asset, version, close }: { asset: CharacterAsset; versi
           <AndroidCharacterReferencePreview label="身份图" image={version.identity} note={version.identity.id === version.master.id ? '与母版同图' : undefined} />
           <AndroidCharacterReferencePreview label="形体基准" image={version.shape} note={!version.shape ? '未单独设置，沿用母版' : undefined} />
         </div> : <>
-          <p className="text-xs text-muted-foreground">{tab === 'cards' ? '这里保留手动收录的完整角色卡，点击可看原图。' : '这里只显示手动确认收录的三视图，保留当时取景；半身母版不会补成全身。'}</p>
+          <p className="text-xs text-muted-foreground">{tab === 'cards' ? '这里保留手动收录的完整角色卡，点击可看原图。' : '这里保留手动收录的三视图和单视角新图，不改变原取景。'}</p>
           {loadingError ? <p role="alert" className="text-sm text-destructive">无法读取本机档案，关闭后可重试。</p> : !sections ?
             <p role="status" className="text-sm">正在读取档案…</p> : !sections.length ?
             <p className="text-sm text-muted-foreground">{tab === 'cards' ? '还没有收录角色卡。在合成台 3 的角色卡结果上点「收录到角色档案」。' : '还没有收录视角。在合成台 3 的三视图结果上点「收录到角色档案」。'}</p> :
@@ -84,9 +84,9 @@ function ArchiveSheet({ sheet }: { sheet: CharacterArchiveSheet }) {
   const result = loaded?.id === image?.id ? loaded : undefined
 
   return <div className="space-y-2 rounded-lg border p-2">
-    <p className="text-xs text-muted-foreground">{new Date(sheet.createdAt).toLocaleString()}</p>
-    <div className="grid grid-cols-3 gap-2">
-      {ARCHIVE_ANGLES.map(({ key, label }) => <AndroidCharacterReferencePreview key={key} label={label}
+    <p className="text-xs text-muted-foreground">{sheet.viewEdit ? views[0]?.label + ' · 新增图 · ' : ''}{new Date(sheet.createdAt).toLocaleString()}</p>
+    <div className={sheet.viewEdit ? 'max-w-36' : 'grid grid-cols-3 gap-2'}>
+      {(sheet.viewEdit ? views : ARCHIVE_ANGLES).map(({ key, label }) => <AndroidCharacterReferencePreview key={key} label={label}
         image={views.find(view => view.key === key)?.image} readImage={readCharacterArchiveImage}
         onPreview={() => { setLoaded(undefined); setAngle(key) }} />)}
     </div>

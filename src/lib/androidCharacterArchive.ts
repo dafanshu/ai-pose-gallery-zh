@@ -14,6 +14,7 @@ type Target = { assetId: string; version: number; masterId: string }
 type ArchiveView = StoredImage & { angle: ArchiveAngle }
 export type CharacterArchiveSheet = {
   id: string; createdAt: number; views: ArchiveView[]; card?: StoredImage
+  viewEdit?: { sourceId: string; prompt: string; model: string }
 }
 
 export const orderedArchiveViews = (sheet: CharacterArchiveSheet) => ARCHIVE_ANGLES.flatMap(({ key, label }) => {
@@ -90,5 +91,26 @@ export async function saveCharacterArchive(assets: CharacterAsset[], result: Stu
   await idbWriteMany([[key, sheet], ...images.flatMap(({ image, value, thumb }): [string, unknown][] => [
     [imageKey(image, false), value], [imageKey(image, true), thumb],
   ])])
+  return 'saved'
+}
+
+/** Store an accepted single-view edit under its own ID, never under the original sheet ID. */
+export async function appendCharacterArchiveView(
+  assets: CharacterAsset[], source: Studio3History,
+  candidate: { id: string; angle: ArchiveAngle; image: string; prompt: string; model: string },
+) {
+  const target = archiveTarget(assets, source)
+  if (!target || source.kind === 'character_card') throw Error('找不到原三视图对应的母版版本，未收录。')
+  if (!ARCHIVE_ANGLES.some(view => view.key === candidate.angle) || !candidate.id || candidate.id === source.id)
+    throw Error('单视角结果信息不完整，未收录。')
+  const key = archiveVersionPrefix(target) + encodeURIComponent(candidate.id)
+  if (await idbRead<CharacterArchiveSheet>(key)) return 'exists'
+  if (!isAndroidLocalImage(candidate.image)) throw Error('无法读取单视角结果，未收录。')
+  const { image, value, thumb } = await stageStudio2Image(candidate.image, true)
+  const sheet: CharacterArchiveSheet = {
+    id: candidate.id, createdAt: Date.now(), views: [{ ...image, angle: candidate.angle }],
+    viewEdit: { sourceId: source.id, prompt: candidate.prompt, model: candidate.model },
+  }
+  await idbWriteMany([[key, sheet], [imageKey(image, false), value], [imageKey(image, true), thumb]])
   return 'saved'
 }

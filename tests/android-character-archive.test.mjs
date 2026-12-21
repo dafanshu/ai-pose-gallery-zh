@@ -106,3 +106,77 @@ test('preview sequence contains only approved views in front, side, rear order',
   assert.deepEqual(orderedArchiveViews(sheet).map(view => [view.label, view.image.id]), [['正面', 'front'], ['背面', 'back']])
   assert.deepEqual(orderedArchiveViews({ ...sheet, views: [back, front, side] }).map(view => view.key), ['front', 'left', 'rear'])
 })
+
+test('single-view edits crop only the selected panel, send one reference, and append only on acceptance', async t => {
+  const { cropStudio3View, generateStudio3ViewEdit, planStudio3ViewEdit } = await import('../src/lib/androidStudio3ViewEdit.ts')
+  const { appendCharacterArchiveView } = await import('../src/lib/androidCharacterArchive.ts')
+  const data = n => 'data:image/png;base64,' + btoa(String.fromCharCode(137,80,78,71,13,10,26,10,n))
+  const values = new Map()
+  const crops = []
+  const writes = []
+  const req = result => { const r = { result }; queueMicrotask(() => r.onsuccess?.()); return r }
+  const mock = (key, value) => {
+    const old = Object.getOwnPropertyDescriptor(globalThis, key)
+    Object.defineProperty(globalThis, key, { configurable: true, value })
+    t.after(() => { if (old) Object.defineProperty(globalThis, key, old); else delete globalThis[key] })
+  }
+  mock('Image', class { naturalWidth = 1537; naturalHeight = 1024; async decode() {} })
+  mock('document', { createElement: () => ({
+    getContext: () => ({ drawImage: (...args) => { if (args.length === 9) crops.push(args.slice(1)) }, fillRect() {} }),
+    toDataURL: () => data(crops.length),
+  }) })
+  mock('indexedDB', { open: () => req({
+    close() {},
+    transaction: (_store, mode) => {
+      const tx = { objectStore: () => ({
+        get: key => req(values.get(key)),
+        getAll: range => req([...values].filter(([key]) => key >= range[0] && key <= range[1]).map(([,v]) => v)),
+        put: (value, key) => { writes.push(key); values.set(key, structuredClone(value)) },
+      }) }
+      if (mode === 'readwrite') queueMicrotask(() => tx.oncomplete?.())
+      return tx
+    },
+  }) })
+  mock('IDBKeyRange', { bound: (start, end) => [start, end] })
+
+  await saveCharacterArchive([asset], item, data(0))
+  const [original] = await readCharacterArchive(asset, master1)
+  crops.length = 0
+  const viewImages = []
+  for (const angle of ['front', 'left', 'rear']) {
+    const cropped = await cropStudio3View(data(0), angle)
+    const plan = planStudio3ViewEdit(cropped, angle, '微调腰侧', { provider: 'gpt', quality: 'high' })
+    assert.equal(plan.size, '1024x1536')
+    assert.match(plan.prompt, /微调腰侧/)
+    assert.match(plan.prompt, /保留原有身份、发型、姿态/)
+    assert.match(plan.prompt, /不改变穿搭、剪裁/)
+    let emitted = 0
+    assert.equal(await generateStudio3ViewEdit(plan, cropped.image, async request => {
+      emitted++
+      assert.deepEqual(request.images, [cropped.image])
+      assert.notEqual(request.images[0], data(0))
+      return { dataUrl: data(99) }
+    }), data(99))
+    assert.equal(emitted, 1)
+    viewImages.push(cropped.image)
+  }
+  assert.equal(new Set(viewImages).size, 3)
+  assert.deepEqual(crops.map(x => x.slice(0, 4)), [[0, 0, 512, 1024], [512, 0, 513, 1024], [1025, 0, 512, 1024]])
+  assert.equal(writes.length, 7, 'generating does not archive a candidate')
+  assert.throws(() => planStudio3ViewEdit({ image: data(1), width: 512, height: 1024 }, 'front', ' '), /请输入/)
+  await assert.rejects(cropStudio3View('https://example.invalid/photo', 'front'), /原图/)
+
+  const edited = { id: 'new-left', angle: 'left', image: data(99), prompt: '局部体型', model: 'test' }
+  await assert.rejects(appendCharacterArchiveView([asset], item, { ...edited, id: item.id }), /未收录/)
+  await assert.rejects(appendCharacterArchiveView([asset], { ...item, kind: 'character_card' }, edited), /未收录/)
+  await assert.rejects(appendCharacterArchiveView([asset], { ...item, version: 2 }, edited), /未收录/)
+  assert.equal(await appendCharacterArchiveView([asset], item, edited), 'saved')
+  assert.equal(await appendCharacterArchiveView([asset], item, edited), 'exists')
+  assert.equal(writes.length, 10)
+  const [added, unchanged] = await readCharacterArchive(asset, master1)
+  assert.deepEqual(unchanged, original)
+  assert.deepEqual(added.views.map(view => view.angle), ['left'])
+  assert.equal(await readCharacterArchiveImage(added.views[0]), data(99))
+  assert.deepEqual(added.viewEdit, { sourceId: item.id, prompt: edited.prompt, model: edited.model })
+  assert.deepEqual(await readCharacterArchive(asset, master2), [])
+})

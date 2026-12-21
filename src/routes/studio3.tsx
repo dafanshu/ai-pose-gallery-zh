@@ -1,3 +1,4 @@
+import { Studio3ViewEdit } from '@/components/studio/Studio3ViewEdit'
 import { AndroidHistoryImagePicker, historyImageSourceLabel } from '@/components/studio/AndroidHistoryImagePicker'
 import { AndroidStudioGenerateDock } from '@/components/studio/AndroidStudioGenerateDock'
 import { AndroidDiagnosticCopy } from '@/components/studio/AndroidDiagnosticCopy'
@@ -67,6 +68,7 @@ function Studio3Page() {
 
   const [unsaved, setUnsaved] = useState<{ item: Studio3History; dataUrl: string }>()
   const [previewId, setPreviewId] = useState<string>()
+  const [viewEdit, setViewEdit] = useState<Studio3History>()
   const [archiveItem, setArchiveItem] = useState<Studio3History>()
   const [archiving, setArchiving] = useState(false)
   const [archiveAngles, setArchiveAngles] = useState<ArchiveAngle[]>([])
@@ -97,7 +99,9 @@ function Studio3Page() {
   const preview = results[previewIndex]
   const previewImage = useHistoryImage(preview?.id, unsaved)
   const archiveImage = useHistoryImage(archiveItem?.id, unsaved)
+  const viewEditImage = useHistoryImage(viewEdit?.id, unsaved)
   const archiveAssets = state?.assets ?? []
+  const canEditView = (item: Studio3History) => item.kind !== 'character_card' && Boolean(archiveTarget(archiveAssets, item))
   const archivingCard = archiveItem?.kind === 'character_card'
   const archiveDestination = archiveItem && archiveTarget(archiveAssets, archiveItem)
 
@@ -339,6 +343,8 @@ function Studio3Page() {
         <h2 className="text-sm font-semibold">最近一次结果 · {latest.assetName}{!latest.historySource && ' V' + latest.version} · {studio3ResultLabel(latest)}</h2>
         {archiveTarget(archiveAssets, latest) && <Button type="button" variant="outline" className="min-h-11"
           disabled={busy || archiving} onClick={() => openArchive(latest)}>收录到角色档案</Button>}
+        {canEditView(latest) && <Button type="button" variant="outline" className="min-h-11"
+          disabled={busy || archiving} onClick={() => setViewEdit(latest)}>单视角修体型</Button>}
         <StudioResultActions subject={latest.assetName}>{() => <>
           <Button type="button" variant="outline" onClick={() => copyPrompt(latest.prompt)}>复制提示词</Button>
           <AndroidSaveImage key={latest.id} dataUrl={image.url ?? ''} name={`${latest.kind === 'character_card' ? 'character-card' : 'turnaround'}-${latest.createdAt}.png`} albumKey={`studio3:${latest.id}`} />
@@ -367,6 +373,8 @@ function Studio3Page() {
             {!item.historySource && <Button type="button" variant="outline" disabled={busy || loading} onClick={() => close(() => restore(item))}>还原当时表单</Button>}
             {archiveTarget(archiveAssets, item) && <Button type="button" variant="outline" className="min-h-11"
               disabled={busy || archiving} onClick={() => close(() => openArchive(item))}>收录到角色档案</Button>}
+            {canEditView(item) && <Button type="button" variant="outline" className="min-h-11"
+              disabled={busy || archiving} onClick={() => close(() => setViewEdit(item))}>单视角修体型</Button>}
             <AndroidHistoryBackupButton source="studio3" id={item.id} disabled={busy} readOriginal={async () => (await readStudio3HistoryImage(item.id)) ?? ''}
               build={code => studio3BackupMetadata(item, code)} />
             <Button type="button" variant="outline" onClick={() => copyPrompt(item.prompt)}>复制提示词</Button>
@@ -423,6 +431,9 @@ function Studio3Page() {
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>}
+    {viewEdit && <Studio3ViewEdit key={viewEdit.id} item={viewEdit} original={viewEditImage.url} failed={viewEditImage.failed}
+      assets={archiveAssets} settings={{ provider: provider.id, model: model.value, quality }}
+      close={() => setViewEdit(undefined)} onBusy={next => { pending.current = next; setBusy(next) }} />}
     {preview && <AndroidImageViewer imageUrl={previewImage.url ?? ''} open onOpenChange={open => { if (!open) setPreviewId(undefined) }}
       loadStatus={previewImage.failed ? '无法读取本机原图' : previewImage.url ? undefined : '正在读取本机原图…'}
       compactActions albumKey={`studio3:${preview.id}`} sequence={{ index: previewIndex, count: results.length,
