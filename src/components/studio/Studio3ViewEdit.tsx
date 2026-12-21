@@ -8,22 +8,45 @@ import { androidStudio } from '@/lib/androidStudio'
 import type { Studio3History, Studio3Settings } from '@/lib/androidStudio3'
 import { cropStudio3View, generateStudio3ViewEdit, isStudio3DetailReference, planStudio3ViewEdit, studio3ComparisonImageFraction } from '@/lib/androidStudio3ViewEdit'
 import { androidDiagnosticSummary } from '@/lib/androidGenerationDiagnostics'
+import { favoriteImage, type FavoriteSlot } from '@/lib/androidReferenceFavorites'
+import { useStudio } from '@/store/studioStore'
 import { toast } from '@/lib/notifications'
 import { AndroidExtraCrop } from './AndroidExtraCrop'
 import { AndroidDiagnosticCopy } from './AndroidDiagnosticCopy'
+import { AndroidHistoryImagePicker, historyImageSourceLabel } from './AndroidHistoryImagePicker'
+import { AndroidReferenceFavoritesDialog } from './AndroidReferenceFavoritesDialog'
 
-type Operation = 'pick' | 'generate' | 'save'
-type Detail = { original: string; cropped?: string }
+async function prepareFavoriteDetail(url: string): Promise<string> {
+  if (isStudio3DetailReference(url)) return url
+  if (!/^data:image\/(?:webp|gif);base64,/i.test(url)) throw Error('这张收藏没有可用的本机原图。')
+  const image = new Image()
+  image.src = url
+  await image.decode()
+  const scale = Math.min(1, 1024 / Math.max(image.naturalWidth, image.naturalHeight))
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.max(1, Math.round(image.naturalWidth * scale))
+  canvas.height = Math.max(1, Math.round(image.naturalHeight * scale))
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw Error('无法转换这张收藏图片。')
+  ctx.drawImage(image, 0, 0, canvas.width, canvas.height)
+  return canvas.toDataURL('image/png')
+}
+
+type Operation = 'pick' | 'favorite' | 'generate' | 'save'
+type Detail = { original: string; cropped?: string; source?: string }
 type Candidate = { id: string; angle: ArchiveAngle; image: string; prompt: string; model: string }
 
 export function Studio3ViewEdit({ item, original, failed, assets, settings, close, onBusy }: {
   item: Studio3History; original?: string; failed?: boolean; assets: CharacterAsset[]; settings?: Studio3Settings
   close: () => void; onBusy: (busy: boolean) => void
 }) {
+  const { safeMode } = useStudio()
   const [angle, setAngle] = useState<ArchiveAngle>('front')
   const [direction, setDirection] = useState('')
   const [detail, setDetail] = useState<Detail>()
   const [croppingDetail, setCroppingDetail] = useState(false)
+  const [choosingHistory, setChoosingHistory] = useState(false)
+  const [favoriteSlot, setFavoriteSlot] = useState<FavoriteSlot>()
   const detailImage = detail?.cropped ?? detail?.original
   const [crop, setCrop] = useState<Awaited<ReturnType<typeof cropStudio3View>>>()
   const [candidate, setCandidate] = useState<Candidate>()
@@ -60,7 +83,7 @@ export function Studio3ViewEdit({ item, original, failed, assets, settings, clos
     setDiagnostic('')
     try { await work() }
     catch (failure) {
-      setError(failure instanceof Error ? failure.message : kind === 'generate' ? '生图失败，未自动重试。' : kind === 'pick' ? '无法读取相册图片。' : '保存失败，候选图仍保留。')
+      setError(failure instanceof Error ? failure.message : kind === 'generate' ? '生图失败，未自动重试。' : kind === 'pick' ? '无法读取相册图片。' : kind === 'favorite' ? '无法读取收藏图片。' : '保存失败，候选图仍保留。')
       if (kind === 'generate') setDiagnostic(androidDiagnosticSummary(failure))
     } finally {
       pending.current = false
@@ -69,7 +92,7 @@ export function Studio3ViewEdit({ item, original, failed, assets, settings, clos
     }
   }
 
-  return <Dialog open onOpenChange={open => { if (!open && !pending.current) close() }}>
+  return <Dialog open onOpenChange={open => { if (!open && !pending.current && !choosingHistory && !favoriteSlot && !croppingDetail) close() }}>
     <DialogContent className="max-h-[88dvh] w-[calc(100%-1.5rem)] overflow-y-auto p-3 sm:p-5">
       <DialogHeader className="pr-8">
         <DialogTitle>单视角修体型</DialogTitle>
@@ -110,6 +133,7 @@ export function Studio3ViewEdit({ item, original, failed, assets, settings, clos
       <div className="grid gap-2 rounded-lg border p-2">
         <div className="text-sm font-medium">局部参考图（可选，1 张）</div>
         <p className="text-xs text-muted-foreground">可以只写文字、只加参考图，或两者一起用。建议裁到要改的部位；图文不一致时，以文字为准。</p>
+        {detail?.source && <p className="text-xs text-muted-foreground">{detail.source} · 仅作局部参考</p>}
         {detailImage && <img src={detailImage} alt="将发送的局部参考图" className="max-h-28 max-w-full rounded object-contain" />}
         <div className="flex flex-wrap gap-2">
           <Button type="button" variant="outline" disabled={Boolean(operation)} onClick={() => void run('pick', async () => {
@@ -117,12 +141,18 @@ export function Studio3ViewEdit({ item, original, failed, assets, settings, clos
             if ('cancelled' in photo) return
             if (!isStudio3DetailReference(photo.dataUrl)) throw Error('请选择本机 PNG 或 JPEG 图片。')
             setDetail({ original: photo.dataUrl })
-          })}>{operation === 'pick' ? '读取中…' : detail ? '更换参考图' : '从相册添加'}</Button>
+          })}>{operation === 'pick' ? '读取中…' : detail ? '从相册更换' : '从相册添加'}</Button>
+          <Button type="button" variant="outline" disabled={Boolean(operation)} onClick={() => setChoosingHistory(true)}>
+            从生成历史选参考图
+          </Button>
+          <Button type="button" variant="outline" disabled={Boolean(operation)} onClick={() => setFavoriteSlot('extra')}>
+            {operation === 'favorite' ? '读取收藏中…' : '从收藏选'}
+          </Button>
           {detail && <>
             <Button type="button" variant="outline" disabled={Boolean(operation)} onClick={() => setCroppingDetail(true)}>
               {detail.cropped ? '重选局部' : '选取局部'}
             </Button>
-            {detail.cropped && <Button type="button" variant="ghost" disabled={Boolean(operation)} onClick={() => setDetail({ original: detail.original })}>恢复整图</Button>}
+            {detail.cropped && <Button type="button" variant="ghost" disabled={Boolean(operation)} onClick={() => setDetail({ original: detail.original, source: detail.source })}>恢复整图</Button>}
             <Button type="button" variant="ghost" disabled={Boolean(operation)} onClick={() => setDetail(undefined)}>移除</Button>
           </>}
         </div>
@@ -150,5 +180,26 @@ export function Studio3ViewEdit({ item, original, failed, assets, settings, clos
         })}>{operation === 'save' ? '正在收录…' : saved ? '已追加' : '满意，追加到该视角'}</Button>
       </div>
     </DialogContent>
+    {choosingHistory && <AndroidHistoryImagePicker currentSource="studio3" pngJpegOnly onClose={() => setChoosingHistory(false)}
+      onPick={(url, item) => {
+        if (!isStudio3DetailReference(url)) throw Error('历史原图须为 PNG 或 JPEG。')
+        setDetail({ original: url, source: historyImageSourceLabel(item.source) })
+        setError('')
+        setDiagnostic('')
+        setChoosingHistory(false)
+      }} />}
+    {favoriteSlot && <AndroidReferenceFavoritesDialog key={favoriteSlot} slot={favoriteSlot} current={null} canUse safeMode={safeMode}
+      extraDescription="只取合成台 1 收藏里的图片，沿用已保存的裁剪，不带入收藏里的参考规则，也不会改动收藏。"
+      onBrowseSlot={setFavoriteSlot} onClose={() => setFavoriteSlot(undefined)} onSelect={entry => {
+        setFavoriteSlot(undefined)
+        void run('favorite', async () => {
+          const url = favoriteImage(entry)
+          const effective = await prepareFavoriteDetail(url)
+          const full = entry.slot === 'extra' ? entry.item.url : undefined
+          setDetail(full && full !== url && isStudio3DetailReference(full)
+            ? { original: full, cropped: effective, source: '合成台 1 收藏' }
+            : { original: effective, source: '合成台 1 收藏' })
+        })
+      }} />}
   </Dialog>
 }
