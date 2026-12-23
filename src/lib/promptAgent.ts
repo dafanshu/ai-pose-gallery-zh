@@ -1,11 +1,12 @@
 import { getAndroidProvider, type GenerationRequest } from './androidStudio'
 import type { Studio2History } from './androidFixedCharacter'
 import { idbListPrefix, idbWrite } from './idbStorage'
+import { DEFAULT_AGENT_MODEL_ID } from './promptAgentModels'
 
 const CONFIG = 'android_prompt_agent_config_v1'
 const RECORD = 'android_prompt_agent_record_v1:'
 export type AgentConfig = { model: string; maxTokens: number; useMemory: boolean }
-export const DEFAULT_AGENT_CONFIG: AgentConfig = { model: 'gpt-4.1-mini', maxTokens: 4096, useMemory: true }
+export const DEFAULT_AGENT_CONFIG: AgentConfig = { model: DEFAULT_AGENT_MODEL_ID, maxTokens: 4096, useMemory: true }
 export function validAgentModel(model: string) {
   return /^[A-Za-z0-9][-A-Za-z0-9._:]{0,127}$/.test(model) && !/^gpt-image|^dall-e/i.test(model)
 }
