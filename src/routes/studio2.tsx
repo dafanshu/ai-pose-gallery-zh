@@ -1,3 +1,5 @@
+import { Studio2PromptAgent } from '@/components/studio/Studio2PromptAgent'
+import { agentRecordEntry, buildAgentGeneration, type AgentRecord } from '@/lib/promptAgent'
 import { AndroidStudioGenerateDock } from '@/components/studio/AndroidStudioGenerateDock'
 import { AndroidDiagnosticCopy } from '@/components/studio/AndroidDiagnosticCopy'
 import { androidDiagnosticSummary, androidGenerationError } from '@/lib/androidGenerationDiagnostics'
@@ -124,6 +126,7 @@ function Studio2Page() {
   const [sketchForm, setSketchForm] = useState<SketchForm>()
   const [lineArtPending, setLineArtPending] = useState(false)
   const [headBase, setHeadBase] = useState<string>()
+  const [agentSourceId, setAgentSourceId] = useState<string>()
   const [presets, setPresets] = useState<BodyPreset[]>()
   const [extra, setExtra] = useState<ExtraKind>('background')
   const [gallery, setGallery] = useState<{ slot: 'portrait' | 'costume' | 'pose'; target: PickTarget }>()
@@ -495,6 +498,39 @@ function Studio2Page() {
     else if (entries.length) wakeRemoteBackups()
     if (active.current) { setLastRun(record.id); showHistory(record.id) }
   }, true)
+
+  const generateAgentCandidate = async (sourceId: string, optimization: AgentRecord): Promise<AgentRecord> => {
+    if (op.current || !latest.current) throw Error('已有操作在进行')
+    op.current = true; setBusy(true)
+    try {
+      const prior = latest.current
+      const parent = prior.history.find(row=>row.id===sourceId)
+      if (!parent) throw Error('原始生成记录已不可用')
+      const images = await Promise.all(parent.references.map(ref=>readStudio2Image(ref.image)))
+      const request = buildAgentGeneration(optimization,parent,images)
+      const {dataUrl} = await androidStudio.generate(request)
+      const saved = await stageStudio2Image(dataUrl,true)
+      const record: Studio2History = {...parent,id:crypto.randomUUID(),createdAt:Date.now(),prompt:request.prompt,result:saved.image}
+      const finished = {...optimization,candidateId:record.id}
+      let backupProblem=false
+      let queue: [string,unknown][]=[]
+      try { queue=await remoteBackupEntries(code=>studio2BackupMetadata(record,code),saved.value) }
+      catch { backupProblem=true }
+      const next={...prior,history:[record,...prior.history]}
+      try { await persist(next,[saved],[agentRecordEntry(finished),...queue]) }
+      catch {
+        if (!queue.length) throw Error('图片已生成，但无法保存候选图和优化记录，请先核对用量。')
+        await persist(next,[saved],[agentRecordEntry(finished)])
+        backupProblem=true
+      }
+      if (backupProblem) toast.error('候选图已保存在本机，但未加入远程备份队列')
+      else if (queue.length) wakeRemoteBackups()
+      if (active.current) setLastRun(record.id)
+      return finished
+    } catch(failure) {
+      throw Error(androidGenerationError(failure,failure instanceof Error?failure.message:'生成候选图失败，未自动重试。'))
+    } finally { op.current=false; if(active.current) setBusy(false) }
+  }
 
   if (!state || !draft) return <div className={panel}>
     <h1>合成台 2</h1><p role="status">{error || '正在读取本机人物资产…'}</p>
@@ -927,6 +963,7 @@ function Studio2Page() {
         <div className="min-w-0 flex-1 space-y-1 break-words">
           <p className="text-sm">{item.assetName} · v{item.version.number} · {new Date(item.createdAt).toLocaleString()}</p>
           <p className="text-xs text-muted-foreground">{getAndroidProvider(item.draft.provider ?? 'gpt')?.name} · {item.draft.model}</p>
+          <Button type="button" variant="outline" size="sm" disabled={busy} onClick={()=>setAgentSourceId(item.id)}>Agent 优化</Button>
           <StudioResultActions subject={item.assetName}>{close => <>
             <Button type="button" disabled={busy} variant="outline" onClick={() => close(() => { setOutfitSuggestion(undefined); setOutfitExtractError(''); saveDraft(restoreStudio2Draft(item)); window.scrollTo({ top: 0 }) })}>还原当时表单</Button>
             <AndroidHistoryBackupButton source="studio2" id={item.id} disabled={busy}
@@ -1045,9 +1082,13 @@ function Studio2Page() {
       setGallery(undefined)
       void run(() => setReferencePhoto(target, item.dataUrl))
     }} />}
+    {agentSourceId && state.history.find(row=>row.id===agentSourceId) && <Studio2PromptAgent key={agentSourceId}
+      item={state.history.find(row=>row.id===agentSourceId)!} history={state.history} onClose={()=>setAgentSourceId(undefined)}
+      onGenerate={record=>generateAgentCandidate(agentSourceId,record)} />}
     {headBase && <AndroidHeadEdit base={headBase} model={toolGptModel(draft)} onClose={() => setHeadBase(undefined)} />}
     {preview && <AndroidImageViewer imageUrl={previewSrc ?? ''} open onOpenChange={open => { if (!open) setPreview(undefined) }}
       compactActions={Boolean(previewRecord)}
+      primaryAction={previewRecord && <Button type="button" variant="outline" size="sm" disabled={busy} onClick={()=>{ setPreview(undefined); setAgentSourceId(previewRecord.id) }}>Agent 优化</Button>}
       albumKey={androidAlbumKey(previewRecord)}
       loadStatus={!previewImage || previewSrc === '' ? '本机图片读取失败' : previewSrc === undefined ? '正在读取图片…' : undefined}
       sequence={previewRecord ? { index: previewIndex, count: state.history.length, onStep: stepHistory,

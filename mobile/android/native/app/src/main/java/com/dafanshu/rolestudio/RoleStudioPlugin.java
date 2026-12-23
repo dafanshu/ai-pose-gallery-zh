@@ -680,6 +680,37 @@ public final class RoleStudioPlugin extends Plugin {
         });
     }
 
+    @PluginMethod public void promptAgent(PluginCall call) {
+        final String model=call.getString("model"), operation=call.getString("operation"), input=call.getString("context");
+        final Integer maxTokens=call.getInt("maxTokens");
+        final var images=call.getArray("images");
+        if (images==null || !PromptAgentPolicy.valid(model,operation,input,maxTokens,images.length())) {
+            call.reject("Agent 请求参数无效。", "AGENT_INVALID"); return;
+        }
+        if (!GENERATING.compareAndSet(false,true)) { rejectBusy(call); return; }
+        IO.execute(() -> {
+            try {
+                var context=getContext().getApplicationContext();
+                var encoded=new ArrayList<String>();
+                long total=0;
+                for(int i=0;i<images.length();i++) {
+                    if (!(images.opt(i) instanceof String image)) throw new IllegalArgumentException();
+                    var source=StudioImages.reference(image);
+                    total+=source.bytes.length;
+                    if(total>8L*1024*1024) throw new IllegalArgumentException("Agent images too large");
+                    encoded.add(StudioImages.previewJpeg(source));
+                }
+                if (destroyed.get()) return;
+                var result=new CaptionModel(context,new CaptionStorage(context)).promptAgent(model,operation,new org.json.JSONObject(input),encoded,maxTokens);
+                if (!destroyed.get()) call.resolve(new JSObject(result.toString()));
+            } catch(CaptionModel.Failure failure) {
+                call.reject(failure.getMessage(),failure.unknown?"AGENT_UNKNOWN":"AGENT_FAILURE");
+            } catch(Exception failure) {
+                call.reject("Agent 未完成或返回格式无效；没有自动重试，请先核对用量。","AGENT_FAILURE");
+            } finally { GENERATING.set(false); }
+        });
+    }
+
     @PluginMethod public void moderate(PluginCall call) {
         final String prompt = call.getString("prompt");
         final var inputs = call.getArray("images");
