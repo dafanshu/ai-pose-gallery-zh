@@ -47,3 +47,12 @@ export function comparisonReferences(result: GenerationHistoryItem): ComparisonR
   return refs
 }
 
+
+/** Fit entire image frames to one height without stretching/cropping, even when ratios differ. */
+export function sharedComparisonFrameHeight(frames: readonly { image?: { width:number; height:number }; pane?: { width:number; height:number } }[]) {
+  if (frames.length < 2) return undefined
+  const heights = frames.map(({image,pane}) =>
+    image && pane && image.width>0 && image.height>0 && pane.width>0 && pane.height>0
+      ? Math.min(pane.height,pane.width*image.height/image.width) : undefined)
+  return heights.every(value=>value!==undefined) ? Math.min(...heights as number[]) : undefined
+}

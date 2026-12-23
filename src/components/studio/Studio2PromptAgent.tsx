@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
+import { AndroidImageViewer } from './AndroidStudioUi'
+import { ReferenceComparisonDialog, type ResultComparisonPair } from '@/components/common/ReferenceComparisonDialog'
 import { androidStudio } from '@/lib/androidStudio'
 import { readStudio2Image, STUDIO2_ROLE_LABELS, type Studio2History, type StoredImage } from '@/lib/androidFixedCharacter'
 import { makeAgentRecord, originalGenerationParameters, parseAgentEvaluation, readAgentConfig, readAgentRecords, relevantExperiences, saveAgentRecord, type AgentFeedback, type AgentRecord } from '@/lib/promptAgent'
@@ -19,12 +21,14 @@ async function analysisImage(image: StoredImage) {
   if (!result.startsWith('data:image/jpeg;base64,') || result.length > 1_300_000) throw Error('分析图片无法压缩，请检查源图')
   return result
 }
-function AgentThumb({image,label}: {image: StoredImage;label:string}) {
-  const [src,setSrc] = useState('')
-  useEffect(()=>{ let live=true; void readStudio2Image(image).then(url=>{if(live)setSrc(url)},()=>{});return()=>{live=false} },[image])
-  return <div className="min-w-0 rounded-lg border p-1 text-center text-xs">
-    <p>{label}</p>{src ? <img src={src} alt={label} className="h-52 w-full object-contain" /> : <p>未能读取图片</p>}
-  </div>
+function AgentThumb({image,label,onOpen,disabled}: {image: StoredImage;label:string;onOpen:(url:string)=>void;disabled:boolean}) {
+  const [loaded,setLoaded] = useState<{ id:string; url:string }>()
+  useEffect(()=>{ let live=true; void readStudio2Image(image).then(url=>{if(live)setLoaded({id:image.id,url})},()=>{if(live)setLoaded({id:image.id,url:''})});return()=>{live=false} },[image])
+  const src=loaded?.id===image.id ? loaded.url : undefined
+  return <button type="button" aria-label={'预览'+label} disabled={disabled||!src} onClick={()=>{if(src)onOpen(src)}}
+    className="min-w-0 rounded-lg border p-1 text-center text-xs disabled:opacity-70">
+    <p>{label}</p>{src ? <img src={src} alt={label} className="h-52 w-full object-contain" /> : <p>{src===undefined?'正在读取图片…':'未能读取图片'}</p>}
+  </button>
 }
 const feedbackLabels: Record<AgentFeedback,string> = { satisfied:'满意',partial:'部分改善',ineffective:'无效' }
 const errText = (err: unknown) => err instanceof Error ? err.message : typeof (err as {message?:unknown})?.message === 'string' ? String((err as {message:string}).message) : '操作未完成，请核对用量和本机存储。没有自动重试。'
@@ -39,6 +43,9 @@ export function Studio2PromptAgent({item,history,onClose,onGenerate}: {
   const [applied,setApplied] = useState(false)
   const [busy,setBusy] = useState('')
   const [error,setError] = useState('')
+  const [preview,setPreview] = useState<{url:string;label:string}>()
+  const [comparison,setComparison] = useState<ResultComparisonPair>()
+  const previewTrigger = useRef<HTMLElement|null>(null)
   const pending = useRef(false)
   const current = selected
   const candidate = current?.candidateId ? history.find(row=>row.id===current.candidateId) : undefined
@@ -114,11 +121,32 @@ export function Studio2PromptAgent({item,history,onClose,onGenerate}: {
       await saveAgentRecord(next);setSelected(next);await refresh()
     })
   }
+  function openPreview(url:string,label:string) {
+    previewTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    setPreview({url,label})
+  }
+  function stepPreview(direction: -1|1) {
+    if(!preview || !candidate) return
+    const next=preview.label==='原结果' && direction===1 ? {image:candidate.result,label:'优化结果'} :
+      preview.label==='优化结果' && direction===-1 ? {image:item.result,label:'原结果'} : undefined
+    if(!next) return
+    const from=preview
+    void readStudio2Image(next.image).then(url=>setPreview(current=>current===from?{url,label:next.label}:current),
+      ()=>setError('本机图片读取失败，请关闭预览后重试'))
+  }
+  async function compare() {
+    if(!candidate||!current||preview||comparison) return
+    await perform('正在读取对比图片…',async()=>{
+      const [original,optimized]=await Promise.all([readStudio2Image(item.result),readStudio2Image(candidate.result)])
+      setComparison({id:current.id,original:{url:original,label:'原结果'},candidate:{url:optimized,label:'优化结果'}})
+    })
+  }
   const previous=records?.filter(r=>r.sourceId===item.id).sort((a,b)=>b.createdAt-a.createdAt)??[]
-  return <Dialog open onOpenChange={open=>{if(!open&&!pending.current)onClose()}}>
+  return <><Dialog open onOpenChange={open=>{if(!open&&!pending.current)onClose()}}>
     <DialogContent showCloseButton={!busy} className="max-h-[90dvh] w-[96vw] max-w-none overflow-y-auto p-3 gap-3 sm:max-w-xl" onEscapeKeyDown={e=>{if(pending.current)e.preventDefault()}} onInteractOutside={e=>{if(pending.current)e.preventDefault()}}>
       <DialogHeader><DialogTitle>私人 Agent · 提示词优化</DialogTitle><DialogDescription>{item.assetName} · v{item.version.number} · {item.draft.model}；不修改人物母版、参考图顺序或生图参数。</DialogDescription></DialogHeader>
-      <div className="grid grid-cols-2 gap-2"><AgentThumb image={item.result} label="原结果"/>{candidate?<AgentThumb image={candidate.result} label="优化结果"/>:<div className="grid place-items-center rounded-lg border text-xs text-muted-foreground">候选图待生成</div>}</div>
+      <div className="grid grid-cols-2 gap-2"><AgentThumb key={'original:'+item.result.id} image={item.result} label="原结果" disabled={!!busy} onOpen={url=>openPreview(url,'原结果')}/>{candidate?<AgentThumb key={'candidate:'+candidate.result.id} image={candidate.result} label="优化结果" disabled={!!busy} onOpen={url=>openPreview(url,'优化结果')}/>:<div className="grid place-items-center rounded-lg border text-xs text-muted-foreground">候选图待生成</div>}</div>
+      {candidate&&<Button type="button" variant="outline" disabled={!!busy} className="min-h-11" onClick={()=>void compare()}>对比体型</Button>}
       <details><summary className="cursor-pointer text-xs">原始参考图及发送顺序（{item.references.length} 张）</summary>
         <ol className="mt-1 list-decimal pl-4 text-xs">{item.references.map((r,i)=><li key={i}>{'图'+(i+1)+'：'+r.roles.map(role=>STUDIO2_ROLE_LABELS[role]).join('、')}</li>)}</ol>
       </details>
@@ -153,4 +181,8 @@ export function Studio2PromptAgent({item,history,onClose,onGenerate}: {
       {error&&<p role="alert" className="break-words text-destructive">{error}</p>}
     </DialogContent>
   </Dialog>
+  {preview && <AndroidImageViewer imageUrl={preview.url} open onOpenChange={open=>{if(!open)setPreview(undefined)}} onCloseAutoFocus={event=>{if(previewTrigger.current?.isConnected){event.preventDefault();previewTrigger.current.focus()}}}
+    sequence={{index:preview.label==='原结果'?0:1,count:candidate?2:1,onStep:stepPreview,label:preview.label,hideControls:true}} />}
+  <ReferenceComparisonDialog result={null} pair={comparison} open={!!comparison} onOpenChange={open=>{if(!open)setComparison(undefined)}} />
+  </>
 }

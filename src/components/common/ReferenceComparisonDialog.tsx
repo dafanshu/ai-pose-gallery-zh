@@ -2,15 +2,16 @@ import { useEffect, useEffectEvent, useRef, useState, type CSSProperties, type P
 import { ChevronsLeftRightIcon, MinusIcon, PlusIcon, RotateCcwIcon, XIcon } from 'lucide-react'
 import { Dialog as DialogPrimitive } from 'radix-ui'
 import { Button } from '@/components/ui/button'
-import { comparisonReferences, wholeBodyComparisonReference } from '@/lib/comparisonReferences'
+import { comparisonReferences, wholeBodyComparisonReference, sharedComparisonFrameHeight } from '@/lib/comparisonReferences'
 import type { GenerationHistoryItem } from '@/types/gallery'
 
-interface Props { result: GenerationHistoryItem | null; wholeBody?: boolean; open: boolean; onOpenChange: (open: boolean) => void }
+export type ResultComparisonPair = { id: string; original: { url: string; label: string }; candidate: { url: string; label: string } }
+interface Props { result: GenerationHistoryItem | null; wholeBody?: boolean; pair?: ResultComparisonPair; open: boolean; onOpenChange: (open: boolean) => void }
 interface View { zoom: number; x: number; y: number }
 interface Dimensions { width: number; height: number }
 const initialView: View = { zoom: 1, x: 0, y: 0 }
 
-export function ReferenceComparisonDialog({ result, wholeBody = false, open, onOpenChange }: Props) {
+export function ReferenceComparisonDialog({ result, wholeBody = false, pair, open, onOpenChange }: Props) {
   const returnFocus = useRef<HTMLElement | null>(null)
   return <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
     <DialogPrimitive.Portal>
@@ -20,33 +21,42 @@ export function ReferenceComparisonDialog({ result, wholeBody = false, open, onO
         onCloseAutoFocus={(event) => { if (returnFocus.current?.isConnected) { event.preventDefault(); returnFocus.current.focus() } }}
         className="fixed top-1/2 left-1/2 z-[101] flex h-[94dvh] w-[96vw] max-w-6xl -translate-x-1/2 -translate-y-1/2 flex-col gap-3 rounded-xl bg-background p-3 text-foreground shadow-xl outline-none sm:p-4">
         <div className="flex shrink-0 items-center gap-2">
-          <DialogPrimitive.Title className="mr-auto text-lg font-semibold">{wholeBody ? '体型对比' : '对比参考'}</DialogPrimitive.Title>
+          <DialogPrimitive.Title className="mr-auto text-lg font-semibold">{pair || wholeBody ? '体型对比' : '对比参考'}</DialogPrimitive.Title>
           <DialogPrimitive.Close asChild><Button variant="ghost" className="min-h-11 min-w-11" aria-label="关闭参考对比"><XIcon className="size-4" /></Button></DialogPrimitive.Close>
         </div>
-        <DialogPrimitive.Description className="shrink-0 text-xs text-muted-foreground">{wholeBody ? '左右拖动分隔线。两图不拉伸、不裁切；姿势或取景不同，轮廓不一定能对齐。' : '参考来自这次生成保存的提交快照。两图共同缩放与移动，按原比例显示。'}</DialogPrimitive.Description>
-        {result && <ComparisonContent key={`${result.id}:${wholeBody}`} result={result} wholeBody={wholeBody} />}
+        <DialogPrimitive.Description className="shrink-0 text-xs text-muted-foreground">{pair ? '原结果与优化结果等高并排、共同缩放与移动。仅对比可见轮廓，不代表真实人体尺度相同。' : wholeBody ? '左右拖动分隔线。两图不拉伸、不裁切；姿势或取景不同，轮廓不一定能对齐。' : '参考来自这次生成保存的提交快照。两图共同缩放与移动，按原比例显示。'}</DialogPrimitive.Description>
+        {(pair || result) && <ComparisonContent key={pair?.id ?? `${result!.id}:${wholeBody}`} result={result} wholeBody={wholeBody} pair={pair} />}
       </DialogPrimitive.Content>
     </DialogPrimitive.Portal>
   </DialogPrimitive.Root>
 }
 
-function ComparisonContent({ result, wholeBody }: { result: GenerationHistoryItem; wholeBody: boolean }) {
-  const bodyRef = wholeBody ? wholeBodyComparisonReference(result) : undefined
-  const refs = wholeBody ? (bodyRef ? [bodyRef] : []) : comparisonReferences(result)
+function ComparisonContent({ result, wholeBody, pair }: { result: GenerationHistoryItem | null; wholeBody: boolean; pair?: ResultComparisonPair }) {
+  const resultUrl = pair?.candidate.url ?? result?.imageUrl ?? ''
+  const resultLabel = pair?.candidate.label ?? '生成结果'
+  const bodyRef = wholeBody && result ? wholeBodyComparisonReference(result) : undefined
+  const refs = pair ? [{ id: 'original', ...pair.original }] : wholeBody ? (bodyRef ? [bodyRef] : []) : result ? comparisonReferences(result) : []
   const [selected, setSelected] = useState(refs[0]?.id || '')
-  const [mode, setMode] = useState<'side' | 'slider'>(wholeBody ? 'slider' : 'side')
+  const [mode, setMode] = useState<'side' | 'slider'>(wholeBody && !pair ? 'slider' : 'side')
   const [split, setSplit] = useState(50)
   const [requestedView, setView] = useState<View>(initialView)
   const [natural, setNatural] = useState<Record<string, Dimensions>>({})
   const [panes, setPanes] = useState<Record<string, Dimensions>>({})
   const current = useRef(initialView)
   const reference = refs.find((item) => item.id === selected) || refs[0]
+  // For the explicit result pair, fit both full image frames to the same available height.
+  // Maintain the existing reference/slider behavior everywhere else.
+  const commonHeight = (() => {
+    if (!pair || !reference) return undefined
+    return sharedComparisonFrameHeight([{image:natural[reference.url],pane:panes.reference},{image:natural[resultUrl],pane:panes.result}])
+  })()
+  const pairPadding = (id: string) => commonHeight === undefined ? undefined : Math.max(0, (panes[id]?.height - commonHeight) / 2)
   const clampView = (next: View) => {
     const zoom = Math.max(1, Math.min(8, next.zoom))
-    const bounds = [[result.imageUrl, 'result'], ...(reference ? [[reference.url, 'reference']] : [])].flatMap(([url, paneId]) => {
+    const bounds = [[resultUrl, 'result'], ...(reference ? [[reference.url, 'reference']] : [])].flatMap(([url, paneId]) => {
       const image = natural[url], pane = panes[mode === 'slider' && reference ? 'slider' : paneId]
       if (!image || !pane || !pane.width || !pane.height) return []
-      const fit = Math.min(pane.width / image.width, pane.height / image.height)
+      const fit = commonHeight === undefined ? Math.min(pane.width / image.width, pane.height / image.height) : commonHeight / image.height
       return [{ x: Math.max(0, (image.width * fit * zoom / pane.width - 1) / 2), y: Math.max(0, (image.height * fit * zoom / pane.height - 1) / 2) }]
     })
     const maxX = bounds.length ? Math.min(...bounds.map((bound) => bound.x)) : 0
@@ -74,7 +84,7 @@ function ComparisonContent({ result, wholeBody }: { result: GenerationHistoryIte
   </div>
   const gestureProps = { view, update, zoomAt }
   return <>
-    {reference && !wholeBody && <div className="flex shrink-0 flex-wrap items-center gap-2">
+    {reference && !wholeBody && !pair && <div className="flex shrink-0 flex-wrap items-center gap-2">
       <label className="flex min-w-0 flex-1 items-center gap-2 text-sm">选择参考
         <select aria-label="选择本次生成的参考" value={reference.id} onChange={(e) => { setSelected(e.target.value); update(initialView) }} className="min-h-11 min-w-0 flex-1 rounded-md border bg-background px-2">
           {refs.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
@@ -85,18 +95,18 @@ function ComparisonContent({ result, wholeBody }: { result: GenerationHistoryIte
         <Button variant={mode === 'slider' ? 'default' : 'outline'} className="min-h-11" aria-pressed={mode === 'slider'} onClick={() => setMode('slider')}>滑杆</Button>
       </div>
     </div>}
-    {!reference && <p role="status" className="shrink-0 rounded-lg bg-muted p-3 text-sm">{result.snapshot ? '这条提交快照没有可用的参考图。' : '这条旧记录没有生成快照，无法确定当时的参考图。'}仍可查看生成结果。</p>}
+    {!reference && <p role="status" className="shrink-0 rounded-lg bg-muted p-3 text-sm">{result?.snapshot ? '这条提交快照没有可用的参考图。' : '这条旧记录没有生成快照，无法确定当时的参考图。'}仍可查看生成结果。</p>}
     {controls}
     {reference && mode === 'slider' ? <ComparisonSurface {...gestureProps} onSize={(size) => paneSize('slider', size)} label="滑杆对比" className="min-h-0 flex-1">
-      <ComparisonImage key={`result:${result.imageUrl}`} url={result.imageUrl} label="生成结果" transform={transform} onSize={(size) => imageSize(result.imageUrl, size)} />
+      <ComparisonImage key={`result:${resultUrl}`} url={resultUrl} label={resultLabel} transform={transform} onSize={(size) => imageSize(resultUrl, size)} />
       <div className="absolute inset-0 bg-muted" style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }}>
         <ComparisonImage key={reference.url} url={reference.url} label={reference.label} transform={transform} onSize={(size) => imageSize(reference.url, size)} />
       </div>
       <ComparisonHandle split={split} onSplit={setSplit} />
       <div className="pointer-events-none absolute inset-x-2 top-2 flex justify-between text-xs"><span className="rounded bg-background/90 px-2 py-1">{wholeBody ? '整图体型参考' : '参考图'}</span><span className="rounded bg-background/90 px-2 py-1">生成结果</span></div>
-    </ComparisonSurface> : <div className={`grid min-h-0 flex-1 gap-2 ${reference ? 'grid-rows-2 md:grid-cols-2 md:grid-rows-1' : 'grid-cols-1'}`}>
-      {reference && <ComparisonSurface {...gestureProps} onSize={(size) => paneSize('reference', size)} label={reference.label}><ComparisonImage key={reference.url} url={reference.url} label={reference.label} transform={transform} onSize={(size) => imageSize(reference.url, size)} /><PaneLabel label={reference.label} /></ComparisonSurface>}
-      <ComparisonSurface {...gestureProps} onSize={(size) => paneSize('result', size)} label="生成结果"><ComparisonImage key={result.imageUrl} url={result.imageUrl} label="生成结果" transform={transform} onSize={(size) => imageSize(result.imageUrl, size)} /><PaneLabel label="生成结果" /></ComparisonSurface>
+    </ComparisonSurface> : <div className={`grid min-h-0 flex-1 gap-2 ${reference ? pair ? 'grid-cols-2 grid-rows-1' : 'grid-rows-2 md:grid-cols-2 md:grid-rows-1' : 'grid-cols-1'}`}>
+      {reference && <ComparisonSurface {...gestureProps} onSize={(size) => paneSize('reference', size)} label={reference.label}><ComparisonImage key={reference.url} url={reference.url} label={reference.label} transform={transform} paddingBlock={pairPadding('reference')} onSize={(size) => imageSize(reference.url, size)} /><PaneLabel label={reference.label} /></ComparisonSurface>}
+      <ComparisonSurface {...gestureProps} onSize={(size) => paneSize('result', size)} label={resultLabel}><ComparisonImage key={resultUrl} url={resultUrl} label={resultLabel} transform={transform} paddingBlock={pairPadding('result')} onSize={(size) => imageSize(resultUrl, size)} /><PaneLabel label={resultLabel} /></ComparisonSurface>
     </div>}
     {reference && mode === 'slider' && <label className="flex shrink-0 items-center gap-3 text-sm">参考占比<input type="range" min={0} max={100} value={split} aria-label="参考图显示比例" aria-valuetext={`${split}% 参考图`} onChange={(e) => setSplit(Number(e.target.value))} className="h-11 min-w-0 flex-1 accent-primary" /><span className="w-10 tabular-nums">{split}%</span></label>}
     <p className="shrink-0 text-center text-xs text-muted-foreground">滚轮或双指共同缩放 · 放大后拖动 · 加减键缩放、方向键移动、0 键复位</p>
@@ -131,10 +141,10 @@ function ComparisonHandle({ split, onSplit }: { split: number; onSplit: (value: 
 
 function PaneLabel({ label }: { label: string }) { return <span className="pointer-events-none absolute top-2 left-2 max-w-[calc(100%-1rem)] truncate rounded bg-background/90 px-2 py-1 text-xs">{label}</span> }
 
-function ComparisonImage({ url, label, transform, onSize }: { url: string; label: string; transform: CSSProperties; onSize: (size: Dimensions) => void }) {
+function ComparisonImage({ url, label, transform, paddingBlock, onSize }: { url: string; label: string; transform: CSSProperties; paddingBlock?: number; onSize: (size: Dimensions) => void }) {
   const [state, setState] = useState<'loading' | 'loaded' | 'failed'>('loading')
   return <>
-    {state !== 'failed' && <img src={url} alt={label} draggable={false} className="pointer-events-none absolute inset-0 h-full w-full select-none object-contain" style={transform} onLoad={(e) => { setState('loaded'); onSize({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight }) }} onError={() => setState('failed')} />}
+    {state !== 'failed' && <img src={url} alt={label} draggable={false} className="pointer-events-none absolute inset-0 h-full w-full select-none object-contain" style={{ ...transform, paddingBlock }} onLoad={(e) => { setState('loaded'); onSize({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight }) }} onError={() => setState('failed')} />}
     {state !== 'loaded' && <div role="status" className="pointer-events-none absolute inset-0 flex items-center justify-center p-8 text-center text-sm text-muted-foreground">{state === 'loading' ? '图片加载中…' : `${label}加载失败，可选择其他参考或稍后重试。`}</div>}
   </>
 }
