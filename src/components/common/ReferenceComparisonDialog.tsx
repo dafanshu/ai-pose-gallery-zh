@@ -24,7 +24,7 @@ export function ReferenceComparisonDialog({ result, wholeBody = false, pair, ope
           <DialogPrimitive.Title className="mr-auto text-lg font-semibold">{pair || wholeBody ? '体型对比' : '对比参考'}</DialogPrimitive.Title>
           <DialogPrimitive.Close asChild><Button variant="ghost" className="min-h-11 min-w-11" aria-label="关闭参考对比"><XIcon className="size-4" /></Button></DialogPrimitive.Close>
         </div>
-        <DialogPrimitive.Description className="shrink-0 text-xs text-muted-foreground">{pair ? '原结果与优化结果等高并排、共同缩放与移动。仅对比可见轮廓，不代表真实人体尺度相同。' : wholeBody ? '左右拖动分隔线。两图不拉伸、不裁切；姿势或取景不同，轮廓不一定能对齐。' : '参考来自这次生成保存的提交快照。两图共同缩放与移动，按原比例显示。'}</DialogPrimitive.Description>
+        <DialogPrimitive.Description className="shrink-0 text-xs text-muted-foreground">{pair ? '直接左右拖动图片中间的分隔线。两图等高、不拉伸、不裁切；仅对比可见轮廓，不代表真实人体尺度相同。' : wholeBody ? '左右拖动分隔线。两图不拉伸、不裁切；姿势或取景不同，轮廓不一定能对齐。' : '参考来自这次生成保存的提交快照。两图共同缩放与移动，按原比例显示。'}</DialogPrimitive.Description>
         {(pair || result) && <ComparisonContent key={pair?.id ?? `${result!.id}:${wholeBody}`} result={result} wholeBody={wholeBody} pair={pair} />}
       </DialogPrimitive.Content>
     </DialogPrimitive.Portal>
@@ -37,18 +37,18 @@ function ComparisonContent({ result, wholeBody, pair }: { result: GenerationHist
   const bodyRef = wholeBody && result ? wholeBodyComparisonReference(result) : undefined
   const refs = pair ? [{ id: 'original', ...pair.original }] : wholeBody ? (bodyRef ? [bodyRef] : []) : result ? comparisonReferences(result) : []
   const [selected, setSelected] = useState(refs[0]?.id || '')
-  const [mode, setMode] = useState<'side' | 'slider'>(wholeBody && !pair ? 'slider' : 'side')
+  const [mode, setMode] = useState<'side' | 'slider'>(wholeBody || pair ? 'slider' : 'side')
   const [split, setSplit] = useState(50)
   const [requestedView, setView] = useState<View>(initialView)
   const [natural, setNatural] = useState<Record<string, Dimensions>>({})
   const [panes, setPanes] = useState<Record<string, Dimensions>>({})
   const current = useRef(initialView)
   const reference = refs.find((item) => item.id === selected) || refs[0]
-  // For the explicit result pair, fit both full image frames to the same available height.
-  // Maintain the existing reference/slider behavior everywhere else.
+  // Use the same overlay surface as Studio 1 for an explicit result pair.
+  // Fit both full frames to a shared height without stretching or cropping.
   const commonHeight = (() => {
     if (!pair || !reference) return undefined
-    return sharedComparisonFrameHeight([{image:natural[reference.url],pane:panes.reference},{image:natural[resultUrl],pane:panes.result}])
+    return sharedComparisonFrameHeight([{image:natural[reference.url],pane:panes.slider},{image:natural[resultUrl],pane:panes.slider}])
   })()
   const pairPadding = (id: string) => commonHeight === undefined ? undefined : Math.max(0, (panes[id]?.height - commonHeight) / 2)
   const clampView = (next: View) => {
@@ -98,17 +98,17 @@ function ComparisonContent({ result, wholeBody, pair }: { result: GenerationHist
     {!reference && <p role="status" className="shrink-0 rounded-lg bg-muted p-3 text-sm">{result?.snapshot ? '这条提交快照没有可用的参考图。' : '这条旧记录没有生成快照，无法确定当时的参考图。'}仍可查看生成结果。</p>}
     {controls}
     {reference && mode === 'slider' ? <ComparisonSurface {...gestureProps} onSize={(size) => paneSize('slider', size)} label="滑杆对比" className="min-h-0 flex-1">
-      <ComparisonImage key={`result:${resultUrl}`} url={resultUrl} label={resultLabel} transform={transform} onSize={(size) => imageSize(resultUrl, size)} />
+      <ComparisonImage key={`result:${resultUrl}`} url={resultUrl} label={resultLabel} transform={transform} paddingBlock={pairPadding('slider')} onSize={(size) => imageSize(resultUrl, size)} />
       <div className="absolute inset-0 bg-muted" style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }}>
-        <ComparisonImage key={reference.url} url={reference.url} label={reference.label} transform={transform} onSize={(size) => imageSize(reference.url, size)} />
+        <ComparisonImage key={reference.url} url={reference.url} label={reference.label} transform={transform} paddingBlock={pairPadding('slider')} onSize={(size) => imageSize(reference.url, size)} />
       </div>
       <ComparisonHandle split={split} onSplit={setSplit} />
-      <div className="pointer-events-none absolute inset-x-2 top-2 flex justify-between text-xs"><span className="rounded bg-background/90 px-2 py-1">{wholeBody ? '整图体型参考' : '参考图'}</span><span className="rounded bg-background/90 px-2 py-1">生成结果</span></div>
-    </ComparisonSurface> : <div className={`grid min-h-0 flex-1 gap-2 ${reference ? pair ? 'grid-cols-2 grid-rows-1' : 'grid-rows-2 md:grid-cols-2 md:grid-rows-1' : 'grid-cols-1'}`}>
-      {reference && <ComparisonSurface {...gestureProps} onSize={(size) => paneSize('reference', size)} label={reference.label}><ComparisonImage key={reference.url} url={reference.url} label={reference.label} transform={transform} paddingBlock={pairPadding('reference')} onSize={(size) => imageSize(reference.url, size)} /><PaneLabel label={reference.label} /></ComparisonSurface>}
-      <ComparisonSurface {...gestureProps} onSize={(size) => paneSize('result', size)} label={resultLabel}><ComparisonImage key={resultUrl} url={resultUrl} label={resultLabel} transform={transform} paddingBlock={pairPadding('result')} onSize={(size) => imageSize(resultUrl, size)} /><PaneLabel label={resultLabel} /></ComparisonSurface>
+      <div className="pointer-events-none absolute inset-x-2 top-2 flex justify-between text-xs"><span className="rounded bg-background/90 px-2 py-1">{pair ? reference.label : wholeBody ? '整图体型参考' : '参考图'}</span><span className="rounded bg-background/90 px-2 py-1">{resultLabel}</span></div>
+    </ComparisonSurface> : <div className={`grid min-h-0 flex-1 gap-2 ${reference ? 'grid-rows-2 md:grid-cols-2 md:grid-rows-1' : 'grid-cols-1'}`}>
+      {reference && <ComparisonSurface {...gestureProps} onSize={(size) => paneSize('reference', size)} label={reference.label}><ComparisonImage key={reference.url} url={reference.url} label={reference.label} transform={transform} onSize={(size) => imageSize(reference.url, size)} /><PaneLabel label={reference.label} /></ComparisonSurface>}
+      <ComparisonSurface {...gestureProps} onSize={(size) => paneSize('result', size)} label={resultLabel}><ComparisonImage key={resultUrl} url={resultUrl} label={resultLabel} transform={transform} onSize={(size) => imageSize(resultUrl, size)} /><PaneLabel label={resultLabel} /></ComparisonSurface>
     </div>}
-    {reference && mode === 'slider' && <label className="flex shrink-0 items-center gap-3 text-sm">参考占比<input type="range" min={0} max={100} value={split} aria-label="参考图显示比例" aria-valuetext={`${split}% 参考图`} onChange={(e) => setSplit(Number(e.target.value))} className="h-11 min-w-0 flex-1 accent-primary" /><span className="w-10 tabular-nums">{split}%</span></label>}
+    {reference && mode === 'slider' && <label className={pair ? "sr-only focus-within:not-sr-only" : "flex shrink-0 items-center gap-3 text-sm"}>参考占比<input type="range" min={0} max={100} value={split} aria-label="参考图显示比例" aria-valuetext={`${split}% 参考图`} onChange={(e) => setSplit(Number(e.target.value))} className="h-11 min-w-0 flex-1 accent-primary" /><span className="w-10 tabular-nums">{split}%</span></label>}
     <p className="shrink-0 text-center text-xs text-muted-foreground">滚轮或双指共同缩放 · 放大后拖动 · 加减键缩放、方向键移动、0 键复位</p>
   </>
 }
