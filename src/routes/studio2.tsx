@@ -1,5 +1,5 @@
 import { Studio2PromptAgent } from '@/components/studio/Studio2PromptAgent'
-import { agentRecordEntry, buildAgentGeneration, type AgentRecord } from '@/lib/promptAgent'
+import { agentRecordEntry, buildAgentGeneration, discardAgentCandidate, type AgentRecord } from '@/lib/promptAgent'
 import { AndroidStudioGenerateDock } from '@/components/studio/AndroidStudioGenerateDock'
 import { AndroidDiagnosticCopy } from '@/components/studio/AndroidDiagnosticCopy'
 import { androidDiagnosticSummary, androidGenerationError } from '@/lib/androidGenerationDiagnostics'
@@ -498,6 +498,24 @@ function Studio2Page() {
     else if (entries.length) wakeRemoteBackups()
     if (active.current) { setLastRun(record.id); showHistory(record.id) }
   }, true)
+
+  const discardAgentResult = async (sourceId: string, record: AgentRecord, note: string): Promise<AgentRecord> => {
+    if (op.current || !latest.current) throw Error('已有操作在进行，请稍后重试')
+    if (record.sourceId !== sourceId) throw Error('优化记录不匹配，未删除任何记录')
+    op.current = true; setBusy(true)
+    try {
+      const discarded = discardAgentCandidate(latest.current, record, note)
+      // One IndexedDB transaction removes the history entry AND saves failed feedback.
+      // Never delete blobs or remote backups: other assets/drafts may still use the image.
+      await persist(discarded.state, [], [agentRecordEntry(discarded.record)])
+      if (active.current) {
+        setLastRun(previous => previous === record.candidateId ? '' : previous)
+        setPreview(previous => previous && 'historyId' in previous && previous.historyId === record.candidateId ? undefined : previous)
+        toast.success('无效候选已从生成历史删除，失败经验已保存')
+      }
+      return discarded.record
+    } finally { op.current = false; if (active.current) setBusy(false) }
+  }
 
   const generateAgentCandidate = async (sourceId: string, optimization: AgentRecord): Promise<AgentRecord> => {
     if (op.current || !latest.current) throw Error('已有操作在进行')
@@ -1084,7 +1102,7 @@ function Studio2Page() {
     }} />}
     {agentSourceId && state.history.find(row=>row.id===agentSourceId) && <Studio2PromptAgent key={agentSourceId}
       item={state.history.find(row=>row.id===agentSourceId)!} history={state.history} onClose={()=>setAgentSourceId(undefined)}
-      onGenerate={record=>generateAgentCandidate(agentSourceId,record)} />}
+      onGenerate={record=>generateAgentCandidate(agentSourceId,record)} onDiscard={(record,note)=>discardAgentResult(agentSourceId,record,note)} />}
     {headBase && <AndroidHeadEdit base={headBase} model={toolGptModel(draft)} onClose={() => setHeadBase(undefined)} />}
     {preview && <AndroidImageViewer imageUrl={previewSrc ?? ''} open onOpenChange={open => { if (!open) setPreview(undefined) }}
       compactActions={Boolean(previewRecord)}

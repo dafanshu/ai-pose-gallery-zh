@@ -1,5 +1,5 @@
 import { getAndroidProvider, type GenerationRequest } from './androidStudio'
-import type { Studio2History } from './androidFixedCharacter'
+import type { Studio2History, Studio2State } from './androidFixedCharacter'
 import { idbListPrefix, idbWrite } from './idbStorage'
 import { DEFAULT_AGENT_MODEL_ID } from './promptAgentModels'
 
@@ -29,7 +29,7 @@ export type AgentRecord = {
   id: string; sourceId: string; createdAt: number; goal: string; agentModel: string; provider: string; imageModel: string;
   size: string; quality: string; changes: string[]; referenceIds: string[];
   originalPrompt: string; optimizedPrompt: string; suggestion: AgentSuggestion;
-  attemptedAt?: number; generationFailure?: string; candidateId?: string; evaluation?: string; feedback?: AgentFeedback; feedbackNote?: string;
+  attemptedAt?: number; generationFailure?: string; candidateId?: string; discardedAt?: number; evaluation?: string; feedback?: AgentFeedback; feedbackNote?: string;
 }
 const object = (v: unknown): Record<string, unknown> => {
   if (!v || typeof v !== 'object' || Array.isArray(v)) throw Error('Agent 返回的格式无效')
@@ -92,6 +92,15 @@ export function relevantExperiences(records: readonly AgentRecord[], item: Studi
       r.changes.slice().sort().join(',')===item.draft.changes.slice().sort().join(','))
       .sort((a,b)=>b.createdAt-a.createdAt).slice(0,5)
       .map(r=>({goal:r.goal, reason:r.suggestion.reason.slice(0,600), changes:r.suggestion.patches.map(p=>({before:p.before.slice(0,300),after:p.after.slice(0,300)})), feedback:r.feedback, note:r.feedbackNote?.slice(0,500), evaluation:r.evaluation?.slice(0,500)}))
+}
+/** The result is a separate history entry, never the original. Keep its ID as provenance
+ * for learning, and keep shared image blobs (like ordinary history deletion). */
+export function discardAgentCandidate(state: Studio2State, record: AgentRecord, note: string, now = Date.now()) {
+  if (!record.candidateId || record.candidateId === record.sourceId || record.discardedAt ||
+      !state.history.some(item => item.id === record.sourceId) ||
+      !state.history.some(item => item.id === record.candidateId)) throw Error('无法确认对应候选图，未删除任何记录')
+  const next: AgentRecord = { ...record, feedback: 'ineffective', feedbackNote: note.trim().slice(0,1000), discardedAt: now }
+  return { state: { ...state, history: state.history.filter(item => item.id !== record.candidateId) }, record: next }
 }
 export const agentRecordEntry = (r: AgentRecord): [string, unknown] => [RECORD+r.id, r]
 export const saveAgentRecord = (r: AgentRecord) => idbWrite(RECORD+r.id, r)

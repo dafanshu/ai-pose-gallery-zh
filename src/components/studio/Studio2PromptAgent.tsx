@@ -32,8 +32,8 @@ function AgentThumb({image,label,onOpen,disabled}: {image: StoredImage;label:str
 }
 const feedbackLabels: Record<AgentFeedback,string> = { satisfied:'满意',partial:'部分改善',ineffective:'无效' }
 const errText = (err: unknown) => err instanceof Error ? err.message : typeof (err as {message?:unknown})?.message === 'string' ? String((err as {message:string}).message) : '操作未完成，请核对用量和本机存储。没有自动重试。'
-export function Studio2PromptAgent({item,history,onClose,onGenerate}: {
-  item: Studio2History; history: Studio2History[]; onClose:()=>void; onGenerate:(record:AgentRecord)=>Promise<AgentRecord>
+export function Studio2PromptAgent({item,history,onClose,onGenerate,onDiscard}: {
+  item: Studio2History; history: Studio2History[]; onClose:()=>void; onGenerate:(record:AgentRecord)=>Promise<AgentRecord>; onDiscard:(record:AgentRecord,note:string)=>Promise<AgentRecord>
 }) {
   const config = readAgentConfig()
   const [records,setRecords] = useState<AgentRecord[]>()
@@ -48,7 +48,7 @@ export function Studio2PromptAgent({item,history,onClose,onGenerate}: {
   const previewTrigger = useRef<HTMLElement|null>(null)
   const pending = useRef(false)
   const current = selected
-  const candidate = current?.candidateId ? history.find(row=>row.id===current.candidateId) : undefined
+  const candidate = current?.candidateId && !current.discardedAt ? history.find(row=>row.id===current.candidateId) : undefined
   async function refresh() {
     const rows = await readAgentRecords()
     setRecords(rows)
@@ -117,8 +117,9 @@ export function Studio2PromptAgent({item,history,onClose,onGenerate}: {
   async function feedback(value:AgentFeedback) {
     if(!current||!candidate) return
     await perform('保存验收…',async()=>{
-      const next={...current,feedback:value,feedbackNote:note.trim().slice(0,1000)}
-      await saveAgentRecord(next);setSelected(next);await refresh()
+      const next=value==='ineffective' ? await onDiscard(current,note) : {...current,feedback:value,feedbackNote:note.trim().slice(0,1000)}
+      if(value!=='ineffective') await saveAgentRecord(next)
+      setSelected(next);setRecords(old=>old?.map(r=>r.id===next.id?next:r))
     })
   }
   function openPreview(url:string,label:string) {
@@ -145,7 +146,7 @@ export function Studio2PromptAgent({item,history,onClose,onGenerate}: {
   return <><Dialog open onOpenChange={open=>{if(!open&&!pending.current)onClose()}}>
     <DialogContent showCloseButton={!busy} className="max-h-[90dvh] w-[96vw] max-w-none overflow-y-auto p-3 gap-3 sm:max-w-xl" onEscapeKeyDown={e=>{if(pending.current)e.preventDefault()}} onInteractOutside={e=>{if(pending.current)e.preventDefault()}}>
       <DialogHeader><DialogTitle>私人 Agent · 提示词优化</DialogTitle><DialogDescription>{item.assetName} · v{item.version.number} · {item.draft.model}；不修改人物母版、参考图顺序或生图参数。</DialogDescription></DialogHeader>
-      <div className="grid grid-cols-2 gap-2"><AgentThumb key={'original:'+item.result.id} image={item.result} label="原结果" disabled={!!busy} onOpen={url=>openPreview(url,'原结果')}/>{candidate?<AgentThumb key={'candidate:'+candidate.result.id} image={candidate.result} label="优化结果" disabled={!!busy} onOpen={url=>openPreview(url,'优化结果')}/>:<div className="grid place-items-center rounded-lg border text-xs text-muted-foreground">候选图待生成</div>}</div>
+      <div className="grid grid-cols-2 gap-2"><AgentThumb key={'original:'+item.result.id} image={item.result} label="原结果" disabled={!!busy} onOpen={url=>openPreview(url,'原结果')}/>{candidate?<AgentThumb key={'candidate:'+candidate.result.id} image={candidate.result} label="优化结果" disabled={!!busy} onOpen={url=>openPreview(url,'优化结果')}/>:<div className="grid place-items-center rounded-lg border text-xs text-muted-foreground">{current?.discardedAt?'无效候选已删除':current?.candidateId?'候选图已不可用':'候选图待生成'}</div>}</div>
       {candidate&&<Button type="button" variant="outline" disabled={!!busy} className="min-h-11" onClick={()=>void compare()}>对比体型</Button>}
       <details><summary className="cursor-pointer text-xs">原始参考图及发送顺序（{item.references.length} 张）</summary>
         <ol className="mt-1 list-decimal pl-4 text-xs">{item.references.map((r,i)=><li key={i}>{'图'+(i+1)+'：'+r.roles.map(role=>STUDIO2_ROLE_LABELS[role]).join('、')}</li>)}</ol>
@@ -164,11 +165,17 @@ export function Studio2PromptAgent({item,history,onClose,onGenerate}: {
         </div>}
         {applied&&!current.attemptedAt&&<p className="text-xs text-muted-foreground">只用优化后的文字，沿用原生图模型、参数及全部原参考图，不将原结果当作新参考图。</p>}
         {current.attemptedAt&&!current.candidateId&&<p role="status" className="break-words">已记录生成尝试。{current.generationFailure??'结果尚未确认，请先核对历史及用量。'}不自动重试。</p>}
-        {current.candidateId&&!candidate&&<p>候选历史已不可用，不进行自动补生成。</p>}
+        {current.discardedAt?<div className="space-y-1 border-t pt-2">
+          <p className="font-semibold">改完有没有效果</p>
+          <p role="status">已保存：无效 · 候选图已从生成历史删除，失败经验保留。</p>
+          {current.evaluation&&<p className="whitespace-pre-wrap break-words">{current.evaluation}</p>}
+          {current.feedbackNote&&<p className="whitespace-pre-wrap break-words">验收意见：{current.feedbackNote}</p>}
+        </div>:current.candidateId&&!candidate&&<p>候选历史已不可用，不进行自动补生成。</p>}
         {candidate&&<div className="space-y-2 border-t pt-2">
           <p className="font-semibold">改完有没有效果</p>
           {!current.evaluation?<Button variant="outline" disabled={!!busy} onClick={()=>void evaluate()}>让 Agent 对比效果（可能计费）</Button>:<p className="whitespace-pre-wrap break-words">{current.evaluation}</p>}
           <label className="grid gap-1">你的验收意见（可选）<Textarea maxLength={1000} disabled={!!busy} value={note} onChange={e=>setNote(e.target.value)} /></label>
+          <p className="text-xs text-muted-foreground">点击「无效」会直接删除候选图的生成历史，保留原图和失败经验。</p>
           <div className="flex flex-wrap gap-2">{(Object.keys(feedbackLabels) as AgentFeedback[]).map(key=><Button key={key} variant={current.feedback===key?'default':'outline'} disabled={!!busy} onClick={()=>void feedback(key)}>{feedbackLabels[key]}</Button>)}</div>
           <p className="text-xs text-muted-foreground">{current.feedback?'已保存：'+feedbackLabels[current.feedback]:'待人工验收，不视作已验证经验。'}</p>
         </div>}

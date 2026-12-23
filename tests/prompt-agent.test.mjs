@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import { applyPromptPatches, makeAgentRecord, buildAgentGeneration, relevantExperiences, normalizeAgentConfig, readAgentConfig, saveAgentConfig, parseAgentEvaluation } from '../src/lib/promptAgent.ts'
+import { applyPromptPatches, discardAgentCandidate, makeAgentRecord, buildAgentGeneration, relevantExperiences, normalizeAgentConfig, readAgentConfig, saveAgentConfig, parseAgentEvaluation } from '../src/lib/promptAgent.ts'
 const item={id:'source',prompt:'保持身份。\n服饰保持原样。\n背景为街道。', references:[{image:{id:'a',bytes:10},roles:['master','identity']}],draft:{provider:'gpt',model:'gpt-image-2.6-flare',size:'1024x1536',quality:'medium',changes:['background']}}
 const raw={reason:'背景对比不足',patches:[{before:'背景为街道。',after:'背景为清晰的石板街道。'}],limitations:'仅确认可见区域'}
 test('exact non-overlapping patches only, no arbitrary insertion or ambiguous matches',()=>{
@@ -36,4 +36,28 @@ test('only human reviewed generated results of matching scenario become experien
  assert.throws(()=>parseAgentEvaluation({evaluation:100}))
  const none=makeAgentRecord(item,'目标无法判断',{model:'gpt-4.1-mini',maxTokens:4096,useMemory:true},{reason:'不确定',patches:[],limitations:'无可靠修改'})
  assert.throws(()=>buildAgentGeneration(none,item,['same-original']))
+})
+
+test('ineffective feedback removes only its candidate from history and retains failure provenance',()=>{
+ const r=makeAgentRecord(item,'背景不清楚',{model:'gpt-4.1-mini',maxTokens:4096,useMemory:true},raw)
+ const candidate={...item,id:'candidate',prompt:r.optimizedPrompt,result:{id:'shared-image',bytes:42}}
+ const unrelated={...item,id:'other',result:candidate.result}
+ const assets=[{id:'asset',versions:[{master:candidate.result}]}]
+ const state={schema:1,assets,draft:item.draft,history:[candidate,item,unrelated]}
+ const record={...r,candidateId:candidate.id,attemptedAt:1,evaluation:'未改善'}
+ const removed=discardAgentCandidate(state,record,'  没有改善  ',123)
+ assert.deepEqual(removed.state.history,[item,unrelated])
+ assert.equal(removed.state.assets,assets)
+ assert.equal(removed.state.draft,item.draft)
+ assert.equal(state.history.length,3)
+ assert.equal(removed.record.candidateId,candidate.id)
+ assert.equal(removed.record.feedback,'ineffective')
+ assert.equal(removed.record.discardedAt,123)
+ assert.equal(removed.record.feedbackNote,'没有改善')
+ assert.equal(removed.record.evaluation,'未改善')
+ assert.deepEqual(relevantExperiences([removed.record],item).map(r=>[r.feedback,r.note]),[['ineffective','没有改善']])
+ assert.throws(()=>buildAgentGeneration(removed.record,item,['same-original']))
+ assert.throws(()=>discardAgentCandidate(state,{...record,candidateId:item.id},'bad'),/未删除/)
+ assert.throws(()=>discardAgentCandidate(state,{...record,candidateId:'missing'},'bad'),/未删除/)
+ assert.throws(()=>discardAgentCandidate(state,removed.record,'again'),/未删除/)
 })
