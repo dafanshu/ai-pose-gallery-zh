@@ -18,6 +18,17 @@ test('archive grouping follows the original recorded version and exact master; l
   assert.notEqual(archiveVersionPrefix(target), archiveVersionPrefix({ ...target, masterId: 'other' }))
 })
 
+test('history-based results require an explicit existing destination and cannot redirect mother-sourced results', () => {
+  const historical = { ...item, version: 0, historySource: { id: 'studio4:abc', label: '历史参考图' } }
+  const manual = { assetId: asset.id, version: 2, masterId: master2.master.id }
+  assert.equal(archiveTarget([asset], historical), undefined)
+  assert.deepEqual(archiveTarget([asset], historical, manual), { ...manual, name: asset.name })
+  assert.equal(archiveTarget([asset], historical, { ...manual, masterId: image.id }), undefined)
+  assert.equal(archiveTarget([asset], historical, { ...manual, assetId: 'deleted' }), undefined)
+  assert.equal(archiveTarget([asset], historical, { ...manual, version: 3 }), undefined)
+  assert.deepEqual(archiveTarget([asset], item, manual), archiveTarget([asset], item))
+})
+
 test('three crops cover the original dimensions exactly with odd widths and preserve height', () => {
   assert.deepEqual([0, 1, 2].map(i => archivePanelBounds(1537, 1024, i)), [
     { x: 0, width: 512, height: 1024 }, { x: 512, width: 513, height: 1024 }, { x: 1025, width: 512, height: 1024 },
@@ -95,6 +106,29 @@ test('archives selected views or a complete card atomically and independently of
   assert.deepEqual(await readCharacterArchive(asset, master2), [])
   await assert.rejects(saveCharacterArchive([asset], { ...itemCard, id: 'broken-card' }, 'invalid'), /角色卡原图/)
   assert.equal(writes.length, 11)
+
+  const manual = { assetId: asset.id, version: 2, masterId: master2.master.id }
+  const historic = { ...item, id: 'history-turnaround', version: 0, historySource: { id: 'studio1:source', label: '历史参考图' } }
+  const historicCard = { ...historic, id: 'history-card', kind: 'character_card' }
+  const unchanged = structuredClone(historic)
+  const originalArchive = await readCharacterArchive(asset, master1)
+  await assert.rejects(saveCharacterArchive([asset], historic, data(0)), /目标母版版本/)
+  await assert.rejects(saveCharacterArchive([asset], historicCard, cardUrl, [], { ...manual, masterId: 'removed' }), /目标母版版本/)
+  assert.equal(writes.length, 11)
+  assert.equal(await saveCharacterArchive([asset], historic, data(0), ['left'], manual), 'saved')
+  assert.equal(await saveCharacterArchive([asset], historic, data(0), ['left'], manual), 'exists')
+  assert.equal(await saveCharacterArchive([asset], historic, data(0), ['rear'], manual), 'saved')
+  assert.equal(await saveCharacterArchive([asset], historicCard, cardUrl, [], manual), 'saved')
+  assert.equal(await saveCharacterArchive([asset], historicCard, cardUrl, [], manual), 'exists')
+  const manualArchive = await readCharacterArchive(asset, master2)
+  const savedViews = manualArchive.find(sheet => sheet.id === historic.id)
+  const savedCard = manualArchive.find(sheet => sheet.id === historicCard.id)
+  assert.deepEqual(savedViews.views.map(view => view.angle), ['left', 'rear'])
+  assert.deepEqual(savedCard.views, [])
+  assert.equal(await readCharacterArchiveImage(savedCard.card), cardUrl)
+  assert.deepEqual(await readCharacterArchive(asset, master1), originalArchive)
+  assert.deepEqual(historic, unchanged)
+  assert.deepEqual(asset.versions, [master1, master2])
 })
 
 

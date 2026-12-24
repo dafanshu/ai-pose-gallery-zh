@@ -10,7 +10,8 @@ export const ARCHIVE_ANGLES = [
   { key: 'rear', label: '背面' },
 ] as const
 export type ArchiveAngle = (typeof ARCHIVE_ANGLES)[number]['key']
-type Target = { assetId: string; version: number; masterId: string }
+export type ArchiveTargetSelection = { assetId: string; version: number; masterId: string }
+type Target = ArchiveTargetSelection
 type ArchiveView = StoredImage & { angle: ArchiveAngle }
 export type CharacterArchiveSheet = {
   id: string; createdAt: number; views: ArchiveView[]; card?: StoredImage
@@ -25,12 +26,14 @@ export const orderedArchiveViews = (sheet: CharacterArchiveSheet) => ARCHIVE_ANG
 export const archiveVersionPrefix = ({ assetId, version, masterId }: Target) =>
   PREFIX + [assetId, version, masterId].map(value => encodeURIComponent(value)).join(':') + ':'
 
-export function archiveTarget(assets: CharacterAsset[], result: Studio3History) {
-  if (result.historySource) return undefined
+export function archiveTarget(assets: CharacterAsset[], result: Studio3History, manual?: ArchiveTargetSelection) {
+  // Historical input is not a mother asset. Require an explicit destination,
+  // and never let a manually selected destination redirect a mother-derived result.
   const snapshot = result.snapshot
-  if (!snapshot) return
-  const asset = assets.find(row => row.id === snapshot.assetId)
-  const version = asset?.versions.find(row => row.number === result.version && row.master.id === snapshot.masterId)
+  const target = result.historySource ? manual : snapshot && { assetId: snapshot.assetId, version: result.version, masterId: snapshot.masterId }
+  if (!target?.assetId) return
+  const asset = assets.find(row => row.id === target.assetId)
+  const version = asset?.versions.find(row => row.number === target.version && row.master.id === target.masterId)
   if (!asset || !version) return
   return { assetId: asset.id, version: version.number, masterId: version.master.id, name: asset.name }
 }
@@ -49,9 +52,9 @@ export async function readCharacterArchive(asset: CharacterAsset, version: Chara
   return (await idbListPrefix<CharacterArchiveSheet>(prefix)).sort((a, b) => b.createdAt - a.createdAt)
 }
 
-export async function saveCharacterArchive(assets: CharacterAsset[], result: Studio3History, dataUrl: string, angles: readonly ArchiveAngle[] = ARCHIVE_ANGLES.map(view => view.key)) {
-  const target = archiveTarget(assets, result)
-  if (!target) throw Error('找不到这条结果对应的原母版版本，未收录。')
+export async function saveCharacterArchive(assets: CharacterAsset[], result: Studio3History, dataUrl: string, angles: readonly ArchiveAngle[] = ARCHIVE_ANGLES.map(view => view.key), manual?: ArchiveTargetSelection) {
+  const target = archiveTarget(assets, result, manual)
+  if (!target) throw Error(result.historySource ? '请明确选择仍然存在的目标母版版本，未收录。' : '找不到这条结果对应的原母版版本，未收录。')
   const key = archiveVersionPrefix(target) + encodeURIComponent(result.id)
   const existing = await idbRead<CharacterArchiveSheet>(key)
   if (result.kind === 'character_card') {

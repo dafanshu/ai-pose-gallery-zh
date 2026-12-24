@@ -15,7 +15,7 @@ import { AndroidCharacterArchive } from '@/components/studio/AndroidCharacterArc
 import { AndroidHistoryBackupButton } from '@/components/studio/AndroidHistoryBackupButton'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
-import { ARCHIVE_ANGLES, archiveTarget, saveCharacterArchive, type ArchiveAngle } from '@/lib/androidCharacterArchive'
+import { ARCHIVE_ANGLES, archiveTarget, saveCharacterArchive, type ArchiveAngle, type ArchiveTargetSelection } from '@/lib/androidCharacterArchive'
 import { MODEL_QUALITIES, readStudio2, readStudio2Image, stageStudio2Image, type Studio2State } from '@/lib/androidFixedCharacter'
 import { CHARACTER_CARD_PROMPT, resolveStudio3Output, studio3ResultLabel, createStudio3Record, deleteStudio3History, generateStudio3, planStudio3, prepareStudio3Request, readStudio3Draft, readStudio3History, readStudio3HistoryImage, saveStudio3History, resolveStudio3PromptVersion, STUDIO3_PROMPT_VERSIONS, TURNAROUND_SIZE, studio3Prompt, studio3PromptLabel, writeStudio3Draft, type Studio3Draft, type Studio3History } from '@/lib/androidStudio3'
 import { remoteBackupEntries, wakeRemoteBackups } from '@/lib/androidRemoteBackup'
@@ -71,6 +71,8 @@ function Studio3Page() {
   const [viewEdit, setViewEdit] = useState<Studio3History>()
   const [archiveItem, setArchiveItem] = useState<Studio3History>()
   const [archiving, setArchiving] = useState(false)
+  const [manualArchiveTarget, setManualArchiveTarget] = useState<ArchiveTargetSelection>()
+  const [archivePickerOpen, setArchivePickerOpen] = useState(false)
   const [archiveAngles, setArchiveAngles] = useState<ArchiveAngle[]>([])
   const historySection = useRef<HTMLDetailsElement>(null)
   const formSection = useRef<HTMLElement>(null)
@@ -103,7 +105,8 @@ function Studio3Page() {
   const archiveAssets = state?.assets ?? []
   const canEditView = (item: Studio3History) => item.kind !== 'character_card' && Boolean(archiveTarget(archiveAssets, item))
   const archivingCard = archiveItem?.kind === 'character_card'
-  const archiveDestination = archiveItem && archiveTarget(archiveAssets, archiveItem)
+  const archiveDestination = archiveItem && archiveTarget(archiveAssets, archiveItem, manualArchiveTarget)
+  const canArchive = (item: Studio3History) => Boolean(item.historySource || archiveTarget(archiveAssets, item))
 
   useBlocker({
     shouldBlockFn: ({ current, next }) => pending.current && current.pathname !== next.pathname,
@@ -170,6 +173,8 @@ function Studio3Page() {
 
   const openArchive = (item: Studio3History) => {
     setArchiveAngles(ARCHIVE_ANGLES.map(view => view.key))
+    setManualArchiveTarget(undefined)
+    setArchivePickerOpen(false)
     setArchiveItem(item)
   }
   const confirmArchive = async () => {
@@ -177,7 +182,8 @@ function Studio3Page() {
     pending.current = true
     setArchiving(true)
     try {
-      const result = await saveCharacterArchive(archiveAssets, archiveItem, archiveImage.url, archiveAngles)
+      const fresh = await readStudio2()
+      const result = await saveCharacterArchive(fresh?.assets ?? [], archiveItem, archiveImage.url, archiveAngles, manualArchiveTarget)
       setArchiveItem(undefined)
       const subject = archivingCard ? '角色卡' : '所选视角'
       toast.success(result === 'exists' ? `${subject}已在该版本的角色档案里` : `已收录${subject}，原母版和历史不变`)
@@ -341,7 +347,7 @@ function Studio3Page() {
     {latest && <section className="min-w-0 space-y-2 rounded-lg border p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-semibold">最近一次结果 · {latest.assetName}{!latest.historySource && ' V' + latest.version} · {studio3ResultLabel(latest)}</h2>
-        {archiveTarget(archiveAssets, latest) && <Button type="button" variant="outline" className="min-h-11"
+        {canArchive(latest) && <Button type="button" variant="outline" className="min-h-11"
           disabled={busy || archiving} onClick={() => openArchive(latest)}>收录到角色档案</Button>}
         {canEditView(latest) && <Button type="button" variant="outline" className="min-h-11"
           disabled={busy || archiving} onClick={() => setViewEdit(latest)}>单视角修体型</Button>}
@@ -371,7 +377,7 @@ function Studio3Page() {
           <p className="text-xs text-muted-foreground">{item.snapshot ? `${getAndroidProvider(item.snapshot.provider)?.name ?? item.snapshot.provider} · ${item.snapshot.model}` : '旧版结果 · 未记录模型'}</p>
           <StudioResultActions subject={item.assetName}>{close => <>
             {!item.historySource && <Button type="button" variant="outline" disabled={busy || loading} onClick={() => close(() => restore(item))}>还原当时表单</Button>}
-            {archiveTarget(archiveAssets, item) && <Button type="button" variant="outline" className="min-h-11"
+            {canArchive(item) && <Button type="button" variant="outline" className="min-h-11"
               disabled={busy || archiving} onClick={() => close(() => openArchive(item))}>收录到角色档案</Button>}
             {canEditView(item) && <Button type="button" variant="outline" className="min-h-11"
               disabled={busy || archiving} onClick={() => close(() => setViewEdit(item))}>单视角修体型</Button>}
@@ -403,14 +409,23 @@ function Studio3Page() {
       </article>)}
       {historyOpen && history.length > historyLimit && <Button type="button" variant="outline" onClick={() => setHistoryLimit(count => count + 6)}>加载更多</Button>}
     </details>
-    {archiveItem && <AlertDialog open onOpenChange={open => { if (!open && !archiving) setArchiveItem(undefined) }}>
+    {archiveItem && !archivePickerOpen && <AlertDialog open onOpenChange={open => { if (!open && !archiving) setArchiveItem(undefined) }}>
       <AlertDialogContent className="max-h-[88dvh] overflow-y-auto">
         <AlertDialogHeader>
           <AlertDialogTitle>收录到角色档案</AlertDialogTitle>
           <AlertDialogDescription>
-            目标：{archiveDestination?.name ?? archiveItem.assetName} · V{archiveItem.version}。{archivingCard ? '保存整张角色卡，不裁切，不替换母版。' : '请确认左、中、右分别是正面、人物左侧面、背面，且每个视角没有跨格。只收录勾选的视角，按三等分裁切，不替换已有参考图。'}
+            {archiveItem.historySource ? (archiveDestination ? `目标：${archiveDestination.name} · V${archiveDestination.version}。` : '历史参考图生成的结果，须手动选择收录目标。') : `目标：${archiveDestination?.name ?? archiveItem.assetName} · V${archiveItem.version}。`}{archivingCard ? '保存整张角色卡，不裁切，不替换母版。' : '请确认左、中、右分别是正面、人物左侧面、背面，且每个视角没有跨格。只收录勾选的视角，按三等分裁切，不替换已有参考图。'}
           </AlertDialogDescription>
         </AlertDialogHeader>
+        {archiveItem.historySource && <div className="space-y-2 rounded-lg border p-3">
+          <p className="text-sm font-medium">收录目标母版</p>
+          <p className="break-words text-sm" aria-label="收录目标母版版本">{archiveDestination ? `${archiveDestination.name} · V${archiveDestination.version}` : '尚未选择目标母版及版本'}</p>
+          <Button type="button" variant="outline" className="min-h-11 w-full"
+            disabled={archiving || !archiveAssets.some(asset => asset.versions.length)}
+            onClick={() => setArchivePickerOpen(true)}>{archiveDestination ? '更换收录目标' : '选择收录目标母版版本'}</Button>
+          {!archiveAssets.some(asset => asset.versions.length) && <p className="text-xs text-muted-foreground">尚无可用母版，请先到合成台 2 建立母版。</p>}
+          <p className="text-xs text-muted-foreground">仅追加到所选版本的角色档案，不更改当前生成来源或替换原母版。</p>
+        </div>}
         {archiveImage.url ? <div className="space-y-1">
           <div className="relative overflow-hidden rounded border">
             <img src={archiveImage.url} className="block h-auto w-full" alt={archivingCard ? '收录前核对角色卡' : '收录前核对三视图'} />
@@ -431,6 +446,14 @@ function Studio3Page() {
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>}
+    {archiveItem?.historySource && archivePickerOpen && <AndroidCharacterVersionPicker assets={archiveAssets}
+      selected={manualArchiveTarget ?? { assetId: '', version: 0 }} onClose={() => setArchivePickerOpen(false)}
+      onSelect={next => {
+        const selectedVersion = archiveAssets.find(asset => asset.id === next.assetId)?.versions.find(version => version.number === next.version)
+        if (!selectedVersion) { toast.error('该母版版本已不可用，请重新选择'); return }
+        setManualArchiveTarget({ ...next, masterId: selectedVersion.master.id })
+        setArchivePickerOpen(false)
+      }} />}
     {viewEdit && <Studio3ViewEdit key={viewEdit.id} item={viewEdit} original={viewEditImage.url} failed={viewEditImage.failed}
       assets={archiveAssets} settings={{ provider: provider.id, model: model.value, quality }}
       close={() => setViewEdit(undefined)} onBusy={next => { pending.current = next; setBusy(next) }} />}
