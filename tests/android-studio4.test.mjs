@@ -171,3 +171,29 @@ test('append style keeps existing prompt byte-for-byte and refuses overflow', as
   assert.equal(appendStudio4Style(' ', '画风'), '画风')
   assert.throws(() => appendStudio4Style('字'.repeat(32000), '画风'), /超过 32000/)
 })
+
+test('Frame Atlas selects original prompt for the corresponding reference and filters locally', async () => {
+  const { frameAtlasPrompt, filterFrameAtlas } = await import('../src/lib/androidFrameAtlas.ts')
+  const item = {id:'test',name:'双图测试',en:'Dual',category:'二维动画',keys:['蓝'],note:'测试',colors:[],caption:'',style:'通用风格',scenes:['原图一', ' 原图二 '],video:'动态',negative:'负面',images:[{src:'a',thumb:'a'},{src:'b',thumb:'b'}]}
+  assert.equal(frameAtlasPrompt(item,'scene',1),' 原图二 ')
+  assert.equal(frameAtlasPrompt(item,'style',1),'通用风格')
+  assert.equal(frameAtlasPrompt(item,'video'),'动态')
+  assert.equal(frameAtlasPrompt(item,'negative'),'负面')
+  assert.deepEqual(filterFrameAtlas([item],'全部','dual 蓝'),[item])
+  assert.deepEqual(filterFrameAtlas([item],'手工定格',''),[])
+})
+
+test('Frame Atlas reads bounded image chunks without changing original bytes or mime', async () => {
+  const { readFrameAtlasImage } = await import('../src/lib/androidFrameAtlas.ts')
+  const first = Buffer.alloc(192 * 1024, 1), second = Buffer.from([2,3,4,5])
+  const calls = []
+  const bridge = {readFrameAtlasImage: async input => {
+    calls.push(input)
+    return {data:(input.offset === 0 ? first : second).toString('base64'),mime:'image/webp',nextOffset:input.offset === 0 ? first.length : null}
+  }}
+  const result = await readFrameAtlasImage(bridge,'rev','frame-atlas-main/images/a.webp')
+  assert.equal(result,'data:image/webp;base64,'+Buffer.concat([first,second]).toString('base64'))
+  assert.equal(calls.length,2)
+  await assert.rejects(readFrameAtlasImage({readFrameAtlasImage:async()=>({data:'AAAA',mime:'text/html',nextOffset:null})},'rev','bad'))
+  await assert.rejects(readFrameAtlasImage({readFrameAtlasImage:async()=>({data:'AAAA',mime:'image/png',nextOffset:2})},'rev','bad'))
+})

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { FrameAtlasPicker } from '@/components/studio/FrameAtlasPicker'
 import { AndroidImageViewer } from '@/components/studio/AndroidStudioUi'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
@@ -22,6 +23,7 @@ export function Studio4TemplatePicker({ currentPrompt, onClose, onApply, onResto
   const [tab, setTab] = useState<'built-in' | 'style' | 'mine'>('built-in')
   const [styleCategory, setStyleCategory] = useState<typeof STUDIO4_STYLE_CATEGORIES[number] | '全部'>('全部')
   const [styleSearch, setStyleSearch] = useState('')
+  const [frameAtlasOpen, setFrameAtlasOpen] = useState(false)
   const [preview, setPreview] = useState<Preview>()
   const [coverPreview, setCoverPreview] = useState<{ url: string; key: string }>()
   const [rows, setRows] = useState<Studio4UserTemplate[]>()
@@ -184,6 +186,7 @@ export function Studio4TemplatePicker({ currentPrompt, onClose, onApply, onResto
         <TemplateGrid label="Role Studio 常用模板" items={STUDIO4_EXTRA_TEMPLATES} selected={preview?.id} onSelect={showPreview} />
       </>}
       {tab === 'style' && <>
+        <Button type="button" variant="outline" className="min-h-11 justify-start whitespace-normal" onClick={() => setFrameAtlasOpen(true)}>Frame Atlas 原版图鉴 · 本地导入</Button>
         <p className="text-xs text-muted-foreground">32 种画风方向，按通用美术特征独立编写。灵感参考：Frame Atlas（Hailey）；色板仅作配色示意，不是生成效果图。</p>
         <label className="block text-sm">搜索画风
           <input value={styleSearch} onChange={event => setStyleSearch(event.target.value)}
@@ -305,6 +308,12 @@ export function Studio4TemplatePicker({ currentPrompt, onClose, onApply, onResto
           {error && <p role="alert" className="break-words text-sm text-destructive">{error}</p>}
         </DialogContent>
       </Dialog>
+      {frameAtlasOpen && <FrameAtlasPicker currentPrompt={currentPrompt}
+        onClose={() => setFrameAtlasOpen(false)} onApply={prompt => { onApply(prompt); close() }}
+        onSave={saved => {
+          setRows(old => [saved, ...(old ?? []).filter(row => row.id !== saved.id)])
+          setTab('mine')
+        }} />}
       {coverPreview && <AndroidImageViewer open imageUrl={coverPreview.url} albumKey={coverPreview.key}
         onOpenChange={next => { if (!next) setCoverPreview(undefined) }}
         onCloseAutoFocus={event => {

@@ -29,6 +29,7 @@ public final class RoleStudioPlugin extends Plugin {
     private final AtomicBoolean destroyed = new AtomicBoolean();
     private GalleryPackInput galleryInput;
     private GalleryZipLibrary galleryZip;
+    private FrameAtlasLibrary frameAtlas;
     private BackupDocuments backupDocuments;
     private final CaptionImageSource.Request captionSource = (token, id, version, purpose) ->
         getActivity().runOnUiThread(() -> {
@@ -87,6 +88,7 @@ public final class RoleStudioPlugin extends Plugin {
     @Override public void load() {
         galleryInput = new GalleryPackInput(getContext().getCacheDir());
         galleryZip = new GalleryZipLibrary(getContext().getFilesDir());
+        frameAtlas = new FrameAtlasLibrary(getContext().getFilesDir());
         backupDocuments = new BackupDocuments(getContext().getCacheDir());
     }
 
@@ -204,6 +206,69 @@ public final class RoleStudioPlugin extends Plugin {
                 picking.set(false);
                 call.reject("无法读取该图片。请选择可在本机打开的普通图片文件。", "IMAGE_READ");
             }
+        });
+    }
+
+    private static JSObject frameAtlasStatus(FrameAtlasLibrary.Index index) {
+        return index == null ? new JSObject().put("installed", false) :
+            new JSObject().put("installed", true).put("revision", index.revision()).put("items", index.items());
+    }
+
+    @PluginMethod public void frameAtlasStatus(PluginCall call) {
+        IO.execute(() -> {
+            try { call.resolve(frameAtlasStatus(frameAtlas.status())); }
+            catch (Exception failure) { call.reject("无法读取本地画风图鉴，请重新导入 ZIP。", "FRAME_ATLAS_READ"); }
+        });
+    }
+
+    @PluginMethod public void pickFrameAtlasZip(PluginCall call) {
+        if (!picking.compareAndSet(false, true)) { call.reject("已打开系统选择器。", "PICKER_BUSY"); return; }
+        var intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"application/zip", "application/x-zip-compressed", "application/octet-stream"})
+            .putExtra(Intent.EXTRA_LOCAL_ONLY, true).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try { startActivityForResult(call, intent, "pickedFrameAtlasZip"); }
+        catch (RuntimeException failure) {
+            picking.set(false); call.reject("无法打开系统文件选择器。", "PICKER_UNAVAILABLE");
+        }
+    }
+
+    @ActivityCallback private void pickedFrameAtlasZip(PluginCall call, ActivityResult result) {
+        if (call == null) { picking.set(false); return; }
+        var uri = result.getData() == null ? null : result.getData().getData();
+        if (result.getResultCode() != Activity.RESULT_OK || uri == null) {
+            picking.set(false); call.resolve(new JSObject().put("cancelled", true)); return;
+        }
+        if (!"content".equals(uri.getScheme())) {
+            picking.set(false); call.reject("请选择本地 ZIP 文件。", "FRAME_ATLAS_FILE"); return;
+        }
+        IO.execute(() -> {
+            try (var input = getContext().getContentResolver().openInputStream(uri)) {
+                var index = frameAtlas.install(input, destroyed::get);
+                if (!destroyed.get()) call.resolve(frameAtlasStatus(index));
+            } catch (Exception failure) {
+                if (!destroyed.get()) call.reject("导入失败：请确认是完整 Frame Atlas ZIP（不超过 64 MiB），原有图鉴未替换。", "FRAME_ATLAS_IMPORT");
+            } finally { picking.set(false); }
+        });
+    }
+
+    @PluginMethod public void readFrameAtlasImage(PluginCall call) {
+        String revision = call.getString("revision"), path = call.getString("path");
+        Integer offset = call.getInt("offset");
+        IO.execute(() -> {
+            try {
+                var part = frameAtlas.read(revision, path, offset);
+                call.resolve(new JSObject().put("data", android.util.Base64.encodeToString(part.bytes(), android.util.Base64.NO_WRAP))
+                    .put("mime", part.mime()).put("nextOffset", part.nextOffset() == null ? org.json.JSONObject.NULL : part.nextOffset()));
+            } catch (Exception failure) { call.reject("原图不可读，请重新打开图鉴。", "FRAME_ATLAS_IMAGE"); }
+        });
+    }
+
+    @PluginMethod public void clearFrameAtlas(PluginCall call) {
+        if (!picking.compareAndSet(false, true)) { call.reject("请先结束导入。", "PICKER_BUSY"); return; }
+        IO.execute(() -> {
+            try { frameAtlas.clear(); call.resolve(); }
+            catch (Exception failure) { call.reject("无法移除本地图鉴。", "FRAME_ATLAS_REMOVE"); }
+            finally { picking.set(false); }
         });
     }
 

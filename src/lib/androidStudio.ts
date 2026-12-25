@@ -2,6 +2,7 @@ import type { FaceDetection } from './androidFrontFace'
 import type { BackupMetadata, BackupSource } from './remoteBackupMetadata'
 import type { captionIndex } from './androidCaptionSource'
 import type { GalleryZipBridge } from './androidGalleryZip'
+import type { FrameAtlasBridge } from './androidFrameAtlas'
 import type { AndroidBackupBridge } from './androidBackup'
 import type { AndroidGalleryBridge } from './androidGallery'
 import type { ApiConfig, RecipeState } from '@/types/gallery'
@@ -66,7 +67,7 @@ export type RemoteBackupRequest = { binding: string } & (
   | { operation: 'upload' | 'uploadManual'; id: string; metadata: BackupMetadata; image: string }
 )
 type BackupReply = { ok: true; data?: unknown } | { ok: false; code: string; message: string; retryAt?: number }
-interface RoleStudioBridge extends AndroidGalleryBridge, AndroidBackupBridge, GalleryZipBridge {
+interface RoleStudioBridge extends AndroidGalleryBridge, AndroidBackupBridge, GalleryZipBridge, FrameAtlasBridge {
   remoteBackupStatus(): Promise<RemoteBackupStatus>
   remoteBackupConfigure(input: { origin: string; token: string; enabled: boolean; allowPlainHttp: boolean }): Promise<RemoteBackupStatus>
   remoteBackupClear(): Promise<RemoteBackupStatus>
@@ -116,6 +117,10 @@ export const androidStudio: RoleStudioBridge = {
   clearKey: async (input) => bridge().clearKey(input),
   pickImage: async () => bridge().pickImage(),
   suggestFrontFace: async input => bridge().suggestFrontFace(input),
+  frameAtlasStatus: async () => bridge().frameAtlasStatus(),
+  pickFrameAtlasZip: async () => bridge().pickFrameAtlasZip(),
+  readFrameAtlasImage: async input => bridge().readFrameAtlasImage(input),
+  clearFrameAtlas: async () => bridge().clearFrameAtlas(),
   galleryZipStatus: async () => bridge().galleryZipStatus(),
   pickGalleryZip: async (input?: { supplement: boolean }) => bridge().pickGalleryZip(input),
   listGalleryZip: async (input) => bridge().listGalleryZip(input),
