@@ -1,3 +1,4 @@
+import { GallerySettingsPanel } from '@/components/studio/AndroidGalleryPublication'
 import { PromptAgentSettings } from '@/components/studio/PromptAgentSettings'
 import { AndroidRemoteBackupPanel } from '@/components/studio/AndroidRemoteBackupPanel'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
@@ -198,6 +199,7 @@ export function AndroidStudioSettings({ fromStudio2 = false, showRemoteBackup = 
       </div>
     </details>
     <PromptAgentSettings />
+    <details className="rounded-lg border p-3"><summary className="cursor-pointer text-sm font-medium">作品展发布配置</summary><div className="pt-3"><GallerySettingsPanel /></div></details>
     {!showRemoteBackup && remoteBackup}
     <details className="rounded-lg border p-3"><summary className="cursor-pointer text-sm font-medium">导出与还原备份</summary><div className="pt-3"><AndroidBackupPanel /></div></details>
     <div className="rounded-lg border p-3">

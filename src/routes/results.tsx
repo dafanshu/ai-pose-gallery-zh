@@ -1,3 +1,5 @@
+import { GalleryManagerDialog, GalleryPublishDialog } from '@/components/studio/AndroidGalleryPublication'
+import { readPublication, type GalleryState } from '@/lib/androidGalleryPublication'
 import { AndroidFrontFaceResource } from '@/components/studio/AndroidFrontFaceResource'
 import { HistoryDeleteConfirmation } from '@/components/studio/HistoryDeleteConfirmation'
 import { StudioResultActions } from '@/components/studio/StudioResultActions'
@@ -41,8 +43,18 @@ function ResultsPage() {
   const ordinary = useAndroidHistoryPrefix(Math.max((page + 1) * PAGE_SIZE + 1, previewDepth), filter === 'all' || filter === 'studio', revision)
   const [selected, setSelected] = useState<string>()
   const [deleteTarget, setDeleteTarget] = useState<ResultRow>()
+  const [publishTarget, setPublishTarget] = useState<ResultRow>()
+  const [galleryManaging, setGalleryManaging] = useState(false)
+  const [galleryRevision, refreshGallery] = useState(0)
   const deleting = useRef(false)
-  const { deleteHistoryItem } = useStudio()
+  const { deleteHistoryItem, loadHistoryItem } = useStudio()
+  const loadPublicationOriginal = useCallback(async () => {
+    const row = publishTarget
+    if (!row) throw Error('未选择作品')
+    const data = row.source === 'studio' ? (await loadHistoryItem(row.item.id))?.imageUrl : row.source === 'studio2' ? await readStudio2Image(row.item.result) : row.source === 'studio4' ? await readStudio4HistoryImage(row.item.id) : await readStudio3HistoryImage(row.item.id, true)
+    if (!isAndroidLocalImage(data)) throw Error('本机原图不可用')
+    return data
+  }, [publishTarget, loadHistoryItem])
   useBlocker({ shouldBlockFn: ({ current, next }) => deleting.current && current.pathname !== next.pathname, enableBeforeUnload: () => deleting.current })
   const grid = useRef<HTMLDivElement>(null)
   const surface = useRef<HTMLElement>(null)
@@ -79,7 +91,7 @@ function ResultsPage() {
   const index = Math.min(page, pageCount - 1)
   const current = selected ? matching.findIndex(row => resultKey(row) === selected) : -1
   const preview = matching[current]
-  const pullHint = useResultsPullBack(surface, !preview && !deleteTarget, goBack)
+  const pullHint = useResultsPullBack(surface, !preview && !deleteTarget && !publishTarget && !galleryManaging, goBack)
   const busy = !more || ((filter === 'all' || filter === 'studio') && ordinary.pending)
   const turnPage = (next: number) => {
     setPage(next)
@@ -117,6 +129,7 @@ function ResultsPage() {
         <div>
           <h1 className="text-xl font-semibold">成果</h1>
           <p className="mt-1 text-sm text-muted-foreground">只显示本机生成记录。各合成台的历史仍独立保存。</p>
+          <Button type="button" variant="outline" size="sm" className="mt-2 min-h-11" onClick={()=>setGalleryManaging(true)}>作品展管理</Button>
         </div>
       </div>
       <div className="flex flex-wrap gap-2" role="group" aria-label="按合成台筛选" data-no-pull-back>
@@ -138,7 +151,7 @@ function ResultsPage() {
       </p>}
       <div ref={grid} className="grid scroll-mt-36 grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
         {!busy && matching.slice(index * PAGE_SIZE, (index + 1) * PAGE_SIZE).map(row => <ResultTile key={resultKey(row)} row={row}
-          onOpen={() => setSelected(resultKey(row))} onDelete={() => setDeleteTarget(row)} />)}
+          onOpen={() => setSelected(resultKey(row))} onDelete={() => setDeleteTarget(row)} onPublish={() => setPublishTarget(row)} galleryRevision={galleryRevision} />)}
       </div>
       {pageCount > 1 && <div className="flex items-center justify-between gap-2" aria-label="成果分页" data-no-pull-back>
         <Button type="button" variant="outline" disabled={busy || index === 0} onClick={() => turnPage(index - 1)}>上一页</Button>
@@ -146,6 +159,8 @@ function ResultsPage() {
         <Button type="button" variant="outline" disabled={busy || index >= pageCount - 1} onClick={() => turnPage(index + 1)}>下一页</Button>
       </div>}
     </section>
+    {publishTarget && <GalleryPublishDialog rowKey={resultKey(publishTarget)} loadOriginal={loadPublicationOriginal} onClose={()=>{setPublishTarget(undefined);refreshGallery(x=>x+1)}} onChanged={()=>refreshGallery(x=>x+1)} />}
+    {galleryManaging && <GalleryManagerDialog onClose={()=>setGalleryManaging(false)} onChanged={()=>refreshGallery(x=>x+1)} />}
     {deleteTarget && <HistoryDeleteConfirmation source={RESULT_SOURCE_LABEL[deleteTarget.source]}
       onCancel={() => setDeleteTarget(undefined)} onDelete={() => remove(deleteTarget)} />}
     {preview && <ResultPreview row={preview} index={current} count={counts[filter]} onClose={() => { setSelected(undefined); setPreviewDepth(0) }}
@@ -159,9 +174,12 @@ function ResultsPage() {
   </>
 }
 
-function ResultTile({ row, onOpen, onDelete }: { row: ResultRow; onOpen: () => void; onDelete: () => void }) {
+function ResultTile({ row, onOpen, onDelete, onPublish, galleryRevision }: { row: ResultRow; onOpen: () => void; onDelete: () => void; onPublish: () => void; galleryRevision: number }) {
   const target = useRef<HTMLButtonElement>(null)
   const [thumb, setThumb] = useState<string>()
+  const [publication, setPublication] = useState<GalleryState>()
+  const localKey = resultKey(row)
+  useEffect(()=>{let live=true;void readPublication(localKey).then(r=>{if(live)setPublication(r?.status)},()=>{});return()=>{live=false}},[localKey,galleryRevision])
   const { loadHistoryItem } = useStudio()
   useEffect(() => {
     let active = true
@@ -205,10 +223,12 @@ function ResultTile({ row, onOpen, onDelete }: { row: ResultRow; onOpen: () => v
       {RESULT_SOURCE_LABEL[row.source]}{row.item.createdAt > 0 && row.item.createdAt <= 8.64e15 ? ' · ' + day.format(row.item.createdAt) : ''}
     </span>
     </button>
-    <StudioResultActions subject={resultTitle(row)}>{close =>
+    {publication && publication !== 'withdrawn' && <p className="text-xs text-muted-foreground">{publication === 'published' ? '已发布到作品展' : '发布状态待确认'}</p>}
+    <StudioResultActions subject={resultTitle(row)}>{close => <>
+      <Button type="button" variant="outline" className="min-h-11" onClick={() => close(onPublish)}>{publication==='published'?'查看发布状态':'发布到作品展'}</Button>
       <Button type="button" variant="outline" className="min-h-11 text-destructive"
-        onClick={() => close(onDelete)}>删除</Button>
-    }</StudioResultActions>
+        onClick={() => close(onDelete)}>删除本机记录</Button>
+    </>}</StudioResultActions>
   </article>
 }
 
