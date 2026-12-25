@@ -1,0 +1,54 @@
+name: Role Studio gallery preflight
+on:
+  push:
+    branches: [feat/android-personal-app]
+    paths: ['gallery/**', '.github/workflows/gallery-preflight.yml']
+permissions:
+  contents: read
+concurrency:
+  group: gallery-preflight
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: android-personal-signing
+    defaults:
+      run:
+        working-directory: gallery
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --no-audit --no-fund && npm test
+      - name: Verify existing Cloudflare account access (read only)
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.ROLE_STUDIO_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.ROLE_STUDIO_CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          test -n "${CLOUDFLARE_API_TOKEN:-}"
+          [[ "${CLOUDFLARE_ACCOUNT_ID:-}" =~ ^[0-9a-fA-F]{32}$ ]]
+          # No credentials or response bodies are logged. Never enable billing or create resources.
+          base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          tmp=$(mktemp -d)
+          trap 'rm -rf -- "$tmp"' EXIT
+          result=0
+          for path in workers/scripts r2/buckets d1/database; do
+            status=$(curl -sS --max-time 20 -o "$tmp/body.json" -w '%{http_code}' -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$base/$path")
+            success=$(jq -r '.success // false' "$tmp/body.json")
+            echo "Cloudflare $path: HTTP $status; success=$success"
+            if [[ "$success" != true ]]; then
+              jq -r '.errors[]? | "Cloudflare error code: " + (.code|tostring)' "$tmp/body.json"
+              result=1
+            else
+              case "$path" in
+                workers/scripts) jq -r '"Existing gallery worker: " + (([.result[]? | select(.id=="role-studio-gallery")]|length)>0|tostring)' "$tmp/body.json";;
+                r2/buckets) jq -r '"Accessible R2 buckets: " + ((.result.buckets // [])|length|tostring)' "$tmp/body.json";;
+                d1/database) jq -r '"Accessible D1 databases: " + ((.result // [])|length|tostring)' "$tmp/body.json";;
+              esac
+            fi
+          done
+          exit "$result"
