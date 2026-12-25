@@ -600,6 +600,79 @@ public final class RoleStudioPlugin extends Plugin {
         return status;
     }
 
+    private static final ExecutorService GALLERY_IO = Executors.newSingleThreadExecutor();
+    private StudioKeyVault galleryVault() { return new StudioKeyVault(getContext().getApplicationContext(), null, true); }
+    private String galleryToken() throws Exception {
+        var stored = galleryVault().resolve();
+        if (stored == null || !GalleryPublisher.ORIGIN.equals(stored.workspaceId) || !GalleryPublisher.validToken(stored.key))
+            throw new GalleryPublisher.Failure(401, "请先配置作品展专用发布凭证。");
+        return stored.key;
+    }
+
+    @PluginMethod public void galleryStatus(PluginCall call) {
+        GALLERY_IO.execute(() -> {
+            try {
+                var stored=galleryVault().resolve();
+                call.resolve(new JSObject().put("configured", stored != null && GalleryPublisher.ORIGIN.equals(stored.workspaceId) && GalleryPublisher.validToken(stored.key)));
+            } catch(Exception failure) { call.reject("无法读取本机作品展配置。", "GALLERY_STORAGE"); }
+        });
+    }
+
+    @PluginMethod public void galleryConfigure(PluginCall call) {
+        final String token=call.getString("token", "").trim();
+        call.getData().remove("token");
+        GALLERY_IO.execute(() -> {
+            try {
+                if(!GalleryPublisher.validToken(token))throw new IllegalArgumentException("发布凭证需要43到128个字母、数字、下划线或连字符。");
+                GalleryPublisher.usage(token); // Verify against the fixed neutral hostname before replacing the local credential.
+                galleryVault().save(token,GalleryPublisher.ORIGIN);
+                call.resolve(new JSObject().put("configured",true));
+            } catch(GalleryPublisher.Failure failure){call.reject(failure.getMessage(),"GALLERY_"+failure.status);}
+            catch(IllegalArgumentException failure){call.reject(failure.getMessage(),"GALLERY_INPUT");}
+            catch(Exception failure){call.reject("连接或加密保存失败；原配置未主动清除。","GALLERY_CONFIG");}
+        });
+    }
+
+    @PluginMethod public void galleryOpen(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            try { getActivity().startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(GalleryPublisher.ORIGIN))); call.resolve(); }
+            catch(Exception failure) { call.reject("无法打开作品展。","GALLERY_OPEN"); }
+        });
+    }
+
+    @PluginMethod public void galleryClear(PluginCall call) {
+        GALLERY_IO.execute(() -> {
+            try { galleryVault().clear(); call.resolve(new JSObject().put("configured",false)); }
+            catch(Exception failure){call.reject("无法清除作品展凭证。","GALLERY_STORAGE");}
+        });
+    }
+
+    @PluginMethod public void galleryRequest(PluginCall call) {
+        final String operation=call.getString("operation","");
+        final String id=call.getString("id",""),title=call.getString("title",""),category=call.getString("category","");
+        final String image=call.getString("image","");
+        call.getData().remove("image");
+        final boolean consent=Boolean.TRUE.equals(call.getBoolean("consent",false));
+        final int page=call.getInt("page",1);
+        GALLERY_IO.execute(() -> {
+            try {
+                String token=galleryToken();
+                var result=switch(operation) {
+                    case "usage" -> GalleryPublisher.usage(token);
+                    case "list" -> GalleryPublisher.list(token,page);
+                    case "get" -> GalleryPublisher.get(token,id);
+                    case "publish" -> GalleryPublisher.publish(token,id,title,category,image,consent);
+                    case "edit" -> GalleryPublisher.edit(token,id,title,category);
+                    case "withdraw" -> { if(!consent)throw new IllegalArgumentException("请确认公开作品撤下。"); yield GalleryPublisher.withdraw(token,id); }
+                    default -> throw new IllegalArgumentException("不支持的作品展操作。");
+                };
+                call.resolve(new JSObject().put("ok",true).put("data",result));
+            } catch(GalleryPublisher.Failure failure){call.resolve(new JSObject().put("ok",false).put("status",failure.status).put("message",failure.getMessage()));}
+            catch(IllegalArgumentException failure){call.resolve(new JSObject().put("ok",false).put("status",400).put("message",failure.getMessage()));}
+            catch(Exception failure){call.resolve(new JSObject().put("ok",false).put("status",0).put("message","作品展连接失败，勿重复创建作品；请先查询发布状态。"));}
+        });
+    }
+
     @PluginMethod public void remoteBackupStatus(PluginCall call) {
         BACKUP_IO.execute(() -> {
             try { call.resolve(backupStatus(backupConnection())); }

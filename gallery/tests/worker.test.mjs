@@ -27,7 +27,11 @@ test('real workerd: publish, validate, idempotency, visibility, metadata, confli
  assert.equal((await admin(id,'PUT',form())).status,201);
  assert.equal((await admin(id,'PUT',form())).status,200);
  assert.equal((await (await list()).json()).works.length,1);assert.equal((await bucket.list()).objects.length,1);
+ const usage=await mf.dispatchFetch('http://gallery.test/api/admin/usage',{headers});assert.equal(usage.status,200);assert.equal((await usage.json()).writeToday,1);
+ const own=await mf.dispatchFetch('http://gallery.test/api/admin/works',{headers});assert.equal(own.status,200);assert.equal((await own.json()).works.length,1);
  const r=await img(id);assert.equal(r.status,200);assert.equal(r.headers.get('cache-control'),'no-store');assert.deepEqual(Buffer.from(await r.arrayBuffer()),data);
+ await db.prepare("UPDATE gallery_daily_budget SET image_reads=20000").run();assert.equal((await img(id)).status,429);
+ await db.prepare("UPDATE gallery_daily_budget SET image_reads=1").run();
  const different=Buffer.concat([data,Buffer.from([1])]);assert.equal((await admin(id,'PUT',form(different))).status,409);
  assert.equal((await admin(id,'PATCH',JSON.stringify({title:'已修改'}),{...headers,'content-type':'application/json'})).status,200);
  assert.equal((await (await list()).json()).works[0].title,'已修改');

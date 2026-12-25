@@ -30,11 +30,13 @@ final class StudioKeyVault {
         Credential(String key, String workspaceId) { this.key = key; this.workspaceId = workspaceId; }
     }
 
-    StudioKeyVault(Context context, CloudImageProviders provider) {
+    StudioKeyVault(Context context, CloudImageProviders provider) { this(context, provider, false); }
+    StudioKeyVault(Context context, CloudImageProviders provider, boolean gallery) {
+        if (gallery && provider != null) throw new IllegalArgumentException("Invalid vault");
         this.provider = provider;
         // Preserve the original OpenAI alias and record name for in-place upgrades.
-        alias = "RoleStudio." + (provider == null ? "RemoteBackup" : provider.vaultName) + ".AesGcm.v1";
-        String name = provider == null ? "remote-backup" : provider == CloudImageProviders.GPT ? "openai" : provider.id;
+        alias = "RoleStudio." + (gallery ? "GalleryPublisher" : provider == null ? "RemoteBackup" : provider.vaultName) + ".AesGcm.v1";
+        String name = gallery ? "gallery-publisher" : provider == null ? "remote-backup" : provider == CloudImageProviders.GPT ? "openai" : provider.id;
         file = new AtomicFile(new File(context.getNoBackupFilesDir(), name + "-key.v1"));
     }
 

@@ -1,3 +1,4 @@
+import type { GalleryRequest, GalleryReply } from './androidGalleryPublication'
 import type { FaceDetection } from './androidFrontFace'
 import type { BackupMetadata, BackupSource } from './remoteBackupMetadata'
 import type { captionIndex } from './androidCaptionSource'
@@ -68,6 +69,11 @@ export type RemoteBackupRequest = { binding: string } & (
 )
 type BackupReply = { ok: true; data?: unknown } | { ok: false; code: string; message: string; retryAt?: number }
 interface RoleStudioBridge extends AndroidGalleryBridge, AndroidBackupBridge, GalleryZipBridge, FrameAtlasBridge {
+  galleryStatus(): Promise<{ configured: boolean }>
+  galleryConfigure(input: { token: string }): Promise<{ configured: boolean }>
+  galleryClear(): Promise<{ configured: boolean }>
+  galleryOpen(): Promise<void>
+  galleryRequest(input: GalleryRequest): Promise<GalleryReply>
   remoteBackupStatus(): Promise<RemoteBackupStatus>
   remoteBackupConfigure(input: { origin: string; token: string; enabled: boolean; allowPlainHttp: boolean }): Promise<RemoteBackupStatus>
   remoteBackupClear(): Promise<RemoteBackupStatus>
@@ -103,6 +109,11 @@ function bridge(): RoleStudioBridge {
 }
 
 export const androidStudio: RoleStudioBridge = {
+  galleryStatus: async () => bridge().galleryStatus(),
+  galleryConfigure: async input => bridge().galleryConfigure(input),
+  galleryClear: async () => bridge().galleryClear(),
+  galleryOpen: async () => bridge().galleryOpen(),
+  galleryRequest: async input => bridge().galleryRequest(input),
   remoteBackupStatus: async () => bridge().remoteBackupStatus(),
   remoteBackupConfigure: async input => bridge().remoteBackupConfigure(input),
   remoteBackupClear: async () => bridge().remoteBackupClear(),
