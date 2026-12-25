@@ -147,3 +147,27 @@ test('template cover writes, reads and deletes on independent keys, without touc
     else globalThis.IDBKeyRange = oldRange
   }
 })
+
+test('style catalog has 32 independent prompts and unique stable IDs across six media', async () => {
+  const { STUDIO4_STYLE_TEMPLATES, STUDIO4_STYLE_CATEGORIES, findStudio4StyleTemplates } = await import('../src/lib/studio4StyleTemplates.ts')
+  assert.equal(STUDIO4_STYLE_TEMPLATES.length, 32)
+  assert.equal(new Set(STUDIO4_STYLE_TEMPLATES.map(row => row.id)).size, 32)
+  assert.equal(new Set(STUDIO4_STYLE_TEMPLATES.map(row => row.category)).size, 6)
+  for (const row of STUDIO4_STYLE_TEMPLATES) {
+    assert.ok(STUDIO4_STYLE_CATEGORIES.includes(row.category))
+    assert.ok(row.palette.every(color => /^#[a-f0-9]{6}$/i.test(color)))
+    assert.ok(!row.prompt.includes('http'))
+    assert.ok(row.prompt.includes('不自行更换角色身份'))
+    assert.deepEqual(planStudio4({ ...studio4DefaultDraft, prompt: row.prompt }).images, [])
+  }
+  assert.ok(findStudio4StyleTemplates('全部', '工笔').some(row => row.id === 'style-blue-gongbi'))
+  assert.ok(findStudio4StyleTemplates('手工定格', '').every(row => row.category === '手工定格'))
+  assert.deepEqual(findStudio4StyleTemplates('全部', 'zz-no-result'), [])
+})
+
+test('append style keeps existing prompt byte-for-byte and refuses overflow', async () => {
+  const { appendStudio4Style } = await import('../src/lib/studio4StyleTemplates.ts')
+  assert.equal(appendStudio4Style('  人物\n保持原样  ', '画风'), '  人物\n保持原样  \n\n画风')
+  assert.equal(appendStudio4Style(' ', '画风'), '画风')
+  assert.throws(() => appendStudio4Style('字'.repeat(32000), '画风'), /超过 32000/)
+})

@@ -9,6 +9,7 @@ import {
   STUDIO4_TEMPLATES, STUDIO4_EXTRA_TEMPLATES, STUDIO4_TEMPLATE_NAME_LIMIT, deleteStudio4UserTemplate,
   makeStudio4UserTemplate, readStudio4UserTemplates, readStudio4TemplateCover, saveStudio4UserTemplate, type Studio4UserTemplate,
 } from '@/lib/studio4Templates'
+import { STUDIO4_STYLE_CATEGORIES, STUDIO4_STYLE_TEMPLATES, appendStudio4Style, findStudio4StyleTemplates } from '@/lib/studio4StyleTemplates'
 
 type Preview = { id: string; name: string; prompt: string }
 type Editor = { name: string; prompt: string; original?: Studio4UserTemplate; cover?: string }
@@ -18,7 +19,9 @@ export function Studio4TemplatePicker({ currentPrompt, onClose, onApply, onResto
   onGenerateCover: (prompt: string) => Promise<string>
 }) {
   const [open, setOpen] = useState(true)
-  const [tab, setTab] = useState<'built-in' | 'mine'>('built-in')
+  const [tab, setTab] = useState<'built-in' | 'style' | 'mine'>('built-in')
+  const [styleCategory, setStyleCategory] = useState<typeof STUDIO4_STYLE_CATEGORIES[number] | '全部'>('全部')
+  const [styleSearch, setStyleSearch] = useState('')
   const [preview, setPreview] = useState<Preview>()
   const [coverPreview, setCoverPreview] = useState<{ url: string; key: string }>()
   const [rows, setRows] = useState<Studio4UserTemplate[]>()
@@ -35,6 +38,8 @@ export function Studio4TemplatePicker({ currentPrompt, onClose, onApply, onResto
   const detailTrigger = useRef<HTMLElement | null>(null)
   const coverTrigger = useRef<HTMLButtonElement | null>(null)
   const selected = rows?.find(row => row.id === preview?.id)
+  const selectedStyle = STUDIO4_STYLE_TEMPLATES.find(row => row.id === preview?.id)
+  const filteredStyles = findStudio4StyleTemplates(styleCategory, styleSearch)
   useEffect(() => {
     let live = true
     void readStudio4UserTemplates().then(list => { if (live) setRows(list) }, () => { if (live) setReadError(true) })
@@ -84,6 +89,7 @@ export function Studio4TemplatePicker({ currentPrompt, onClose, onApply, onResto
       const saved = await saveStudio4UserTemplate(next, editor.cover)
       setRows([saved, ...rows.filter(row => row.id !== saved.id)])
       showPreview(saved)
+      setTab('mine')
       setEditor(undefined)
       toast.success('已保存到我的模板')
     } catch (failure) {
@@ -142,6 +148,16 @@ export function Studio4TemplatePicker({ currentPrompt, onClose, onApply, onResto
     finally { pending.current = false; setBusy(false) }
   }
 
+  function applyStyle() {
+    if (!selectedStyle) return
+    try {
+      onApply(appendStudio4Style(currentPrompt, selectedStyle.prompt))
+      close()
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : '未能追加画风')
+    }
+  }
+
   function close() { if (!pending.current) setOpen(false) }
 
   return <Dialog open={open} onOpenChange={next => { if (!next) close() }}>
@@ -150,10 +166,12 @@ export function Studio4TemplatePicker({ currentPrompt, onClose, onApply, onResto
       requestAnimationFrame(onRestoreFocus)
     }}>
       <DialogTitle className="pr-8">生图模板</DialogTitle>
-      <DialogDescription>从内置模板开始，或在「我的模板」保存提示词和效果图。</DialogDescription>
-      <div role="group" aria-label="模板分类" className="grid grid-cols-2 gap-2">
+      <DialogDescription>从内置模板或画风库开始，在「我的模板」保存自己的提示词和效果图。</DialogDescription>
+      <div role="group" aria-label="模板分类" className="grid grid-cols-3 gap-2">
         <Button type="button" variant={tab === 'built-in' ? 'default' : 'outline'} aria-pressed={tab === 'built-in'} disabled={busy || !!editor}
           onClick={() => switchTab('built-in')}>内置模板</Button>
+        <Button type="button" variant={tab === 'style' ? 'default' : 'outline'} aria-pressed={tab === 'style'} disabled={busy || !!editor}
+          onClick={() => switchTab('style')}>画风库</Button>
         <Button type="button" variant={tab === 'mine' ? 'default' : 'outline'} aria-pressed={tab === 'mine'} disabled={busy || !!editor}
           onClick={() => switchTab('mine')}>我的模板</Button>
       </div>
@@ -164,6 +182,31 @@ export function Studio4TemplatePicker({ currentPrompt, onClose, onApply, onResto
         </Button>
         <TemplateGrid label="参考 OpenAI 官方示例改写 · 非实时榜单" items={STUDIO4_TEMPLATES} selected={preview?.id} onSelect={showPreview} />
         <TemplateGrid label="Role Studio 常用模板" items={STUDIO4_EXTRA_TEMPLATES} selected={preview?.id} onSelect={showPreview} />
+      </>}
+      {tab === 'style' && <>
+        <p className="text-xs text-muted-foreground">32 种画风方向，按通用美术特征独立编写。灵感参考：Frame Atlas（Hailey）；色板仅作配色示意，不是生成效果图。</p>
+        <label className="block text-sm">搜索画风
+          <input value={styleSearch} onChange={event => setStyleSearch(event.target.value)}
+            placeholder="例如：工笔、绘本、布偶" className="mt-1 block min-h-11 w-full rounded-md border bg-background px-2 text-base" />
+        </label>
+        <div role="group" aria-label="画风媒介" className="flex flex-wrap gap-1.5">
+          {(['全部', ...STUDIO4_STYLE_CATEGORIES] as const).map(category => <Button key={category} type="button" size="sm"
+            variant={styleCategory === category ? 'default' : 'outline'} aria-pressed={styleCategory === category}
+            onClick={() => setStyleCategory(category)}>{category}</Button>)}
+        </div>
+        <div className="text-xs text-muted-foreground" role="status">共 {filteredStyles.length} 种</div>
+        <section aria-label="画风模板" className="grid min-w-0 grid-cols-2 gap-2">
+          {filteredStyles.map(item => <button key={item.id} type="button"
+            aria-haspopup="dialog" className="min-w-0 space-y-1.5 rounded-xl border bg-card p-2 text-left"
+            onClick={event => showPreview(item, event.currentTarget)}>
+            <div aria-hidden="true" className="flex h-12 overflow-hidden rounded-md border">
+              {item.palette.map(color => <span key={color} className="min-w-0 flex-1" style={{backgroundColor: color}} />)}
+            </div>
+            <span className="block break-words text-sm font-medium">{item.name}</span>
+            <span className="block break-words text-xs text-muted-foreground">{item.hint}</span>
+          </button>)}
+        </section>
+        {filteredStyles.length === 0 && <p className="text-sm text-muted-foreground">没有匹配画风，试试其他关键词。</p>}
       </>}
       {tab === 'mine' && <>
         <p className="text-xs text-muted-foreground">效果图使用当前生图设置，只发送模板提示词，不带附件。</p>
@@ -235,9 +278,15 @@ export function Studio4TemplatePicker({ currentPrompt, onClose, onApply, onResto
             <div tabIndex={0} aria-label="完整提示词"
               className="min-h-0 min-w-0 overflow-y-auto overscroll-contain whitespace-pre-wrap rounded-lg border bg-muted/40 p-3 text-sm leading-relaxed [overflow-wrap:anywhere]">{preview.prompt}</div>
             <div className="flex shrink-0 flex-wrap gap-2">
-              <Button type="button" disabled={busy} onClick={() => { onApply(preview.prompt); close() }}>
+              {selectedStyle ? <>
+                <Button type="button" disabled={busy} onClick={applyStyle}>{currentPrompt.trim() ? '追加画风到当前提示词' : '填入画风提示词'}</Button>
+                {currentPrompt.trim() && <Button type="button" variant="outline" disabled={busy}
+                  onClick={() => { onApply(selectedStyle.prompt); close() }}>仅使用画风词（替换）</Button>}
+                <Button type="button" variant="outline" disabled={busy || !rows}
+                  onClick={() => setEditor({ name: selectedStyle.name, prompt: selectedStyle.prompt })}>另存为我的模板</Button>
+              </> : <Button type="button" disabled={busy} onClick={() => { onApply(preview.prompt); close() }}>
                 {currentPrompt.trim() ? '替换当前提示词' : '填入提示词'}
-              </Button>
+              </Button>}
               {selected && <>
                 <Button type="button" variant="outline" disabled={busy || confirmRemove}
                   onClick={() => setEditor({ name: selected.name, prompt: selected.prompt, original: selected })}>编辑模板</Button>
