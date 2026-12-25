@@ -25,7 +25,7 @@ jobs:
       - name: Verify existing Cloudflare account access (read only)
         shell: bash
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.ROLE_STUDIO_GALLERY_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.ROLE_STUDIO_CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.ROLE_STUDIO_CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
@@ -36,7 +36,7 @@ jobs:
           tmp=$(mktemp -d)
           trap 'rm -rf -- "$tmp"' EXIT
           result=0
-          for path in workers/scripts/role-studio-gallery/script-settings r2/buckets d1/database; do
+          for path in workers/scripts/role-studio-gallery/script-settings workers/scripts/role-studio-download/script-settings r2/buckets d1/database; do
             status=$(curl -sS --max-time 20 -o "$tmp/body.json" -w '%{http_code}' -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$base/$path")
             success=$(jq -r '.success // false' "$tmp/body.json")
             echo "Cloudflare $path: HTTP $status; success=$success"
@@ -45,7 +45,8 @@ jobs:
               result=1
             else
               case "$path" in
-                workers/scripts/role-studio-gallery/script-settings) echo "Target Worker metadata accessible";;
+                workers/scripts/role-studio-gallery/script-settings) echo "Gallery Worker metadata accessible";;
+                workers/scripts/role-studio-download/script-settings) echo "APK download Worker metadata accessible";;
                 r2/buckets) jq -r '"Accessible R2 buckets: " + ((.result.buckets // [])|length|tostring)' "$tmp/body.json";;
                 d1/database) jq -r '"Accessible D1 databases: " + ((.result // [])|length|tostring)' "$tmp/body.json";;
               esac
