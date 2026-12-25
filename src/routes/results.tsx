@@ -1,9 +1,10 @@
 import { AndroidFrontFaceResource } from '@/components/studio/AndroidFrontFaceResource'
+import { HistoryDeleteConfirmation } from '@/components/studio/HistoryDeleteConfirmation'
 import { StudioResultActions } from '@/components/studio/StudioResultActions'
 import { toast } from 'sonner'
 import { useResultsPullBack } from '@/components/studio/useResultsPullBack'
 import { ANDROID_HOME, readLastAndroidWorkspace } from '@/lib/androidWorkspace'
-import { createFileRoute, Link, useRouter } from '@tanstack/react-router'
+import { createFileRoute, Link, useBlocker, useRouter } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDownIcon, ArrowLeftIcon, ImageIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -15,7 +16,7 @@ import { readStudio3History, readStudio3HistoryImage, type Studio3History } from
 import { readStudio4History, readStudio4HistoryImage, type Studio4History } from '@/lib/androidStudio4'
 import { isAndroidLocalImage } from '@/lib/androidReferenceFavorites'
 import { archivePanelBounds, ARCHIVE_ANGLES } from '@/lib/androidCharacterArchive'
-import { listAndroidResults, RESULT_SOURCE_LABEL, RESULT_SOURCES, resultKey, resultTitle, type ResultRow, type ResultSource } from '@/lib/androidResults'
+import { deleteAndroidResult, listAndroidResults, RESULT_SOURCE_LABEL, RESULT_SOURCES, resultKey, resultTitle, type ResultRow, type ResultSource } from '@/lib/androidResults'
 import { useAndroidHistoryPrefix } from '@/lib/useAndroidHistory'
 import { useStudio } from '@/store/studioStore'
 
@@ -39,6 +40,10 @@ function ResultsPage() {
   const [previewDepth, setPreviewDepth] = useState(0)
   const ordinary = useAndroidHistoryPrefix(Math.max((page + 1) * PAGE_SIZE + 1, previewDepth), filter === 'all' || filter === 'studio', revision)
   const [selected, setSelected] = useState<string>()
+  const [deleteTarget, setDeleteTarget] = useState<ResultRow>()
+  const deleting = useRef(false)
+  const { deleteHistoryItem } = useStudio()
+  useBlocker({ shouldBlockFn: ({ current, next }) => deleting.current && current.pathname !== next.pathname, enableBeforeUnload: () => deleting.current })
   const grid = useRef<HTMLDivElement>(null)
   const surface = useRef<HTMLElement>(null)
   const router = useRouter()
@@ -74,11 +79,31 @@ function ResultsPage() {
   const index = Math.min(page, pageCount - 1)
   const current = selected ? matching.findIndex(row => resultKey(row) === selected) : -1
   const preview = matching[current]
-  const pullHint = useResultsPullBack(surface, !preview, goBack)
+  const pullHint = useResultsPullBack(surface, !preview && !deleteTarget, goBack)
   const busy = !more || ((filter === 'all' || filter === 'studio') && ordinary.pending)
   const turnPage = (next: number) => {
     setPage(next)
     grid.current?.scrollIntoView({ block: 'start' })
+  }
+
+  async function remove(row: ResultRow) {
+    if (deleting.current) throw Error('正在删除记录')
+    deleting.current = true
+    try {
+      await deleteAndroidResult(row, deleteHistoryItem)
+      // Commit first, then remove the matching source from the visible list.
+      setMore(previous => previous && ({
+        ...previous,
+        fixed: row.source === 'studio2' ? previous.fixed.filter(item => item.id !== row.item.id) : previous.fixed,
+        views: row.source === 'studio3' ? previous.views.filter(item => item.id !== row.item.id) : previous.views,
+        text: row.source === 'studio4' ? previous.text.filter(item => item.id !== row.item.id) : previous.text,
+      }))
+      setSelected(undefined)
+      setPreviewDepth(0)
+      setDeleteTarget(undefined)
+      reload(n => n + 1)
+      toast.success('已删除本机生成记录')
+    } finally { deleting.current = false }
   }
 
   return <>
@@ -113,7 +138,7 @@ function ResultsPage() {
       </p>}
       <div ref={grid} className="grid scroll-mt-36 grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
         {!busy && matching.slice(index * PAGE_SIZE, (index + 1) * PAGE_SIZE).map(row => <ResultTile key={resultKey(row)} row={row}
-          onOpen={() => setSelected(resultKey(row))} />)}
+          onOpen={() => setSelected(resultKey(row))} onDelete={() => setDeleteTarget(row)} />)}
       </div>
       {pageCount > 1 && <div className="flex items-center justify-between gap-2" aria-label="成果分页" data-no-pull-back>
         <Button type="button" variant="outline" disabled={busy || index === 0} onClick={() => turnPage(index - 1)}>上一页</Button>
@@ -121,6 +146,8 @@ function ResultsPage() {
         <Button type="button" variant="outline" disabled={busy || index >= pageCount - 1} onClick={() => turnPage(index + 1)}>下一页</Button>
       </div>}
     </section>
+    {deleteTarget && <HistoryDeleteConfirmation source={RESULT_SOURCE_LABEL[deleteTarget.source]}
+      onCancel={() => setDeleteTarget(undefined)} onDelete={() => remove(deleteTarget)} />}
     {preview && <ResultPreview row={preview} index={current} count={counts[filter]} onClose={() => { setSelected(undefined); setPreviewDepth(0) }}
       onStep={direction => {
         const next = matching[current + direction]
@@ -132,7 +159,7 @@ function ResultsPage() {
   </>
 }
 
-function ResultTile({ row, onOpen }: { row: ResultRow; onOpen: () => void }) {
+function ResultTile({ row, onOpen, onDelete }: { row: ResultRow; onOpen: () => void; onDelete: () => void }) {
   const target = useRef<HTMLButtonElement>(null)
   const [thumb, setThumb] = useState<string>()
   const { loadHistoryItem } = useStudio()
@@ -165,8 +192,9 @@ function ResultTile({ row, onOpen }: { row: ResultRow; onOpen: () => void }) {
     } else { void load() }
     return () => { active = false; observer?.disconnect() }
   }, [row, loadHistoryItem])
-  return <button type="button" ref={target} onClick={onOpen} aria-label={`预览：${resultTitle(row)} · ${RESULT_SOURCE_LABEL[row.source]}`}
-    className="min-w-0 space-y-2 rounded-xl border bg-card p-2 text-left focus-visible:outline-2 focus-visible:outline-ring">
+  return <article className="min-w-0 rounded-xl border bg-card p-2">
+    <button type="button" ref={target} onClick={onOpen} aria-label={`预览：${resultTitle(row)} · ${RESULT_SOURCE_LABEL[row.source]}`}
+    className="block w-full min-w-0 space-y-2 text-left focus-visible:outline-2 focus-visible:outline-ring">
     <div className="relative grid aspect-square min-w-0 place-items-center overflow-hidden rounded-lg bg-muted">
       {thumb ? <img className="size-full object-contain" loading="lazy" decoding="async" src={thumb} alt="" />
         : <ImageIcon className="size-6 text-muted-foreground" aria-hidden="true" />}
@@ -176,7 +204,12 @@ function ResultTile({ row, onOpen }: { row: ResultRow; onOpen: () => void }) {
     <span className="block text-xs text-muted-foreground">
       {RESULT_SOURCE_LABEL[row.source]}{row.item.createdAt > 0 && row.item.createdAt <= 8.64e15 ? ' · ' + day.format(row.item.createdAt) : ''}
     </span>
-  </button>
+    </button>
+    <StudioResultActions subject={resultTitle(row)}>{close =>
+      <Button type="button" variant="outline" className="min-h-11 text-destructive"
+        onClick={() => close(onDelete)}>删除</Button>
+    }</StudioResultActions>
+  </article>
 }
 
 function ResultPreview({ row, count, index, onClose, onStep }: {

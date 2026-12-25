@@ -138,6 +138,7 @@ interface StudioContextValue {
   updateDoubaoParams: (patch: Partial<DoubaoParams>) => void
   updateComfyUiParams: (patch: Partial<ComfyUiParams>) => void
   addHistory: (item: Omit<GenerationHistoryItem, 'id' | 'createdAt'>) => Promise<void>
+  deleteHistoryItem: (id: string) => Promise<void>
   removeHistoryItem: (id: string) => void
   restoreHistoryForm: (id: string, loaded?: GenerationHistoryItem) => Promise<'full' | 'prompt-only'>
   captureFormEdit: () => () => boolean
@@ -740,9 +741,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     const add = { ...item, id: crypto.randomUUID(), createdAt: Date.now() }
     return isAndroidStudio() ? mutateAndroidHistory({ add }) : persistHistory(current => [add, ...current])
   }
+  const deleteHistoryItem = (id: string) =>
+    isAndroidStudio() ? mutateAndroidHistory({ remove: id }) : persistHistory(current => current.filter(x => x.id !== id))
   const removeHistoryItem = (id: string) => {
-    const write = isAndroidStudio() ? mutateAndroidHistory({ remove: id }) : persistHistory(current => current.filter(x => x.id !== id))
-    void write.then(() => toast.success('已删除该条记录')).catch(() => toast.error('删除失败'))
+    void deleteHistoryItem(id).then(() => toast.success('已删除该条记录')).catch(() => toast.error('删除失败'))
   }
   const restoreHistoryForm = async (id: string, loaded?: GenerationHistoryItem) => {
     if (!idbHydrated || importingRef.current || isGeneratingRef.current || activeTaskRef.current) throw new Error('请等待当前任务结束或停止跟踪，再还原表单')
@@ -1019,6 +1021,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         updateDoubaoParams,
         updateComfyUiParams,
         addHistory,
+        deleteHistoryItem,
         removeHistoryItem,
         restoreHistoryForm,
         captureFormEdit,

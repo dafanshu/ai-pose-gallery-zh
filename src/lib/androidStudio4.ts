@@ -96,3 +96,9 @@ export async function saveStudio4History(item: Studio4History, dataUrl: string) 
   // Commit metadata and original together, independently of every other workbench.
   await idbWriteMany([[RECORD + item.id, item], [imageKey(item.id), dataUrl]])
 }
+
+// History originals have their own keys. Template covers, attachments, and other studios
+// are independent copies; never delete them when dropping a generation record.
+export function deleteStudio4History(id: string) {
+  return idbWriteMany([], [RECORD + id, imageKey(id)])
+}

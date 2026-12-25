@@ -1,6 +1,6 @@
-import type { Studio2History } from './androidFixedCharacter'
-import type { Studio3History } from './androidStudio3'
-import { studio4Title, type Studio4History } from './androidStudio4'
+import { deleteStudio2History, type Studio2History } from './androidFixedCharacter'
+import { deleteStudio3History, readStudio3History, type Studio3History } from './androidStudio3'
+import { deleteStudio4History, studio4Title, type Studio4History } from './androidStudio4'
 import type { GenerationHistoryItem } from '../types/gallery'
 
 export const RESULT_SOURCES = ['studio', 'studio2', 'studio3', 'studio4'] as const
@@ -16,6 +16,22 @@ export type ResultRow =
 
 export const resultKey = ({ source, item }: ResultRow) => source + ':' + item.id
 export const resultTitle = (row: ResultRow) => (row.source === 'studio' ? row.item.recipeSummary : row.source === 'studio4' ? studio4Title(row.item) : row.item.assetName)?.trim() || '未命名结果'
+
+// Use the actual source of the result, not its position in the combined list.
+export async function deleteAndroidResult(row: ResultRow, deleteOrdinary: (id: string) => Promise<void>) {
+  const id = row.item.id
+  switch (row.source) {
+    case 'studio': return deleteOrdinary(id)
+    case 'studio2': return deleteStudio2History(id)
+    case 'studio3': {
+      // Migrate the legacy single result before deleting so it cannot reappear.
+      const latest = await readStudio3History()
+      await deleteStudio3History(latest, id)
+      return
+    }
+    case 'studio4': return deleteStudio4History(id)
+  }
+}
 
 export function listAndroidResults(ordinary: readonly Pick<GenerationHistoryItem, 'id' | 'createdAt' | 'recipeSummary'>[], fixed: readonly Studio2History[], views: readonly Studio3History[], text: readonly Studio4History[] = []): ResultRow[] {
   const rows: ResultRow[] = [

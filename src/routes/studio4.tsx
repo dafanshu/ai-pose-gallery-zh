@@ -5,6 +5,7 @@ import { AndroidDiagnosticCopy } from '@/components/studio/AndroidDiagnosticCopy
 import { Button } from '@/components/ui/button'
 import { Studio4Attachments } from '@/components/studio/Studio4Attachments'
 import { Studio4SaveResultTemplate } from '@/components/studio/Studio4SaveResultTemplate'
+import { HistoryDeleteConfirmation } from '@/components/studio/HistoryDeleteConfirmation'
 import { StudioResultActions } from '@/components/studio/StudioResultActions'
 import { Studio4TemplatePicker } from '@/components/studio/Studio4TemplatePicker'
 import { ANDROID_IMAGE_MODELS, androidStudio, isAndroidStudio } from '@/lib/androidStudio'
@@ -13,7 +14,7 @@ import { resultSearchId, revealResultCard } from '@/lib/androidResults'
 import { isAndroidLocalImage } from '@/lib/androidReferenceFavorites'
 import { copyStudioPrompt } from '@/lib/copyStudioPrompt'
 import { toast } from '@/lib/notifications'
-import { createStudio4Record, planStudio4, readStudio4Draft, readStudio4History, readStudio4HistoryImage,
+import { createStudio4Record, deleteStudio4History, planStudio4, readStudio4Draft, readStudio4History, readStudio4HistoryImage,
   readStudio4Attachments, saveStudio4History, STUDIO4_PROMPT_LIMIT, studio4Title, writeStudio4Attachments, writeStudio4Draft,
   type Studio4Attachment, type Studio4Draft, type Studio4History } from '@/lib/androidStudio4'
 
@@ -36,6 +37,7 @@ function Studio4Page() {
   const [historyOpen, setHistoryOpen] = useState(false)
   const [limit, setLimit] = useState(PAGE_SIZE)
   const [selected, setSelected] = useState<string>()
+  const [deleteTarget, setDeleteTarget] = useState<string>()
   const [resultTemplate, setResultTemplate] = useState<{ id: string; prompt: string; unsavedImage?: string }>()
   const [revealId, setRevealId] = useState<string>()
   const [unsaved, setUnsaved] = useState<{ item: Studio4History; dataUrl: string }>()
@@ -139,6 +141,25 @@ function Studio4Page() {
     finally { pending.current = false; setBusy(false) }
   }
 
+  async function remove(id: string) {
+    if (pending.current) throw Error('正在处理图片')
+    pending.current = true
+    setBusy(true)
+    try {
+      if (unsaved?.item.id === id) {
+        // An unsaved result exists only in memory; discard it without touching storage.
+        setUnsaved(undefined)
+        setError('')
+      } else {
+        await deleteStudio4History(id)
+        setHistory(old => old?.filter(item => item.id !== id))
+      }
+      setSelected(old => old === id ? undefined : old)
+      setDeleteTarget(undefined)
+      toast.success('已删除本机生成记录')
+    } finally { pending.current = false; setBusy(false) }
+  }
+
   function reuse(item: Studio4History) {
     update({ prompt: item.prompt })
     if (item.attachmentCount || attachments?.length) toast.info('已填入历史提示词，当前附件不变')
@@ -226,6 +247,10 @@ function Studio4Page() {
                 {close => <>
                   <Button type="button" variant="outline" onClick={() => close(() => void copy(item.prompt))}>复制提示词</Button>
                   {!!item.prompt.trim() && <Button type="button" variant="outline" onClick={() => close(() => setResultTemplate({ id: item.id, prompt: item.prompt, unsavedImage: unsaved?.item.id === item.id ? unsaved.dataUrl : undefined }))}>存为模板</Button>}
+                  <div className="mt-1 grid border-t pt-2">
+                    <Button type="button" variant="outline" className="min-h-11 text-destructive" disabled={busy}
+                      onClick={() => close(() => setDeleteTarget(item.id))}>删除</Button>
+                  </div>
                 </>}
               </StudioResultActions>
             </div>
@@ -253,6 +278,8 @@ function Studio4Page() {
       }} />}
     {resultTemplate !== undefined && <Studio4SaveResultTemplate prompt={resultTemplate.prompt}
       readImage={() => resultTemplate.unsavedImage ? Promise.resolve(resultTemplate.unsavedImage) : readStudio4HistoryImage(resultTemplate.id)} onClose={() => setResultTemplate(undefined)} />}
+    {deleteTarget && <HistoryDeleteConfirmation source="合成台 4" unsaved={unsaved?.item.id === deleteTarget}
+      onCancel={() => setDeleteTarget(undefined)} onDelete={() => remove(deleteTarget)} />}
     {current && <AndroidImageViewer open imageUrl={preview ?? ''} onOpenChange={open => { if (!open) setSelected(undefined) }}
       albumKey={'studio4:' + current.id} loadStatus={preview === undefined ? '正在读取本机图片…' : !preview ? '本机原图不可用' : undefined}
       sequence={{ index, count: rows.length, hideControls: true, onStep: direction => {

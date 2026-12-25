@@ -373,6 +373,17 @@ export async function readStudio2Image(image: StoredImage, thumbnail = false) {
   if (!value) throw Error('本机图片读取失败，请重新选图')
   return value
 }
+// Read the latest manifest inside the existing write queue, leaving the draft and
+// shared image blobs intact (a saved master or reference can still use the image).
+export function deleteStudio2History(id: string) {
+  return enqueue(async () => {
+    const manifest = await idbRead<Omit<Studio2State, 'draft'>>(KEY)
+    if (!manifest) return
+    if (!Array.isArray(manifest.history)) throw Error('无法读取合成台 2 历史')
+    const history = manifest.history.filter(item => item.id !== id)
+    if (history.length !== manifest.history.length) await idbWrite(KEY, { ...manifest, history })
+  })
+}
 export function writeStudio2Draft(draft: Studio2Draft) {
   return enqueue(() => idbWrite(KEY + ':draft', draft))
 }
