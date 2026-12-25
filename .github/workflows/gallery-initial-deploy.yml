@@ -1,0 +1,134 @@
+name: Role Studio gallery initial deployment
+on:
+  push:
+    branches: [feat/android-personal-app]
+    paths: ['.github/workflows/gallery-initial-deploy.yml']
+permissions:
+  contents: read
+concurrency:
+  group: role-studio-gallery-initial-deploy
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: android-personal-signing
+    defaults:
+      run:
+        working-directory: gallery
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --no-audit --no-fund && npm test
+      - name: Provision only the gallery resources and verify a temporary publication
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.ROLE_STUDIO_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.ROLE_STUDIO_CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: 'false'
+          CI: 'true'
+        run: |
+          set -euo pipefail
+          test -n "${CLOUDFLARE_API_TOKEN:-}"
+          [[ "${CLOUDFLARE_ACCOUNT_ID:-}" =~ ^[0-9a-fA-F]{32}$ ]]
+          base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          site="https://role-studio-gallery.1091246874.workers.dev"
+          tmp=$(mktemp -d)
+          umask 077
+          config=".gallery-deploy.json"
+          trap 'rm -rf -- "$tmp"; rm -f -- "$config"' EXIT
+          api() {
+            local path="$1" method="${2:-GET}" data="${3:-}"
+            local args=()
+            if [[ -n "$data" ]]; then args=(-H "Content-Type: application/json" --data "$data"); fi
+            local status
+            status=$(curl -sS --max-time 30 -o "$tmp/result.json" -w '%{http_code}' -X "$method" -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "${args[@]}" "$base/$path")
+            echo "Cloudflare $method $path HTTP $status"
+            if ! jq -e '.success == true' "$tmp/result.json" >/dev/null; then
+              jq -r '.errors[]? | "Cloudflare error code " + (.code|tostring)' "$tmp/result.json"
+              return 1
+            fi
+          }
+          # This deployment targets the user's already-created gallery only.
+          api workers/scripts/role-studio-gallery/settings
+          if jq -e '[.result.bindings[]? | select(.name=="PUBLISH_TOKEN" or .name=="IMAGES" or .name=="DB")] | length > 0' "$tmp/result.json" >/dev/null; then
+            echo "::error::Existing gallery bindings detected; refusing to overwrite."
+            exit 1
+          fi
+          api r2/buckets
+          jq -e '(.result.buckets // []) | all(.name!="role-studio-gallery-images")' "$tmp/result.json" >/dev/null
+          api d1/database
+          jq -e '(.result // []) | all(.name!="role-studio-gallery")' "$tmp/result.json" >/dev/null
+          # R2 was already opened by the user. Never enable a plan or add payment details.
+          api r2/buckets POST '{"name":"role-studio-gallery-images","storageClass":"Standard"}'
+          echo "Gallery bucket created."
+          api d1/database POST '{"name":"role-studio-gallery"}'
+          dbid=$(jq -er '.result.uuid // .result.id' "$tmp/result.json")
+          [[ "$dbid" =~ ^[a-fA-F0-9-]{36}$ ]]
+          echo "Gallery D1 created."
+          jq --arg id "$dbid" '.d1_databases[0].database_id=$id' wrangler.jsonc > "$config"
+          npx wrangler d1 execute role-studio-gallery --remote --config "$config" --file schema.sql
+          # Random throwaway publication token; do not disclose in logs or artifacts.
+          PUBLISH_TOKEN=$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("base64url"))')
+          echo "::add-mask::$PUBLISH_TOKEN"
+          export PUBLISH_TOKEN
+          node -e 'require("node:fs").writeFileSync(process.argv[1],JSON.stringify({PUBLISH_TOKEN:process.env.PUBLISH_TOKEN}),{mode:0o600})' "$tmp/secrets.json"
+          # Test token deletion is fail-safe and always attempted after a deployment attempt.
+          cleanup() {
+            printf '%s' '{"PUBLISH_TOKEN":null}' | npx wrangler secret bulk --config "$config" --name role-studio-gallery
+          }
+          attempted=0
+          finish() {
+            local rc=$?
+            if ((attempted)); then cleanup || echo "::warning::Temporary token removal needs review; token was random and never shared."; fi
+            rm -rf -- "$tmp"; rm -f -- "$config"
+            exit "$rc"
+          }
+          trap finish EXIT
+          attempted=1
+          npx wrangler deploy --config "$config" --secrets-file "$tmp/secrets.json" | tee "$tmp/deploy.log"
+          grep -Fq "$site" "$tmp/deploy.log"
+          for i in {1..8}; do
+            if curl -fsS --max-time 10 "$site/api/works" | jq -e '.works|type=="array"' >/dev/null; then break; fi
+            sleep 4
+          done
+          SITE="$site" node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import {randomUUID,createHash} from 'node:crypto';
+          const site=process.env.SITE, token=process.env.PUBLISH_TOKEN;
+          const id=randomUUID().replaceAll('-','');
+          const path='/api/admin/works/'+id, imagePath='/api/works/'+id+'/image';
+          const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWVsAAAAASUVORK5CYII=','base64');
+          const h={authorization:'Bearer '+token};
+          const req=(p,init={})=>fetch(site+p,{...init,redirect:'error',signal:AbortSignal.timeout(20000)});
+          const form=()=>{let f=new FormData();f.set('image',new File([png],'test.png',{type:'image/png'}));f.set('title','接口测试样图');f.set('category','测试');f.set('kind','test');return f};
+          const code=async(p,init,expected)=>{let r=await req(p,init);assert.equal(r.status,expected,'Unexpected HTTP status for '+p.replace(id,'<test>'));return r};
+          let published=false;
+          try {
+            const empty=await (await code('/api/works',{},200)).json();assert.equal(empty.works.length,0);
+            await code(path,{method:'PUT',body:form()},401);
+            published=true;
+            await code(path,{method:'PUT',headers:h,body:form()},201);
+            await code(path,{method:'PUT',headers:h,body:form()},200);
+            const publicList=await (await code('/api/works',{},200)).json();assert.equal(publicList.works.filter(w=>w.id===id).length,1);
+            const pic=await code(imagePath,{},200);assert.equal(pic.headers.get('cache-control'),'no-store');assert.equal(createHash('sha256').update(Buffer.from(await pic.arrayBuffer())).digest('hex'),createHash('sha256').update(png).digest('hex'));
+            await code(path,{method:'PATCH',headers:{...h,'content-type':'application/json'},body:JSON.stringify({title:'已修改测试标题'})},200);
+            assert.equal((await (await code('/api/works',{},200)).json()).works.find(w=>w.id===id).title,'已修改测试标题');
+            await code(path,{method:'DELETE',headers:h},200);published=false;
+            await code(imagePath,{},404);
+            assert.equal((await (await code('/api/works',{},200)).json()).works.length,0);
+            const page=await code('/',{},200);assert.match(await page.text(),/ROLE STUDIO/);
+            console.log('LIVE PASS: unauthenticated upload denied, publish, repeated upload, public image bytes, metadata edit, withdrawal, old image 404 and empty public list');
+          } finally { if(published) await req(path,{method:'DELETE',headers:h}).catch(()=>{}); }
+          NODE
+          cleanup
+          attempted=0
+          for i in {1..8}; do
+            status=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $PUBLISH_TOKEN" "$site/api/admin/works/nonexistent_test_id")
+            [[ "$status" == 503 ]] && break
+            sleep 3
+          done
+          [[ "$status" == 503 ]]
+          echo "Temporary test token revoked; real publication remains locked until owner configures PUBLISH_TOKEN."
