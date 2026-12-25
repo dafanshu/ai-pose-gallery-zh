@@ -2,9 +2,29 @@
   "name": "role-studio-gallery",
   "main": "src/worker.js",
   "compatibility_date": "2026-12-07",
-  "workers_dev": true,
-  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
-  "r2_buckets": [{ "binding": "IMAGES", "bucket_name": "role-studio-gallery-images" }],
-  "d1_databases": [{ "binding": "DB", "database_name": "role-studio-gallery", "database_id": "00000000-0000-0000-0000-000000000001" }],
-  "observability": { "enabled": false }
+  "workers_dev": false,
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": [
+      "/api/*"
+    ]
+  },
+  "r2_buckets": [
+    {
+      "binding": "IMAGES",
+      "bucket_name": "role-studio-gallery-images"
+    }
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "role-studio-gallery",
+      "database_id": "00000000-0000-0000-0000-000000000001"
+    }
+  ],
+  "observability": {
+    "enabled": false
+  },
+  "preview_urls": false
 }

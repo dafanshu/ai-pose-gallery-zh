@@ -1,0 +1,82 @@
+name: Role Studio gallery neutral Pages address
+on:
+  push:
+    branches: [feat/android-personal-app]
+    paths: ['.github/workflows/gallery-pages-deploy.yml']
+permissions:
+  contents: read
+concurrency:
+  group: role-studio-gallery-pages
+  cancel-in-progress: false
+jobs:
+  pages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: android-personal-signing
+    defaults:
+      run:
+        working-directory: gallery
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --no-audit --no-fund && npm test
+      - name: Verify Pages permission, deploy neutral address and retire only gallery direct route
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.ROLE_STUDIO_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.ROLE_STUDIO_CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: 'false'
+          CI: 'true'
+        run: |
+          set -euo pipefail
+          test -n "${CLOUDFLARE_API_TOKEN:-}"
+          [[ "${CLOUDFLARE_ACCOUNT_ID:-}" =~ ^[0-9a-fA-F]{32}$ ]]
+          base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          pages="https://role-studio-gallery.pages.dev"
+          tmp=$(mktemp -d)
+          trap 'rm -rf -- "$tmp" .gallery-pages.json dist-pages' EXIT
+          api() {
+            local path="$1" method="${2:-GET}" data="${3:-}"
+            local args=()
+            if [[ -n "$data" ]]; then args=(-H "Content-Type: application/json" --data "$data"); fi
+            local status
+            status=$(curl -sS --max-time 30 -o "$tmp/result.json" -w '%{http_code}' -X "$method" -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "${args[@]}" "$base/$path")
+            echo "Cloudflare $method $path HTTP $status"
+            if ! jq -e '.success == true' "$tmp/result.json" >/dev/null; then
+              jq -r '.errors[]? | "Cloudflare error code " + (.code|tostring)' "$tmp/result.json"
+              return 1
+            fi
+          }
+          # No account-level subdomain changes and no subscriptions.
+          api pages/projects
+          api workers/scripts/role-studio-gallery/subdomain
+          api workers/scripts/role-studio-download/subdomain
+          jq -e '.result.enabled == true' "$tmp/result.json" >/dev/null
+          # First deployment: refuse to overwrite an existing unrelated Pages project.
+          api pages/projects POST '{"name":"role-studio-gallery","production_branch":"main"}'
+          jq -e '.result.subdomain=="role-studio-gallery.pages.dev"' "$tmp/result.json" >/dev/null
+          mkdir dist-pages
+          cp -r public/. dist-pages/
+          cp pages/worker.js dist-pages/_worker.js
+          cp pages/routes.json dist-pages/_routes.json
+          cp pages/wrangler.json .gallery-pages.json
+          npx wrangler pages deploy dist-pages --project-name role-studio-gallery --branch main --config .gallery-pages.json --commit-dirty=true
+          for i in {1..12}; do
+            if curl -fsS --max-time 10 "$pages/api/works" | jq -e '.works|type=="array"' >/dev/null; then break; fi
+            sleep 5
+          done
+          curl -fsS --max-time 20 "$pages/" | grep -q 'ROLE STUDIO'
+          curl -fsS --max-time 20 "$pages/api/works" | jq -e '.works | length == 0' >/dev/null
+          lock=$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' "$pages/api/admin/works/nonexistent_test_id")
+          [[ "$lock" == 503 ]]
+          echo "Neutral Pages front and service binding verified. No publication token configured."
+          # Only after the neutral endpoint works, disable gallery's exposed Worker routes.
+          api workers/scripts/role-studio-gallery/subdomain POST '{"enabled":false,"previews_enabled":false}'
+          api workers/scripts/role-studio-gallery/subdomain
+          jq -e '.result.enabled == false and .result.previews_enabled == false' "$tmp/result.json" >/dev/null
+          api workers/scripts/role-studio-download/subdomain
+          jq -e '.result.enabled == true' "$tmp/result.json" >/dev/null
+          curl -fsS --max-time 20 "$pages/api/works" | jq -e '.works | length == 0' >/dev/null
+          echo "PASS: neutral Pages URL works, gallery direct and preview routes disabled, APK download Worker unchanged."
