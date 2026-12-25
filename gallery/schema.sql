@@ -7,3 +7,7 @@ CREATE TABLE IF NOT EXISTS works (
 );
 CREATE INDEX IF NOT EXISTS works_public ON works(state,created_at DESC,id DESC);
 CREATE INDEX IF NOT EXISTS works_created ON works(created_at);
+
+CREATE TABLE IF NOT EXISTS gallery_daily_budget (
+ day TEXT PRIMARY KEY, image_reads INTEGER NOT NULL DEFAULT 0, object_writes INTEGER NOT NULL DEFAULT 0
+);

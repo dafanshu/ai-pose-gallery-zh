@@ -1,0 +1,138 @@
+name: Role Studio gallery bounded backend deployment
+on:
+  push:
+    branches: [feat/android-personal-app]
+    paths: ['.github/workflows/gallery-budget-deploy.yml']
+permissions:
+  contents: read
+concurrency:
+  group: role-studio-gallery-budget-deploy
+  cancel-in-progress: false
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: android-personal-signing
+    defaults:
+      run:
+        working-directory: gallery
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm ci --no-audit --no-fund && npm test
+      - name: Upgrade existing gallery only; live free-budget and temporary publish smoke
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.ROLE_STUDIO_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.ROLE_STUDIO_CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: 'false'
+          CI: 'true'
+        run: |
+          set -euo pipefail
+          test -n "${CLOUDFLARE_API_TOKEN:-}"
+          [[ "${CLOUDFLARE_ACCOUNT_ID:-}" =~ ^[0-9a-fA-F]{32}$ ]]
+          base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          site="https://role-studio-gallery.1091246874.workers.dev"
+          tmp=$(mktemp -d)
+          umask 077
+          config=".gallery-deploy.json"
+          trap 'rm -rf -- "$tmp"; rm -f -- "$config"' EXIT
+          api() {
+            local status
+            status=$(curl -sS --max-time 30 -o "$tmp/result.json" -w '%{http_code}' -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$base/$1")
+            echo "Cloudflare GET $1 HTTP $status"
+            jq -e '.success==true' "$tmp/result.json" >/dev/null
+          }
+          api workers/scripts/role-studio-gallery/settings
+          # Never overwrite a user-managed publishing secret.
+          jq -e '[.result.bindings[]? | select(.name=="PUBLISH_TOKEN")]|length==0' "$tmp/result.json" >/dev/null
+          api r2/buckets/role-studio-gallery-images
+          jq -e '.result.name=="role-studio-gallery-images"' "$tmp/result.json" >/dev/null
+          api r2/buckets/role-studio-gallery-images/domains/managed
+          jq -e '.result.enabled==false' "$tmp/result.json" >/dev/null
+          api d1/database
+          dbid=$(jq -er '[.result[]|select(.name=="role-studio-gallery")]|if length==1 then .[0].uuid else error("gallery database not unique") end' "$tmp/result.json")
+          [[ "$dbid" =~ ^[a-fA-F0-9-]{36}$ ]]
+          jq --arg id "$dbid" '.d1_databases[0].database_id=$id | .workers_dev=true | .preview_urls=false' wrangler.jsonc > "$config"
+          npx wrangler secret list --config "$config" --name role-studio-gallery > "$tmp/list-secrets.json"
+          jq -e 'all(.name!="PUBLISH_TOKEN")' "$tmp/list-secrets.json" >/dev/null
+          # Idempotent schema adds only the gallery's own daily budget table.
+          npx wrangler d1 execute role-studio-gallery --remote --config "$config" --file schema.sql
+          PUBLISH_TOKEN=$(node -e 'process.stdout.write(require("node:crypto").randomBytes(32).toString("base64url"))')
+          echo "::add-mask::$PUBLISH_TOKEN"
+          export PUBLISH_TOKEN
+          node -e 'require("node:fs").writeFileSync(process.argv[1],JSON.stringify({PUBLISH_TOKEN:process.env.PUBLISH_TOKEN}),{mode:0o600})' "$tmp/secrets.json"
+          cleanup() { printf '%s' '{"PUBLISH_TOKEN":null}' | npx wrangler secret bulk --config "$config" --name role-studio-gallery; }
+          attempted=0
+          finish() {
+            local rc=$?
+            if ((attempted)); then cleanup || echo "::warning::Temporary random credential cleanup requires review."; fi
+            rm -rf -- "$tmp"; rm -f -- "$config"
+            exit "$rc"
+          }
+          trap finish EXIT
+          attempted=1
+          npx wrangler deploy --config "$config" --secrets-file "$tmp/secrets.json" | tee "$tmp/deploy.log"
+          grep -Fq "$site" "$tmp/deploy.log"
+          for i in {1..8}; do
+            if curl -fsS --max-time 10 -H "Authorization: Bearer $PUBLISH_TOKEN" "$site/api/admin/usage" | jq -e '.maxReadsToday==20000' >/dev/null; then break; fi
+            sleep 4
+          done
+          python3 - "$tmp/test.png" <<'PY'
+          import sys,struct,zlib,random
+          w,h=640,960
+          g=random.Random(189)
+          raw=b''.join(b'\0'+g.randbytes(w) for _ in range(h))
+          def chunk(t,d):
+              return struct.pack('!I',len(d))+t+d+struct.pack('!I',zlib.crc32(t+d)&0xffffffff)
+          open(sys.argv[1],'wb').write(b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('!IIBBBBB',w,h,8,0,0,0,0))+chunk(b'IDAT',zlib.compress(raw))+chunk(b'IEND',b''))
+          PY
+          SITE="$site" TEST_IMAGE="$tmp/test.png" node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import {randomUUID,createHash} from 'node:crypto';
+          import {readFile} from 'node:fs/promises';
+          const site=process.env.SITE, token=process.env.PUBLISH_TOKEN;
+          const image=await readFile(process.env.TEST_IMAGE);
+          assert.ok(image.length>500000&&image.length<1024*1024);
+          const id=randomUUID().replaceAll('-',''),path='/api/admin/works/'+id, imagePath='/api/works/'+id+'/image';
+          const h={authorization:'Bearer '+token};
+          const req=(p,init={})=>fetch(site+p,{...init,redirect:'error',signal:AbortSignal.timeout(25000)});
+          const form=()=>{let f=new FormData();f.set('image',new File([image],'test.png',{type:'image/png'}));f.set('title','接口测试样图');f.set('category','测试');f.set('kind','test');return f};
+          const code=async(p,init,expected)=>{let r=await req(p,init);assert.equal(r.status,expected,'Unexpected HTTP status for '+p.replace(id,'<test>'));return r};
+          let published=false;
+          try {
+            const budget=await(await code('/api/admin/usage',{headers:h},200)).json();
+            assert.equal(budget.maxReadsToday,20000);assert.equal(budget.maxWritesToday,200);assert.equal(budget.maxNewToday,50);assert.equal(budget.maxBytes,1073741824);
+            const empty=await(await code('/api/works',{},200)).json();assert.equal(empty.works.length,0);
+            await code(path,{method:'PUT',body:form()},401);
+            published=true;
+            await code(path,{method:'PUT',headers:h,body:form()},201);
+            await code(path,{method:'PUT',headers:h,body:form()},200);
+            const works=await(await code('/api/admin/works?page=1',{headers:h},200)).json();assert.equal(works.works.filter(w=>w.id===id).length,1);
+            const pic=await code(imagePath,{},200);assert.equal(pic.headers.get('cache-control'),'no-store');assert.match(pic.headers.get('x-robots-tag'),/noindex/);
+            assert.equal(createHash('sha256').update(Buffer.from(await pic.arrayBuffer())).digest('hex'),createHash('sha256').update(image).digest('hex'));
+            const updated=await(await code('/api/admin/usage',{headers:h},200)).json();
+            assert.equal(updated.writeToday,budget.writeToday+1);assert.equal(updated.readToday,budget.readToday+1);assert.equal(updated.newToday,budget.newToday+1);
+            await code(path,{method:'POST',headers:{...h,'content-type':'application/json'},body:JSON.stringify({title:'测试标题已修改'})},200);
+            assert.equal((await(await code('/api/works',{},200)).json()).works.find(w=>w.id===id).title,'测试标题已修改');
+            await code(path,{method:'DELETE',headers:h},200);published=false;
+            await code(imagePath,{},404);
+            assert.equal((await(await code('/api/works',{},200)).json()).works.length,0);
+            console.log('LIVE PASS: ~600 KiB upload; quota response and operation counters; duplicate protection; list; edit; withdrawal; previous link 404; no-index header.');
+          } finally { if(published) await req(path,{method:'DELETE',headers:h}).catch(()=>{}); }
+          NODE
+          cleanup
+          attempted=0
+          for i in {1..8}; do
+            status=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $PUBLISH_TOKEN" "$site/api/admin/usage")
+            [[ "$status" == 503 ]] && break
+            sleep 3
+          done
+          [[ "$status" == 503 ]]
+          api workers/scripts/role-studio-gallery/subdomain
+          jq -e '.result.enabled==true and .result.previews_enabled==false' "$tmp/result.json" >/dev/null
+          api workers/scripts/role-studio-download/subdomain
+          jq -e '.result.enabled==true' "$tmp/result.json" >/dev/null
+          echo "Temporary test token revoked; user-owned PUBLISH_TOKEN required; APK download route unchanged."

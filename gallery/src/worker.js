@@ -1,11 +1,11 @@
-const MAX_IMAGE=2*1024*1024, MAX_TOTAL=1024*1024*1024, MAX_ITEMS=1000, MAX_DAY=50;
+const MAX_IMAGE=2*1024*1024, MAX_TOTAL=1024*1024*1024, MAX_ITEMS=1000, MAX_DAY=50, MAX_READS=20000, MAX_WRITES=200;
 const encoder=new TextEncoder();
 const safeId=/^[a-zA-Z0-9_-]{16,80}$/;
 const categories=['人物','穿搭','角色设定','场景','其他','测试'];
 class HttpError extends Error{constructor(status,message){super(message);this.status=status}}
 function fail(status,message){throw new HttpError(status,message)}
 function json(data,status=200){
- return new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json;charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer'}});
+ return new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json;charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer','x-robots-tag':'noindex, nofollow'}});
 }
 async function digest(bytes){return new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))}
 function hex(bytes){return Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join('')}
@@ -37,6 +37,26 @@ async function readLimited(request,max){
 }
 const current=(env,id)=>env.DB.prepare('SELECT * FROM works WHERE id=?').bind(id).first();
 const summary=r=>({id:r.id,title:r.title,category:r.category,kind:r.kind,status:r.state,createdAt:r.created_at,updatedAt:r.updated_at,imageUrl:r.state==='published'?'/api/works/'+r.id+'/image':null});
+// Reserve an operation before contacting metered R2. A failed attempt still consumes budget.
+async function reserveOperation(env,kind){
+ const day=new Date().toISOString().slice(0,10);
+ const field=kind==='read'?'image_reads':'object_writes', max=kind==='read'?MAX_READS:MAX_WRITES;
+ const r=await env.DB.prepare(`INSERT INTO gallery_daily_budget(day,${field}) VALUES(?,1)
+  ON CONFLICT(day) DO UPDATE SET ${field}=${field}+1 WHERE ${field}<?`).bind(day,max).run();
+ if(!r.meta.changes)fail(429,'今日作品展资源额度已用完，请明日再试');
+}
+async function adminList(url,env){
+ const page=Number(url.searchParams.get('page')||'1');if(!Number.isInteger(page)||page<1||page>100)fail(400,'无效页码');
+ const {results}=await env.DB.prepare("SELECT * FROM works WHERE state!='withdrawn' ORDER BY created_at DESC,id DESC LIMIT 25 OFFSET ?").bind((page-1)*24).all();
+ return json({works:results.slice(0,24).map(summary),hasMore:results.length>24,page});
+}
+async function usage(env){
+ const day=new Date().toISOString().slice(0,10);
+ const usage=await env.DB.prepare("SELECT COALESCE(SUM(size),0) AS reservedBytes, SUM(CASE WHEN state='published' THEN 1 ELSE 0 END) AS published FROM works").first();
+ const count=await env.DB.prepare("SELECT COUNT(*) AS newToday FROM works WHERE created_at>=?").bind(day).first();
+ const ops=await env.DB.prepare("SELECT image_reads,object_writes FROM gallery_daily_budget WHERE day=?").bind(day).first();
+ return json({reservedBytes:usage.reservedBytes,published:usage.published||0,newToday:count.newToday,readToday:ops?.image_reads||0,writeToday:ops?.object_writes||0,maxBytes:MAX_TOTAL,maxItems:MAX_ITEMS,maxNewToday:MAX_DAY,maxReadsToday:MAX_READS,maxWritesToday:MAX_WRITES});
+}
 async function put(req,env,id){
  const c=req.headers.get('content-type')||'';
  if(!c.startsWith('multipart/form-data;'))fail(415,'使用 multipart/form-data');
@@ -54,7 +74,7 @@ async function put(req,env,id){
   await env.DB.prepare(`INSERT OR IGNORE INTO works(id,content_hash,object_key,title,category,size,mime,kind,state,created_at,updated_at)
   SELECT ?,?,?,?,?,?,?,?,'pending',?,?
   WHERE (SELECT COUNT(*) FROM works WHERE state!='withdrawn') < ?
-    AND (SELECT COALESCE(SUM(size),0) FROM works WHERE state!='withdrawn')+? <= ?
+    AND (SELECT COALESCE(SUM(size),0) FROM works)+? <= ?
     AND (SELECT COUNT(*) FROM works WHERE created_at>=?) < ?`)
    .bind(id,hash,key,title,category,file.size,mime,kind,now,now,MAX_ITEMS,file.size,MAX_TOTAL,day,MAX_DAY).run();
   r=await current(env,id);if(!r)fail(429,'作品数量、容量或今日上传额度已达上限');
@@ -62,6 +82,7 @@ async function put(req,env,id){
  if(r.state==='withdrawn')fail(409,'作品已撤下；重新发布请使用新ID');
  if(r.content_hash!==hash||r.kind!==kind)fail(409,'同一作品ID不能覆盖为不同图片');
  if(r.state==='published')return json(summary(r));
+ await reserveOperation(env,'write');
  await env.IMAGES.put(r.object_key,data,{httpMetadata:{contentType:r.mime,cacheControl:'no-store'}});
  await env.DB.prepare("UPDATE works SET state='published',updated_at=? WHERE id=? AND state='pending'").bind(now,id).run();
  r=await current(env,id);
@@ -92,10 +113,11 @@ async function list(url,env){
 }
 async function image(env,id){
  const r=await current(env,id);if(!r||r.state!=='published')fail(404,'作品已下架或不存在');
+ await reserveOperation(env,'read');
  const o=await env.IMAGES.get(r.object_key);if(!o)fail(404,'图片不存在');
  // Recheck publication after reading the object to avoid stale access after withdrawal.
  if((await current(env,id))?.state!=='published')fail(404,'作品已下架');
- return new Response(o.body,{headers:{'content-type':r.mime,'cache-control':'no-store','x-content-type-options':'nosniff','content-security-policy':"default-src 'none'; sandbox",'referrer-policy':'no-referrer'}});
+ return new Response(o.body,{headers:{'content-type':r.mime,'cache-control':'no-store','x-content-type-options':'nosniff','content-security-policy':"default-src 'none'; sandbox",'referrer-policy':'no-referrer','x-robots-tag':'noindex, nofollow'}});
 }
 export default {async fetch(req,env){
  const url=new URL(req.url),path=url.pathname,m=req.method;
@@ -105,11 +127,13 @@ export default {async fetch(req,env){
   if(pub&&m==='GET'&&safeId.test(pub[1]))return await image(env,pub[1]);
   if(path.startsWith('/api/admin/')){
    await admin(req,env);
+   if(path==='/api/admin/works'&&m==='GET')return await adminList(url,env);
+   if(path==='/api/admin/usage'&&m==='GET')return await usage(env);
    const match=path.match(/^\/api\/admin\/works\/([^/]+)$/);
    if(!match||!safeId.test(match[1]))fail(404,'未知接口');
    const id=match[1];
    if(m==='PUT')return await put(req,env,id);
-   if(m==='PATCH')return await patch(req,env,id);
+   if(m==='PATCH'||m==='POST')return await patch(req,env,id);
    if(m==='DELETE')return await withdraw(env,id);
    if(m==='GET'){const r=await current(env,id);if(!r)fail(404,'作品不存在');return json(summary(r))}
    fail(405,'请求方法不支持');
