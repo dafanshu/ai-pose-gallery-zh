@@ -1,16 +1,16 @@
 # Role Studio｜研发状态
 
-更新时间：2026-12-28。基线为合成台 1 背面补正面业务提交 [4784662ad056ec07e814e9f1c1b498cfcbf23955](https://github.com/dafanshu/ai-pose-gallery-zh/commit/4784662ad056ec07e814e9f1c1b498cfcbf23955)。1128 已签名发布；下一次任务先通过远端分支实际提交核对本页是否仍然最新。
+更新时间：2026-12-28。基线为合成台 1 背面补正面业务提交 [4784662ad056ec07e814e9f1c1b498cfcbf23955](https://github.com/dafanshu/ai-pose-gallery-zh/commit/4784662ad056ec07e814e9f1c1b498cfcbf23955)。1129 已签名发布，业务提交 [ea29eef](https://github.com/dafanshu/ai-pose-gallery-zh/commit/ea29eef354de3a2acdff4092be5a777e75acb472)；下一次任务先通过远端分支实际提交核对本页是否仍然最新。
 
 ## 当前版本与验收
 
 | 项目 | 状态 / 证据 |
 |---|---|
 | Android 维护分支 | `feat/android-personal-app` |
-| 最新已验证发布 | 1128，包名与既有 Android 个人版一致。[Actions 构建、签名与 Cloudflare 镜像](https://github.com/dafanshu/ai-pose-gallery-zh/actions/runs/52234009697)均 success |
-| 源码与构建 | 325 项 JS/TS 测试通过；前端 TypeScript/Vite 构建通过，lint 无错误（既有警告仍存在）；Android 原生测试及签名检查在 CI 通过 |
-| 实际下载 | 2026-12-28 检查 Cloudflare 清单版本 1128，下载 APK 实测 9,733,368 bytes，SHA-256 与清单一致（`bf53a692784dbe2428b7bd6e358628a7958d57611f89d2bc92c9516c9842c59e`）；解包确认内置 JS 含背面补正面选项、体量约束与配方字段。 |
-| 模拟/真机 | 1126 与 1128 本地无可用 Chromium 二进制；1128 源码测试、原生 CI 及 APK 静态检查通过；未做 Android 真机验收或实际用已保存密钥进行远端编辑，不将其视为真机成功 |
+| 最新已验证发布 | 1129，包名与既有 Android 个人版一致。[Actions 构建、签名与 Cloudflare 镜像](https://github.com/dafanshu/ai-pose-gallery-zh/actions/runs/52244495057) 均 success |
+| 源码与构建 | 331 项 JS/TS 测试全部通过；前端 TypeScript/Vite 构建通过；Android 原生测试及签名检查在 CI 通过。 |
+| 实际下载 | 2026-12-28 Cloudflare 清单版本 1129，APK HTTP 200，9,757,989 bytes，SHA-256 与清单一致（`a4fbcce56b60c55f2e8d69f9e748fc357b2abe36b783529a391f92b84809aa62`）；解包确认独立人物资产管理、任务表单、视角补充、本地排版与原生 editBodySelection。 |
+| 模拟/真机 | 1129 已通过 390×844 Chromium 正常操作入口、合成测试素材与模拟原生桥回归；真实设备、真实模型未调用，待用户实际验收。 |
 | 业务变化 | 三类 Android 凭证共用普通可选择、视觉遮挡输入组件；作品展提供原生复制粘贴。见 [K-01](KNOWLEDGE.md#k-01-凭证交互2026-12-28)。1127 打开/发布/管理统一为中性 Pages；首次使用已知旧绑定验证额度再原子迁移；保留复制粘贴及公开发布确认。1128 增加合成台 1 背面补正面选项，仅在确认整图背面基准及姿势文字模式后启用。无新生图请求或上传私人素材 |
 | 作品展 | 1125 临时 Worker 真实云端合成测试数据联调通过；中性 Pages 地址已创建且筹备页可访问，[Pages 正式部署](https://github.com/dafanshu/ai-pose-gallery-zh/actions/runs/52209046428)通过；实测新旧公开列表一致（不披露内容），新域名图片 200、匿名管理 401、未知图片 404。1127 APP 发布已实测；[旧公网及预览地址退役 CI](https://github.com/dafanshu/ai-pose-gallery-zh/actions/runs/52209894348) success，旧首页和列表 HTTP 404；新 Pages 列表和图片 HTTP 200（1127 切换时 APK 更新清单未受影响，现已正常更新 1128） |
 | 工程知识 | 第一阶段：根 AGENTS、PROJECT、KNOWLEDGE、STATUS 四类入口；保留既有专项文档和代码。后续三至五个真实任务再验证跨会话继承能力 |
@@ -43,5 +43,5 @@
 ## 人物资产管理独立化（2026-12-28，本次业务变更）
 
 - 远端代码基线：`b5e5fdb90ca6e9a88ae26dff0564423201c9f7d3`（包含已确认设计文档），1128 仍为发布前基线。已实现独立管理页、保留合成台 1 新建/新增版本和更改保存对象、合成台 2 来源定位、侧背参考及候选与收录、独立局部蒙版和合成台 3 本地排版。未重建或迁移原资产。
-- 本地 331 项 JS/TS 测试通过，Android 前端构建通过。390×844 Chromium 用合成测试素材及模拟原生桥检查两种保存路径、返回原记录、管理页分离、选区裁切、侧背人工收录、蒙版局部修订区外像素完全一致、旧定稿保留和本地三视图；隔离所有真实网络请求（可复跑：\`scripts/android-character-manager-browser-smoke.py\`）。不是 Android 真机测试、没有实际生图、没有付费 API 调用。
-- 发布：本次提交后由既有同签名 Android CI 构建及分发，待实际验证后更新版本号、SHA-256 与下载状态。真机及云端模型质量仍待用户验收；新资料和原角色资产一样为本机保存，旧合成台 1 手动备份不含人物资产。
+- 本地 331 项 JS/TS 测试通过，Android 前端构建通过。390×844 Chromium 用合成测试素材及模拟原生桥检查两种保存路径、返回原记录、管理页分离、选区裁切、侧背人工收录、蒙版局部修订区外像素完全一致、旧定稿保留和本地三视图；隔离所有真实网络请求（可复跑：`scripts/android-character-manager-browser-smoke.py`）。不是 Android 真机测试、没有实际生图、没有付费 API 调用。
+- 发布：1129，业务提交 [ea29eef](https://github.com/dafanshu/ai-pose-gallery-zh/commit/ea29eef354de3a2acdff4092be5a777e75acb472)，[CI run 129](https://github.com/dafanshu/ai-pose-gallery-zh/actions/runs/52244495057) 原生构建、测试、签名与 Cloudflare 镜像均成功；实际下载 9,757,989 bytes，SHA-256 与清单一致（见上表），APK 静态解包检查通过。真机及云端模型质量仍待用户验收；新资料和原角色资产一样为本机保存，旧合成台 1 手动备份不含人物资产。
