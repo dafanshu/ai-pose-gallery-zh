@@ -22,7 +22,7 @@ jobs:
         with:
           node-version: '24'
       - run: npm ci --no-audit --no-fund && npm test
-      - name: Verify Pages permission, deploy neutral address and retire only gallery direct route
+      - name: Verify existing Pages project, deploy neutral address without retiring old routes
         shell: bash
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.ROLE_STUDIO_CLOUDFLARE_API_TOKEN }}
@@ -49,34 +49,35 @@ jobs:
               return 1
             fi
           }
-          # No account-level subdomain changes and no subscriptions.
-          api pages/projects
+          # Use the already-authorized project; no account-level changes, new resources or subscriptions.
+          api pages/projects/role-studio-gallery
+          jq -e '.result.name=="role-studio-gallery" and .result.subdomain=="role-studio-gallery.pages.dev"' "$tmp/result.json" >/dev/null
+          branch=$(jq -r '.result.production_branch // "main"' "$tmp/result.json")
+          test -n "$branch"
           api workers/scripts/role-studio-gallery/subdomain
           api workers/scripts/role-studio-download/subdomain
           jq -e '.result.enabled == true' "$tmp/result.json" >/dev/null
-          # First deployment: refuse to overwrite an existing unrelated Pages project.
-          api pages/projects POST '{"name":"role-studio-gallery","production_branch":"main"}'
-          jq -e '.result.subdomain=="role-studio-gallery.pages.dev"' "$tmp/result.json" >/dev/null
           mkdir dist-pages
           cp -r public/. dist-pages/
           cp pages/worker.js dist-pages/_worker.js
           cp pages/routes.json dist-pages/_routes.json
           cp pages/wrangler.json .gallery-pages.json
-          npx wrangler pages deploy dist-pages --project-name role-studio-gallery --branch main --config .gallery-pages.json --commit-dirty=true
+          npx wrangler pages deploy dist-pages --project-name role-studio-gallery --branch "$branch" --config .gallery-pages.json --commit-dirty=true
+          # No private read or test upload. Check only the already-public listing schema and authentication refusal.
+          ready=0
           for i in {1..12}; do
-            if curl -fsS --max-time 10 "$pages/api/works" | jq -e '.works|type=="array"' >/dev/null; then break; fi
+            if curl -fsS --max-time 10 "$pages/api/works" -o "$tmp/public.json" &&
+              jq -e '(.works|type=="array") and all(.works[]; (.imageUrl|type=="string") and (.imageUrl|startswith("/api/works/"))) and (.hasMore|type=="boolean")' "$tmp/public.json" >/dev/null; then ready=1; break; fi
             sleep 5
           done
-          curl -fsS --max-time 20 "$pages/" | grep -q 'ROLE STUDIO'
-          curl -fsS --max-time 20 "$pages/api/works" | jq -e '.works | length == 0' >/dev/null
-          lock=$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' "$pages/api/admin/works/nonexistent_test_id")
-          [[ "$lock" == 503 ]]
-          echo "Neutral Pages front and service binding verified. No publication token configured."
-          # Only after the neutral endpoint works, disable gallery's exposed Worker routes.
-          api workers/scripts/role-studio-gallery/subdomain POST '{"enabled":false,"previews_enabled":false}'
-          api workers/scripts/role-studio-gallery/subdomain
-          jq -e '.result.enabled == false and .result.previews_enabled == false' "$tmp/result.json" >/dev/null
+          [[ "$ready" == 1 ]]
+          curl -fsS --max-time 20 "$pages/" -o "$tmp/index.html"
+          grep -q 'ROLE STUDIO' "$tmp/index.html"
+          lock=$(curl -sS --max-time 20 -o "$tmp/lock.json" -w '%{http_code}' "$pages/api/admin/usage")
+          [[ "$lock" == 401 || "$lock" == 503 ]]
+          jq -e '.error|type=="string"' "$tmp/lock.json" >/dev/null
+          absent=$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' "$pages/api/works/not_a_real_gallery_work_0000000000000000/image")
+          [[ "$absent" == 404 ]]
           api workers/scripts/role-studio-download/subdomain
           jq -e '.result.enabled == true' "$tmp/result.json" >/dev/null
-          curl -fsS --max-time 20 "$pages/api/works" | jq -e '.works | length == 0' >/dev/null
-          echo "PASS: neutral Pages URL works, gallery direct and preview routes disabled, APK download Worker unchanged."
+          echo "PASS: existing neutral Pages frontend and API service binding verified, unauthenticated management refused; old routes and APK distribution unchanged."
