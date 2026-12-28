@@ -1,6 +1,7 @@
 import type { GenerationHistoryItem } from '@/types/gallery'
 import type { Studio3History } from './androidStudio3'
 import type { Studio2History } from './androidFixedCharacter'
+import { androidReferencePlan } from './androidReferencePlan'
 import { BODY_FIELDS, LOCAL_BODY_FIELDS, type BodyProfile } from './bodyProfile'
 
 export type BackupSource = 'studio' | 'studio2' | 'studio3'
@@ -65,6 +66,7 @@ export async function studioBackupMetadata(item: GenerationHistoryItem, version:
     kind: 'studio',
     ...(recipe.outfitMode === 'style-only' ? { outfitMode: 'style-only', outfitStyle: { description: recipe.outfitStyle ?? '' } } : {}),
     ...(recipe.poseMode === 'text-only' ? { poseMode: 'text-only', poseDescription: recipe.poseDescription ?? '' } : {}),
+    ...(androidReferencePlan(recipe).backToFront && { poseBackToFront: true }),
     slots: {
       portrait: await ref(recipe.portrait),
       outfit: recipe.costume ? { ...(await ref(recipe.costume)),

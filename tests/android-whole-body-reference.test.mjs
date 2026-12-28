@@ -236,3 +236,49 @@ test('pose text mode and description survive history and backup without claiming
   assert.equal(decoded.history[0].snapshot.recipe.poseDescription,r.poseDescription)
   assert.equal(promptFor(decoded.recipe),prompt)
 })
+
+test('explicit back-to-front option preserves the validated hip and leg prompt only for the selected whole-body source in text mode', () => {
+  const base = {...recipe, portrait:null, costume:null, poseMode:'text-only', poseDescription:'正面全身，自然站立。', extraImages:[whole]}
+  const enabled = {...base, poseBackToFrontReferenceId:whole.id}
+  const oldPrompt = promptFor(base)
+  const request = prepareAndroidStudioRequest(enabled, config, null)
+  assert.equal(androidReferencePlan(enabled).backToFront, true)
+  assert.deepEqual(request.images, [whole.url])
+  assert.deepEqual(request.images, prepareAndroidStudioRequest(base, config, null).images)
+  assert.match(request.prompt, /将图1中的参考人物转换为正面全身视角，不重新设计体型/)
+  assert.match(request.prompt, /保持胯部最大宽度与肩宽的相对比例、腰胯宽度差、大腿相对躯干的粗细及腿部外轮廓/)
+  assert.match(request.prompt, /不自动收胯、瘦腿或修长化。不可见的正面细节自然补全/)
+  assert.match(request.prompt, /正面全身取景优先，其余动作按已确认的姿势描述：\n正面全身，自然站立。/)
+  assert.match(androidReferenceSummary(enabled).join('|'), /背面补正面：保胯宽、腿部体量/)
+  assert.doesNotMatch(oldPrompt, /背面补正面|不重新设计体型/)
+  assert.equal(promptFor({...enabled, poseBackToFrontReferenceId:undefined}), oldPrompt)
+  const imageMode = {...enabled, poseMode:'image'}
+  assert.equal(androidReferencePlan(imageMode).backToFront,false)
+  assert.equal(promptFor(imageMode),promptFor({...imageMode,poseBackToFrontReferenceId:undefined}))
+  const other = {...enabled, wholeBodyReferenceId:'different', extraImages:[{...whole,id:'different'}]}
+  assert.equal(androidReferencePlan(other).backToFront,false)
+  assert.equal(promptFor(other),promptFor({...other,poseBackToFrontReferenceId:undefined}))
+  const noWhole = {...enabled, wholeBodyReferenceId:undefined, portrait:refs.portrait}
+  assert.equal(androidReferencePlan(noWhole).backToFront,false)
+  assert.doesNotMatch(promptFor(noWhole), /背面补正面/)
+  assert.throws(()=>prepareAndroidStudioRequest({...enabled,poseDescription:' '}, config, null), /请先填写或采用姿势描述/)
+})
+
+test('back-to-front source confirmation survives history and offline backup; legacy snapshots remain off', async () => {
+  const r = {...recipe,poseMode:'text-only',poseDescription:'正面全身站立。',poseBackToFrontReferenceId:whole.id}
+  const prompt = promptFor(r)
+  const snapshot = await snapshotGeneration(r,config,prompt,null)
+  const row = {provider:'gpt',prompt,id:'back-front',createdAt:1,model:'gpt-image-1',imageUrl:img('result'),recipeSummary:'fixture',snapshot}
+  const b = {recipe:r,history:[row],customPrompt:null,poseDepthMode:false,preferences:androidBackupPreferences(config)}
+  const decoded = parseAndroidBackup(new TextDecoder().decode(serializeAndroidBackup(b)))
+  assert.equal(decoded.recipe.poseBackToFrontReferenceId,whole.id)
+  const restored = prepareHistoryRestore(decoded.history[0])
+  assert.equal(restored.kind,'full')
+  assert.equal(restored.snapshot.recipe.poseBackToFrontReferenceId,whole.id)
+  assert.equal(promptFor(restored.snapshot.recipe),prompt)
+  const {poseBackToFrontReferenceId: _removed, ...oldRecipe} = r
+  const legacy = {...b, recipe:oldRecipe, history:[{...row,snapshot:{...snapshot, recipe:oldRecipe}}]}
+  const old = parseAndroidBackup(new TextDecoder().decode(serializeAndroidBackup(legacy)))
+  assert.equal(androidReferencePlan(old.recipe).backToFront,false)
+  assert.equal(androidReferencePlan(prepareHistoryRestore(old.history[0]).snapshot.recipe).backToFront,false)
+})

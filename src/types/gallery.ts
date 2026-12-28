@@ -92,6 +92,8 @@ export interface RecipeState {
   outfitMode?: 'image' | 'style-only'
   poseMode?: 'image' | 'text-only'
   poseDescription?: string
+  /** Android: explicitly confirmed back-view whole-body source for a front-view completion. */
+  poseBackToFrontReferenceId?: string
   outfitStyle?: string
   pose: PoseItem | null
   workflowImages?: Record<string, ExtraReferenceImage>

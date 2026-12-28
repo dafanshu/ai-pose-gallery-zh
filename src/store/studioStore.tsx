@@ -113,6 +113,7 @@ interface StudioContextValue {
   setOutfitStyle: (text: string) => void
   setPoseMode: (mode: NonNullable<RecipeState['poseMode']>) => void
   setPoseDescription: (text: string) => void
+  setPoseBackToFront: (enabled: boolean) => void
   setCostume: (item: CostumeItem | null) => void
   setPose: (item: PoseItem | null) => void
   togglePortrait: (item: PortraitItem) => void
@@ -164,6 +165,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         outfitStyle: typeof parsed.outfitStyle === 'string' ? parsed.outfitStyle.slice(0, 1000) : undefined,
         poseMode: parsed.poseMode === 'text-only' ? 'text-only' : undefined,
         poseDescription: typeof parsed.poseDescription === 'string' ? parsed.poseDescription.slice(0, 1000) : undefined,
+        poseBackToFrontReferenceId: typeof parsed.poseBackToFrontReferenceId === 'string' ? parsed.poseBackToFrontReferenceId : undefined,
         pose: parsed.pose ?? null,
         extraImages: Array.isArray(parsed.extraImages) ? parsed.extraImages : [],
       }
@@ -376,6 +378,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
           outfitStyle: typeof savedRecipe.outfitStyle === 'string' ? savedRecipe.outfitStyle.slice(0, 1000) : undefined,
           poseMode: savedRecipe.poseMode === 'text-only' ? 'text-only' : undefined,
           poseDescription: typeof savedRecipe.poseDescription === 'string' ? savedRecipe.poseDescription.slice(0, 1000) : undefined,
+          poseBackToFrontReferenceId: typeof savedRecipe.poseBackToFrontReferenceId === 'string' ? savedRecipe.poseBackToFrontReferenceId : undefined,
           pose: savedRecipe.pose ?? null,
           workflowImages: savedRecipe.workflowImages ?? {},
           workflowImagesIdentity: savedRecipe.workflowImagesIdentity,
@@ -505,6 +508,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const setCostume = (costume: CostumeItem | null) => setRecipe(r => ({ ...r, costume, outfitStyle: undefined }))
   const setPoseMode = (poseMode: NonNullable<RecipeState['poseMode']>) => setRecipe(r => ({ ...r, poseMode }))
   const setPoseDescription = (poseDescription: string) => setRecipe(r => ({ ...r, poseDescription: poseDescription.slice(0, 1000) }))
+  const setPoseBackToFront = (enabled: boolean) => setRecipe(r => ({
+    ...r,
+    poseBackToFrontReferenceId: enabled && r.poseMode === 'text-only'
+      && r.extraImages?.some(image => image.id === r.wholeBodyReferenceId)
+      ? r.wholeBodyReferenceId : undefined,
+  }))
   const setPose = (pose: PoseItem | null) => setRecipe(r => ({ ...r, pose, poseDescription: undefined }))
 
   const setPoseDepthMode = (val: boolean) => {
@@ -547,7 +556,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setRecipe((r) => ({
       ...r,
       extraImages: [...(r.extraImages || []), newImg],
-      ...(asWholeBody ? { wholeBodyReferenceId: newImg.id } : {}),
+      ...(asWholeBody ? { wholeBodyReferenceId: newImg.id, poseBackToFrontReferenceId: undefined } : {}),
     }))
     toast.success('已添加附加参考图')
   }
@@ -556,7 +565,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setRecipe((r) => ({
       ...r,
       extraImages: (r.extraImages || []).filter((x) => x.id !== id),
-      ...(r.wholeBodyReferenceId === id && { wholeBodyReferenceId: undefined }),
+      ...(r.wholeBodyReferenceId === id && { wholeBodyReferenceId: undefined, poseBackToFrontReferenceId: undefined }),
     }))
   }
 
@@ -577,7 +586,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   const setWholeBodyReference = (id?: string) => {
     setRecipe(current => id === undefined || current.extraImages?.some(image => image.id === id)
-      ? { ...current, wholeBodyReferenceId: id } : current)
+      ? { ...current, wholeBodyReferenceId: id, ...(id !== current.wholeBodyReferenceId && { poseBackToFrontReferenceId: undefined }) } : current)
   }
 
   const updateExtraPoseSource = (id: string, selected: boolean) => {
@@ -1002,6 +1011,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
         setOutfitStyle,
         setPoseMode,
         setPoseDescription,
+        setPoseBackToFront,
         setPose,
         togglePortrait,
         toggleCostume,

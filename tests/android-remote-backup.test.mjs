@@ -32,6 +32,19 @@ test('ordinary backup is allowlisted, keeps snapshot and uses actual native requ
   assert.doesNotMatch(JSON.stringify(data), /secret|hidden|file:|data:image|provider.invalid|cropUrl|baseUrl/)
 })
 
+test('ordinary remote metadata records back-to-front only for the confirmed shape source and text pose', async () => {
+  const recipe = { portrait: null, costume: null, pose: null, poseMode: 'text-only', poseDescription: '正面全身',
+    wholeBodyReferenceId: 'back', poseBackToFrontReferenceId: 'back', extraImages: [{ id: 'back', url: 'file:///private/back' }] }
+  const row = { ...item, provider:'gpt', model:'gpt-image-2', snapshot: { recipe, settings: { gptParams: { size: 'auto', quality: 'high' } } } }
+  const metadata = await studioBackupMetadata(row, 1128)
+  assert.equal(metadata.form.poseBackToFront, true)
+  assert.doesNotMatch(JSON.stringify(metadata), /file:\/\/|poseBackToFrontReferenceId/)
+  const stale = await studioBackupMetadata({...row,snapshot:{...row.snapshot,recipe:{...recipe,poseBackToFrontReferenceId:'other'}}},1128)
+  assert.equal(stale.form.poseBackToFront, undefined)
+  const imageMode = await studioBackupMetadata({...row,snapshot:{...row.snapshot,recipe:{...recipe,poseMode:'image'}}},1128)
+  assert.equal(imageMode.form.poseBackToFront, undefined)
+})
+
 test('fixed-character backup keeps selected slots apart from actual ordered images', async () => {
   const master = { id: 'master-id', bytes: 42 }
   const pose = { id: 'pose-id', bytes: 42 }

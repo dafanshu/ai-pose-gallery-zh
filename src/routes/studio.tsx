@@ -158,6 +158,7 @@ function StudioPage() {
     setOutfitStyle,
     setPoseMode,
     setPoseDescription,
+    setPoseBackToFront,
     setPose,
     toggleRecipePoseDepth,
     addExtraImage,
@@ -922,7 +923,10 @@ function StudioPage() {
                 </label>
                 {poseTextOnly && <AndroidPoseText key={`pose:${restoreVersion}:${recipe.pose?.id ?? ''}:${Boolean(recipe.pose?.useDepth)}`}
                   source={isAndroidLocalImage(poseSource) ? poseSource : ''} value={recipe.poseDescription ?? ''} disabled={isGenerating}
-                  onChange={setPoseDescription} />}
+                  onChange={setPoseDescription}
+                  hasWholeBody={Boolean(referencePlan?.wholeBody)}
+                  backToFront={Boolean(referencePlan?.wholeBody && recipe.poseBackToFrontReferenceId === referencePlan.wholeBody.item.id)}
+                  onBackToFront={setPoseBackToFront} />}
               </div>}
               onPoseView={selectedPoseGroup ? () => {
                 setAndroidPoseFocus(selectedPoseGroup)
@@ -2424,7 +2428,7 @@ function AndroidPromptInput({ draft, fallback, recipe, stylePreset, disabled }: 
   const supplementalOnly = (stylePreset === 'clean_cel_anime' && plan.imageCount > 0) || plan.useBodyForm || Boolean(recipe.wholeBodyReferenceId || recipe.pose) || hasExtras || plan.outfitText !== null || plan.poseText !== null
   const applied = androidReferenceSummary(recipe, plan)
   return <>
-    {supplementalOnly && <p className="text-xs text-muted-foreground">这里编辑补充创作要求。下方是按当前表单重新组装的完整提示词。已选姿势时，动作、镜头和构图以姿势槽为准。{plan.wholeBody ? '可确认的形体以整图体型基准为准；全身取景所需的缺失部位按自然比例补足。' : plan.useBodyForm && '身材以基础形体和明确勾选的附图局部覆盖为准。'}</p>}
+    {supplementalOnly && <p className="text-xs text-muted-foreground">这里编辑补充创作要求。下方是按当前表单重新组装的完整提示词。已选姿势时，动作、镜头和构图以姿势槽为准。{plan.backToFront && '背面补正面已启用，固定正面全身取景。'}{plan.wholeBody ? '可确认的形体以整图体型基准为准；全身取景所需的缺失部位按自然比例补足。' : plan.useBodyForm && '身材以基础形体和明确勾选的附图局部覆盖为准。'}</p>}
     <AndroidFaceTemplates key={face?.join(',') ?? 'none'} applied={face} portraitSelected={plan.portrait !== null}
       needsReference={plan.imageCount === 0} disabled={disabled} onApply={next => draft.set(writeFaceTemplateDraft(readFaceTemplateDraft(draft.read()).text, next))} />
     <Textarea

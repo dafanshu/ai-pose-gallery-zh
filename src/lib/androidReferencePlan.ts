@@ -77,7 +77,8 @@ export function androidReferencePlan(recipe: RecipeState) {
   const extraPose = sent.find(entry => entry.poseAuthorized)
   const pose = mainPose !== null ? { index: mainPose, kind: 'main' as const }
     : extraPose ? { index: extraPose.index, kind: 'extra' as const } : null
-  return { sent, sources, pose, portrait, costume, outfitText, poseText, wholeBody, missingWholeBody, useBodyForm, imageCount: first - 1 + sent.length }
+  const backToFront = Boolean(poseText && wholeBody && recipe.poseBackToFrontReferenceId === wholeBody.item.id)
+  return { sent, sources, pose, portrait, costume, outfitText, poseText, backToFront, wholeBody, missingWholeBody, useBodyForm, imageCount: first - 1 + sent.length }
 }
 
 /** Uses the same slot order and filtered extras as the actual request. */
@@ -87,6 +88,7 @@ export function androidReferenceSummary(recipe: RecipeState, plan = androidRefer
   if (portrait !== null) rows.push(`身份：图${portrait}`)
   if (pose) rows.push(`动作、镜头与景别：图${pose.index}`)
   if (plan.poseText !== null) rows.push(plan.poseText ? '动作、镜头与景别：只发文字，不发送姿势槽图片' : '姿势：请先填写或采用姿势描述')
+  if (plan.backToFront) rows.push('背面补正面：保胯宽、腿部体量（正面全身）')
   if (costume !== null) rows.push(`服饰：图${costume}`)
   if (plan.outfitText !== null) rows.push(plan.outfitText ? '服饰：只发文字，不发送服饰槽图片' : '服饰：请先填写或采用款式描述')
   if (plan.wholeBody) rows.push(`整图保体型：图${plan.wholeBody.index}（用整图，停用形体表单与局部覆盖）`)
