@@ -26,7 +26,7 @@
 - SDK 与签名：[Android 壳工程](../mobile/android/README.md)、[个人签名](ANDROID-PERSONAL-SIGNING.md)。实际构建/发布权威入口是 [Android CI](../.github/workflows/android-preview.yml)、[更新说明](ANDROID-UPDATES.md)；早期“仅预览、无 Release”的说明不适用于已签名自动发布的分支。
 - 原始 Web/ComfyUI 项目和 [Harness](../harness/README.md) 继续独立存在；除本次需求必要，不联动改其应用、数据或部署。
 - `gallery/` 是独立作品展接口及展示前端，与 APK 下载 Worker 无关。其 [部署脚本](../.github/workflows/gallery-pages-deploy.yml) 需先检查当前 Pages 项目和现有 APP 地址，不能盲目重复创建或关闭旧地址。
-- 工程知识更新见 [KNOWLEDGE.md](KNOWLEDGE.md)，版本状态及实际验收见 [STATUS.md](STATUS.md)。素材来源/授权、模型实验及数据隐私/费用的证据分别保持其边界，不用一个来源证明另一项。
+- 工程知识更新见 [KNOWLEDGE.md](KNOWLEDGE.md)，版本状态及实际验收见 [STATUS.md](STATUS.md)。未实施的已确认设计与回归边界见 [人物资产管理独立化设计](ROLE-STUDIO-ASSET-MANAGEMENT-DESIGN.md)，不将其视为当前源码功能。素材来源/授权、模型实验及数据隐私/费用的证据分别保持其边界，不用一个来源证明另一项。
 
 ## 近期工作优先级
 
