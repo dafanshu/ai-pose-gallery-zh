@@ -11,7 +11,37 @@ import org.json.JSONObject;
 
 /** Separate publishing destination. No image-generation key, redirect, or plaintext persistence. */
 final class GalleryPublisher {
-    static final String ORIGIN = "https://role-studio-gallery.1091246874.workers.dev";
+    static final String ORIGIN = "https://role-studio-gallery.pages.dev";
+    // SHA-256 of the one previously shipped gallery origin. Do not embed or request the old public hostname.
+    private static final String LEGACY_ORIGIN_SHA256 = "0e646619845cdcd5a1ad738d87a9bf385f0b44bd62d22cbda5bba0c56d3e2aaa";
+    static boolean isLegacyOrigin(String origin) {
+        if (origin == null) return false;
+        try {
+            byte[] hash = java.security.MessageDigest.getInstance("SHA-256").digest(origin.getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(64);
+            for (byte b : hash) hex.append(Character.forDigit((b & 0xff) >>> 4, 16)).append(Character.forDigit(b & 0xf, 16));
+            return LEGACY_ORIGIN_SHA256.equals(hex.toString());
+        } catch (java.security.NoSuchAlgorithmException impossible) { return false; }
+    }
+    static boolean validStoredCredential(String origin, String token) {
+        return validToken(token) && (ORIGIN.equals(origin) || isLegacyOrigin(origin));
+    }
+    interface CredentialVerifier { void verify(String token) throws Exception; }
+    interface CredentialSaver { void save(String token, String origin) throws Exception; }
+    /** Only recognize the single previously shipped binding, verify through the new HTTPS route, then save. */
+    static String resolveCredential(String origin,String token,CredentialVerifier verifier,CredentialSaver saver) throws Exception {
+        if (!validStoredCredential(origin,token)) throw new Failure(401,"请先配置作品展专用发布凭证。");
+        if (!ORIGIN.equals(origin)) {
+            verifier.verify(token);
+            saver.save(token,ORIGIN);
+        }
+        return token;
+    }
+    static void verifyUsage(String token) throws Exception {
+        var result=usage(token);
+        if (!result.has("maxItems") || !result.has("reservedBytes") || !result.has("maxBytes") || !result.has("writeToday"))
+            throw new IOException("Invalid gallery usage response");
+    }
     static final int MAX_IMAGE = 2 * 1024 * 1024;
     static final Set<String> CATEGORIES = Set.of("人物","穿搭","角色设定","场景","其他");
     static boolean validToken(String value) { return value != null && value.matches("[A-Za-z0-9_-]{43,128}"); }
@@ -38,7 +68,7 @@ final class GalleryPublisher {
     private static JSONObject call(String token,String path,String method,byte[] body,String type) throws Exception {
         if(!validToken(token))throw new Failure(401,"请先设置作品展专用发布凭证。");
         var url=new URL(ORIGIN+path);
-        if(!url.getProtocol().equals("https")||!url.getHost().equals("role-studio-gallery.1091246874.workers.dev")) throw new IOException("Invalid destination");
+        if(!url.getProtocol().equals("https")||!url.getHost().equals("role-studio-gallery.pages.dev")) throw new IOException("Invalid destination");
         HttpURLConnection connection=(HttpURLConnection)url.openConnection();
         connection.setConnectTimeout(15000);connection.setReadTimeout(30000);connection.setInstanceFollowRedirects(false);
         connection.setRequestMethod(method); connection.setRequestProperty("Authorization","Bearer "+token);
@@ -75,8 +105,8 @@ final class GalleryPublisher {
     static void part(ByteArrayOutputStream out,String boundary,String name,String value) throws IOException {
         out.write(("--"+boundary+"\r\nContent-Disposition: form-data; name=\""+name+"\"\r\n\r\n"+value+"\r\n").getBytes(StandardCharsets.UTF_8));
     }
-    static JSONObject publish(String token,String id,String title,String category,String image,boolean consent,boolean temporaryConsent) throws Exception {
-        if(!consent||!temporaryConsent)throw new IllegalArgumentException("请确认公开发布、图像授权及临时网址风险。");
+    static JSONObject publish(String token,String id,String title,String category,String image,boolean consent) throws Exception {
+        if(!consent)throw new IllegalArgumentException("请确认公开发布及图像授权。");
         validateTitleCategory(title,category);String path=workPath(id);
         var encoded=StudioImages.reference(image);
         if(!"image/jpeg".equals(encoded.mime)||encoded.bytes.length>MAX_IMAGE)throw new IllegalArgumentException("展示图须为不超过2 MiB的JPEG。");

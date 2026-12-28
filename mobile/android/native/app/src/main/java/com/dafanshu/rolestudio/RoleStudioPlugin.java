@@ -632,17 +632,18 @@ public final class RoleStudioPlugin extends Plugin {
     private static final ExecutorService GALLERY_IO = Executors.newSingleThreadExecutor();
     private StudioKeyVault galleryVault() { return new StudioKeyVault(getContext().getApplicationContext(), null, true); }
     private String galleryToken() throws Exception {
-        var stored = galleryVault().resolve();
-        if (stored == null || !GalleryPublisher.ORIGIN.equals(stored.workspaceId) || !GalleryPublisher.validToken(stored.key))
-            throw new GalleryPublisher.Failure(401, "请先配置作品展专用发布凭证。");
-        return stored.key;
+        var vault=galleryVault();
+        var stored=vault.resolve();
+        if (stored == null) throw new GalleryPublisher.Failure(401, "请先配置作品展专用发布凭证。");
+        return GalleryPublisher.resolveCredential(stored.workspaceId,stored.key,GalleryPublisher::verifyUsage,vault::save);
     }
 
     @PluginMethod public void galleryStatus(PluginCall call) {
         GALLERY_IO.execute(() -> {
             try {
                 var stored=galleryVault().resolve();
-                call.resolve(new JSObject().put("configured", stored != null && GalleryPublisher.ORIGIN.equals(stored.workspaceId) && GalleryPublisher.validToken(stored.key)));
+                boolean configured=stored != null && GalleryPublisher.validStoredCredential(stored.workspaceId,stored.key);
+                call.resolve(new JSObject().put("configured",configured).put("migrationPending",configured && GalleryPublisher.isLegacyOrigin(stored.workspaceId)));
             } catch(Exception failure) { call.reject("无法读取本机作品展配置。", "GALLERY_STORAGE"); }
         });
     }
@@ -653,7 +654,7 @@ public final class RoleStudioPlugin extends Plugin {
         GALLERY_IO.execute(() -> {
             try {
                 if(!GalleryPublisher.validToken(token))throw new IllegalArgumentException("发布凭证需要43到128个字母、数字、下划线或连字符。");
-                GalleryPublisher.usage(token); // Verify against the fixed temporary Worker hostname before replacing the local credential.
+                GalleryPublisher.verifyUsage(token); // Verify the fixed neutral Pages endpoint before replacing the local credential.
                 galleryVault().save(token,GalleryPublisher.ORIGIN);
                 call.resolve(new JSObject().put("configured",true));
             } catch(GalleryPublisher.Failure failure){call.reject(failure.getMessage(),"GALLERY_"+failure.status);}
@@ -682,7 +683,6 @@ public final class RoleStudioPlugin extends Plugin {
         final String image=call.getString("image","");
         call.getData().remove("image");
         final boolean consent=Boolean.TRUE.equals(call.getBoolean("consent",false));
-        final boolean temporaryConsent=Boolean.TRUE.equals(call.getBoolean("temporaryConsent",false));
         final int page=call.getInt("page",1);
         GALLERY_IO.execute(() -> {
             try {
@@ -691,7 +691,7 @@ public final class RoleStudioPlugin extends Plugin {
                     case "usage" -> GalleryPublisher.usage(token);
                     case "list" -> GalleryPublisher.list(token,page);
                     case "get" -> GalleryPublisher.get(token,id);
-                    case "publish" -> GalleryPublisher.publish(token,id,title,category,image,consent,temporaryConsent);
+                    case "publish" -> GalleryPublisher.publish(token,id,title,category,image,consent);
                     case "edit" -> GalleryPublisher.edit(token,id,title,category);
                     case "withdraw" -> { if(!consent)throw new IllegalArgumentException("请确认公开作品撤下。"); yield GalleryPublisher.withdraw(token,id); }
                     default -> throw new IllegalArgumentException("不支持的作品展操作。");

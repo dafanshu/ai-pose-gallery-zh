@@ -26,7 +26,7 @@ npm test
 配额：最多 1000 项进行中或发布作品，累计预留大小（含已撤下作品）不超过 1 GiB，UTC 日最多 50 个新 ID；非账户级账单上限。上线前应核对账号共享其他 Worker、R2 和 D1 用量。
 
 ## Android 发布链路及费用限制
-中性 Pages 域名暂缓；现阶段 Android 仅使用已创建的临时 Worker 进行发布链路验证，公开链接包含账户子域名标识，APP 必须另行明确提示并确认，不自动发布任何作品。后续再迁移到中性 Pages 域名。发布凭证由用户自行生成并保存为后台 Worker 的 PUBLISH_TOKEN Secret，手机配置只使用这一专用随机 Token；Cloudflare 部署 Token、生成 API Key 均不用于发布。手机仅手动确认发布的 JPEG 展示副本、标题与分类发送到云端；不传提示词或原始参考图。展示图限制 1 MiB，添加明确 AI 生成标识。原图、已有隐式标识保留在本机；展示版压缩不能保证原有元数据完整。
+Android 新版切换至中性 Pages 域名 https://role-studio-gallery.pages.dev，Pages 通过内部 GALLERY 服务绑定访问原 Worker。首次使用旧版已经保存的发布凭证时，仅接受已知旧绑定并先在新 HTTPS 地址验证额度接口，成功后原子更新本机绑定；失败保留原凭证。仅允许明确确认公开的作品发布。旧公网及预览地址在新链路和 APK 验收后关闭，旧版 APP 须覆盖升级。发布凭证由用户自行生成并保存为后台 Worker 的 PUBLISH_TOKEN Secret，手机配置只使用这一专用随机 Token；Cloudflare 部署 Token、生成 API Key 均不用于发布。手机仅手动确认发布的 JPEG 展示副本、标题与分类发送到云端；不传提示词或原始参考图。展示图限制 1 MiB，添加明确 AI 生成标识。原图、已有隐式标识保留在本机；展示版压缩不能保证原有元数据完整。
 
 后台附加管理接口：GET /api/admin/usage、GET /api/admin/works?page=1；POST /api/admin/works/{id} 与 PATCH 等价，仅修改元数据（适配 Android 原生 HTTP）。删除本地和撤下云端是独立操作，可在成果 → 作品展管理中直接撤下已不存在于本机的作品。
 

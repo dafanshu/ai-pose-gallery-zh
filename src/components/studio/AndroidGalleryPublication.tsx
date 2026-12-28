@@ -32,21 +32,22 @@ function Usage({usage}:{usage:GalleryUsage}) {
 
 export function GallerySettingsPanel() {
   const [configured,setConfigured]=useState<boolean>()
+  const [migrationPending,setMigrationPending]=useState(false)
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
   const [usage,setUsage]=useState<GalleryUsage>()
   const input=useRef<HTMLInputElement>(null)
   const locked=useRef(false)
-  useEffect(()=>{let live=true;const field=input.current;void androidStudio.galleryStatus().then(s=>{if(live)setConfigured(s.configured)},()=>{if(live)setError('无法读取本机配置。')});return()=>{live=false;if(field)field.value=''}},[])
+  useEffect(()=>{let live=true;const field=input.current;void androidStudio.galleryStatus().then(s=>{if(live){setConfigured(s.configured);setMigrationPending(!!s.migrationPending)}},()=>{if(live)setError('无法读取本机配置。')});return()=>{live=false;if(field)field.value=''}},[])
   async function run(action:()=>Promise<void>) {
     if(locked.current)return;locked.current=true;setBusy(true);setError('')
     try{await action()}catch(e){setError(message(e))}finally{setBusy(false);locked.current=false}
   }
   return <div className="space-y-3">
     <p className="text-sm font-medium break-all">{GALLERY_ORIGIN}</p>
-    <p className="rounded-lg border border-amber-500/60 p-2 text-xs text-muted-foreground">当前为临时 Worker 地址，含账号个人标识。中性 Pages 域名暂缓，仅建议自行测试，不要对外转发临时网址。</p>
+    <p className="text-xs text-muted-foreground">公开作品展使用独立 Pages 域名；发布和管理通过同一地址访问原作品展服务。</p>
     <p className="text-xs text-muted-foreground">作品展使用独立发布凭证（不是生图 API Key 或 Cloudflare 部署 Token）。先在后台 Worker 的 Variables and Secrets 中设置 PUBLISH_TOKEN，再在这里输入同一值。仅存储于本机 Android 安全存储。</p>
-    <p role="status" className="text-sm">{configured===undefined?'读取配置中…':configured?'已配置专用发布凭证':'尚未配置发布凭证'}</p>
+    <p role="status" className="text-sm">{configured===undefined?'读取配置中…':configured?(migrationPending?'已保存专用发布凭证，首次连接时将验证迁移':'已配置专用发布凭证'):'尚未配置发布凭证'}</p>
     <div className="flex gap-2">
       <AndroidCredentialInput ref={input} aria-label="作品展发布凭证" placeholder="输入或粘贴专用发布凭证" maxLength={1024} disabled={busy} />
       <Button variant="outline" type="button" className="min-h-11 shrink-0" disabled={busy} onClick={()=>run(async()=>{
@@ -67,10 +68,10 @@ export function GallerySettingsPanel() {
       })}>复制输入值</Button>
       <Button type="button" disabled={busy} onClick={()=>run(async()=>{
         const token=input.current?.value.trim()||'';if(!token)throw new Error('请先输入发布凭证。')
-        const s=await androidStudio.galleryConfigure({token});if(input.current)input.current.value='';setConfigured(s.configured);setUsage(await galleryUsage());toast.success('连接验证和凭证保存成功')
+        const s=await androidStudio.galleryConfigure({token});if(input.current)input.current.value='';setConfigured(s.configured);setMigrationPending(false);setUsage(await galleryUsage());toast.success('连接验证和凭证保存成功')
       })}>验证并保存</Button>
-      {configured&&<Button type="button" variant="outline" disabled={busy} onClick={()=>run(async()=>{setUsage(await galleryUsage());toast.success('已读取作品展额度')})}>检测连接与额度</Button>}
-      {configured&&<Button type="button" variant="outline" disabled={busy} onClick={()=>run(async()=>{await androidStudio.galleryClear();setConfigured(false);setUsage(undefined);if(input.current)input.current.value='';toast.success('已清除本机凭证，网站已发布作品不受影响')})}>清除本机凭证</Button>}
+      {configured&&<Button type="button" variant="outline" disabled={busy} onClick={()=>run(async()=>{setUsage(await galleryUsage());setMigrationPending(false);toast.success('已读取作品展额度')})}>检测连接与额度</Button>}
+      {configured&&<Button type="button" variant="outline" disabled={busy} onClick={()=>run(async()=>{await androidStudio.galleryClear();setConfigured(false);setMigrationPending(false);setUsage(undefined);if(input.current)input.current.value='';toast.success('已清除本机凭证，网站已发布作品不受影响')})}>清除本机凭证</Button>}
       <Button type="button" variant="ghost" onClick={()=>void androidStudio.galleryOpen().catch(e=>toast.error(message(e)))}>打开公开作品展</Button>
     </div>
     {error&&<p role="alert" className="text-sm text-destructive">{error}</p>}
@@ -85,7 +86,6 @@ export function GalleryPublishDialog({rowKey,loadOriginal,onClose,onChanged}:{ro
   const [title,setTitle]=useState('')
   const [cat,setCat]=useState<GalleryCategory>('人物')
   const [consent,setConsent]=useState(false)
-  const [temporaryConsent,setTemporaryConsent]=useState(false)
   const [configured,setConfigured]=useState<boolean>()
   const [error,setError]=useState('')
   const [loading,setLoading]=useState(true)
@@ -123,13 +123,13 @@ export function GalleryPublishDialog({rowKey,loadOriginal,onClose,onChanged}:{ro
   },[rowKey,loadOriginal,check])
   const retry=()=>{setLoading(true);setError('');setCheck(x=>x+1)}
   async function publish() {
-    if(lock.current||!display||!configured||!consent||!temporaryConsent||!validGalleryTitle(title))return
+    if(lock.current||!display||!configured||!consent||!validGalleryTitle(title))return
     lock.current=true;setBusy(true);setError('')
     try{
       const id=work?.status==='withdrawn'||!storedId?newPublicationId():storedId
       // Persist the identity before network transmission so an uncertain response may be checked safely.
       await savePublication(rowKey,id,'pending');setStoredId(id)
-      const result=await galleryRequest<GalleryWork>({operation:'publish',id,title:title.trim(),category:cat,image:display.url,consent:true,temporaryConsent:true})
+      const result=await galleryRequest<GalleryWork>({operation:'publish',id,title:title.trim(),category:cat,image:display.url,consent:true})
       await savePublication(rowKey,id,result.status);setWork(result);onChanged();toast.success('作品已公开发布')
     }catch(e){setError(message(e));onChanged()}
     finally{setBusy(false);lock.current=false}
@@ -149,12 +149,11 @@ export function GalleryPublishDialog({rowKey,loadOriginal,onClose,onChanged}:{ro
         <label className="grid gap-1 text-sm">公开标题<Input aria-label="公开标题" maxLength={80} value={title} onChange={e=>setTitle(e.target.value)} placeholder="手动填写，不会自动使用提示词" disabled={busy}/></label>
         <Category value={cat} onChange={setCat} disabled={busy}/>
         <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1 size-4 shrink-0" checked={consent} onChange={e=>setConsent(e.target.checked)} disabled={busy}/>我确认作品适合公开展示、拥有相关授权，并接受公开后可能被他人保存。</label>
-        <label className="flex items-start gap-2 text-sm text-amber-700 dark:text-amber-400"><input type="checkbox" className="mt-1 size-4 shrink-0" checked={temporaryConsent} onChange={e=>setTemporaryConsent(e.target.checked)} disabled={busy}/>我知悉临时网址含个人标识，作品发布后仍可被访问；本次仅用于验证。</label>
         </>}
       </div>
       <div className="grid shrink-0 grid-cols-2 gap-2 border-t bg-background pt-2">
       <Button type="button" variant="outline" disabled={busy} onClick={onClose}>关闭</Button>
-      {!published&&display&&<Button type="button" disabled={loading||busy||!!error||!consent||!temporaryConsent||!validGalleryTitle(title)} onClick={()=>void publish()}>{busy?'发布中…':'确认公开发布'}</Button>}
+      {!published&&display&&<Button type="button" disabled={loading||busy||!!error||!consent||!validGalleryTitle(title)} onClick={()=>void publish()}>{busy?'发布中…':'确认公开发布'}</Button>}
       </div>
     </DialogContent>
   </Dialog>

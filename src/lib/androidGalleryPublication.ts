@@ -3,7 +3,7 @@ import { idbRead, idbWrite, idbListPrefix } from './idbStorage'
 import { storageKey } from './runtime'
 import { isAndroidLocalImage } from './androidReferenceFavorites'
 
-export const GALLERY_ORIGIN = 'https://role-studio-gallery.1091246874.workers.dev'
+export const GALLERY_ORIGIN = 'https://role-studio-gallery.pages.dev'
 export const GALLERY_CATEGORIES = ['人物', '穿搭', '角色设定', '场景', '其他'] as const
 export type GalleryCategory = typeof GALLERY_CATEGORIES[number]
 export type GalleryState = 'pending' | 'published' | 'withdrawn'
@@ -13,7 +13,7 @@ export type GalleryRequest =
   | { operation: 'usage' }
   | { operation: 'list'; page: number }
   | { operation: 'get'; id: string }
-  | { operation: 'publish'; id: string; title: string; category: GalleryCategory; image: string; consent: true; temporaryConsent: true }
+  | { operation: 'publish'; id: string; title: string; category: GalleryCategory; image: string; consent: true }
   | { operation: 'edit'; id: string; title: string; category: GalleryCategory }
   | { operation: 'withdraw'; id: string; consent: true }
 export type GalleryReply = { ok: true; data: unknown } | { ok: false; status: number; message: string }

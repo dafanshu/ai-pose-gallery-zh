@@ -69,7 +69,7 @@ export type RemoteBackupRequest = { binding: string } & (
 )
 type BackupReply = { ok: true; data?: unknown } | { ok: false; code: string; message: string; retryAt?: number }
 interface RoleStudioBridge extends AndroidGalleryBridge, AndroidBackupBridge, GalleryZipBridge, FrameAtlasBridge {
-  galleryStatus(): Promise<{ configured: boolean }>
+  galleryStatus(): Promise<{ configured: boolean; migrationPending?: boolean }>
   galleryConfigure(input: { token: string }): Promise<{ configured: boolean }>
   galleryClear(): Promise<{ configured: boolean }>
   galleryOpen(): Promise<void>
