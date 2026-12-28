@@ -36,7 +36,7 @@ jobs:
           base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
           pages="https://role-studio-gallery.pages.dev"
           tmp=$(mktemp -d)
-          trap 'rm -rf -- "$tmp" .gallery-pages.json dist-pages' EXIT
+          trap 'rm -rf -- "$tmp"' EXIT
           api() {
             local path="$1" method="${2:-GET}" data="${3:-}"
             local args=()
@@ -57,12 +57,15 @@ jobs:
           api workers/scripts/role-studio-gallery/subdomain
           api workers/scripts/role-studio-download/subdomain
           jq -e '.result.enabled == true' "$tmp/result.json" >/dev/null
-          mkdir dist-pages
-          cp -r public/. dist-pages/
-          cp pages/worker.js dist-pages/_worker.js
-          cp pages/routes.json dist-pages/_routes.json
-          cp pages/wrangler.json .gallery-pages.json
-          npx wrangler pages deploy dist-pages --project-name role-studio-gallery --branch "$branch" --config .gallery-pages.json --commit-dirty=true
+          # Pages rejects --config custom paths. Its isolated project root uses the default wrangler.json.
+          wrangler="$PWD/node_modules/.bin/wrangler"
+          project="$tmp/pages-project"
+          mkdir -p "$project/dist-pages"
+          cp -r public/. "$project/dist-pages/"
+          cp pages/worker.js "$project/dist-pages/_worker.js"
+          cp pages/routes.json "$project/dist-pages/_routes.json"
+          cp pages/wrangler.json "$project/wrangler.json"
+          (cd "$project" && "$wrangler" pages deploy dist-pages --project-name role-studio-gallery --branch "$branch" --commit-hash "$GITHUB_SHA" --commit-dirty=true)
           # No private read or test upload. Check only the already-public listing schema and authentication refusal.
           ready=0
           for i in {1..12}; do
