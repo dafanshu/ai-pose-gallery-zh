@@ -36,7 +36,7 @@
 - 约束：作品展采用选择性公开，只有确认发布的压缩展示图、标题、分类等必要信息；保留 AI 标识及一键撤下，撤下不删除本机原图。禁止上传提示词、原始参考、历史及 API Key；不公开用户私人素材作为测试。不要未经授权公开第三方图库原图。
 - 约束：现阶段不升级付费套餐，不承诺账户绝对免费。私有 R2 与 D1、应用级保守额度限制；达到限制即停止，跨项目用量和外部账号操作存在额外账单风险。详见 [作品展接口与额度](../gallery/README.md)。
 - 已验证：1125 临时 Worker 真实合成测试图发布/重复/读取/修改/撤下通过且测试图清理；1126 不改变图库后端。证据：[云端联调](https://github.com/dafanshu/ai-pose-gallery-zh/actions/runs/51770040566)。
-- 已确认：中性 Pages 项目已手动创建，筹备静态页为 HTTP 200。原 Pages 流水线包含重复创建项目与停用临时 Worker 路由的逻辑；**不能直接重跑**。正式迁移应先复用现有 Pages，验证授权、绑定及公开只读接口，随后迁移 APP 并实际验收发布/撤下，之后按用户要求关闭旧作品展公网及预览地址，仅保留内部服务绑定（旧版 APP 的作品展需升级后使用）。保留旧客户端可用性，不暴露含私人标识的临时地址。
+- 已验证：中性 Pages 项目由用户手动创建。原流水线重复创建和关停旧 Worker 的时序不安全；已改为复用现有 Pages，先验证授权、绑定及公开只读接口，再发布新版 APP。1127 发布下载与域名检查通过后，按用户要求 [关闭旧作品展公网及预览地址](https://github.com/dafanshu/ai-pose-gallery-zh/actions/runs/52209894348)。旧首页及列表实测 HTTP 404，新 Pages 图片 200，APK 更新仍为 1127；旧版 APP 的作品展需覆盖升级。关闭公网访问不能删除历史记录中的旧域名。
 - 已验证部署经验（2026-12-28）：[首次 Pages 迁移 CI](https://github.com/dafanshu/ai-pose-gallery-zh/actions/runs/52208757225) 读取已创建项目和两 Worker 权限均 HTTP 200，Wrangler 4.171.0 明确拒绝 Pages 自定义 --config 路径；用隔离目录的默认 wrangler.json，不修改原 Worker 的配置。部署重试在 [52209046428](https://github.com/dafanshu/ai-pose-gallery-zh/actions/runs/52209046428) 成功；实测新旧公开列表一致，新图 200、匿名管理 401、不存在图片 404。
 - 已核迁移边界：旧 Android 凭证与原 origin 绑定，只换 URL 将导致已保存凭证被判定为未配置。新实现仅接受已知旧绑定的哈希，首次使用时通过固定新域名验证只读额度接口然后原子更新绑定。验证失败保留原凭证；不回显、不访问旧域名、不允许任意来源。原生回归测试验证迁移顺序、未知来源及失败不保存；[1127 发布 CI](https://github.com/dafanshu/ai-pose-gallery-zh/actions/runs/52209404636) 通过，实际下载 APK 解包确认旧完整主机名不再嵌入 dex 或前端 JS。已保存凭证的实际云端迁移与认证操作仍待真机验证。
 - 证据：[Pages 部署脚本](../.github/workflows/gallery-pages-deploy.yml)，[APK 自动更新](ANDROID-UPDATES.md)，[固定签名](ANDROID-PERSONAL-SIGNING.md)，[Android CI](../.github/workflows/android-preview.yml)。
