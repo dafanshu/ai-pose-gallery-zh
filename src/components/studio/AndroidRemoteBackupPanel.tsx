@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link } from '@tanstack/react-router'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { AndroidCredentialInput } from '@/components/studio/AndroidCredentialInput'
 import { androidStudio, type RemoteBackupStatus } from '@/lib/androidStudio'
 import { discardBackupJobs, listBackupJobs, readRemoteBackupStatus, retryBlockedBackups, setRemoteBackupStatus, subscribeRemoteBackup } from '@/lib/androidRemoteBackup'
 
@@ -101,8 +102,7 @@ export function AndroidRemoteBackupPanel() {
       <div className="grid gap-1 text-sm">
         <label htmlFor="android-remote-backup-token">备份 Token</label>
         <div className="flex gap-2">
-          <Input id="android-remote-backup-token" ref={token} type="text" inputMode="text" autoComplete="off" autoCorrect="off" autoCapitalize="none" spellCheck={false} maxLength={1024} disabled={busy}
-            className="min-h-11 font-mono [-webkit-text-security:disc]" placeholder={config?.configured ? '同一地址留空可保留已保存的 Token' : '不是生图 API Key'} />
+          <AndroidCredentialInput id="android-remote-backup-token" ref={token} maxLength={1024} disabled={busy} placeholder={config?.configured ? '同一地址留空可保留已保存的 Token' : '不是生图 API Key'} />
           <Button type="button" variant="outline" className="min-h-11 shrink-0" disabled={busy} onClick={pasteToken}>粘贴</Button>
         </div>
       </div>

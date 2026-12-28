@@ -84,7 +84,8 @@ interface RoleStudioBridge extends AndroidGalleryBridge, AndroidBackupBridge, Ga
   addListener(event: 'captionImageRequested', listener: (event: { token: string; id: string; version: string; purpose: 'preview' | 'analysis' | 'export' }) => void): Promise<{ remove(): Promise<void> }>
   keyStatus(input: { provider: AndroidProvider }): Promise<{ configured: boolean; workspaceId?: string }>
   saveKey(input: { provider: AndroidProvider; key: string; workspaceId?: string }): Promise<void>
-  pasteKeyFromClipboard(input?: { purpose: 'backup-token' }): Promise<{ key: string }>
+  pasteKeyFromClipboard(input?: { purpose: 'backup-token' | 'gallery-token' }): Promise<{ key: string }>
+  copyGalleryTokenToClipboard(input: { token: string }): Promise<void>
   clearKey(input: { provider: AndroidProvider }): Promise<void>
   pickImage(): Promise<AndroidPhoto>
   suggestFrontFace(input: { image: string }): Promise<FaceDetection>
@@ -125,6 +126,7 @@ export const androidStudio: RoleStudioBridge = {
   keyStatus: async (input) => bridge().keyStatus(input),
   saveKey: async (input) => bridge().saveKey(input),
   pasteKeyFromClipboard: async input => input ? bridge().pasteKeyFromClipboard(input) : bridge().pasteKeyFromClipboard(),
+  copyGalleryTokenToClipboard: async input => bridge().copyGalleryTokenToClipboard(input),
   clearKey: async (input) => bridge().clearKey(input),
   pickImage: async () => bridge().pickImage(),
   suggestFrontFace: async input => bridge().suggestFrontFace(input),

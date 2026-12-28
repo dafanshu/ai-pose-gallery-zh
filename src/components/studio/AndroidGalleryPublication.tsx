@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { AndroidCredentialInput } from '@/components/studio/AndroidCredentialInput'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import { androidStudio } from '@/lib/androidStudio'
 import {
@@ -36,7 +37,7 @@ export function GallerySettingsPanel() {
   const [usage,setUsage]=useState<GalleryUsage>()
   const input=useRef<HTMLInputElement>(null)
   const locked=useRef(false)
-  useEffect(()=>{let live=true;void androidStudio.galleryStatus().then(s=>{if(live)setConfigured(s.configured)},()=>{if(live)setError('无法读取本机配置。')});return()=>{live=false;if(input.current)input.current.value=''}},[])
+  useEffect(()=>{let live=true;const field=input.current;void androidStudio.galleryStatus().then(s=>{if(live)setConfigured(s.configured)},()=>{if(live)setError('无法读取本机配置。')});return()=>{live=false;if(field)field.value=''}},[])
   async function run(action:()=>Promise<void>) {
     if(locked.current)return;locked.current=true;setBusy(true);setError('')
     try{await action()}catch(e){setError(message(e))}finally{setBusy(false);locked.current=false}
@@ -46,7 +47,14 @@ export function GallerySettingsPanel() {
     <p className="rounded-lg border border-amber-500/60 p-2 text-xs text-muted-foreground">当前为临时 Worker 地址，含账号个人标识。中性 Pages 域名暂缓，仅建议自行测试，不要对外转发临时网址。</p>
     <p className="text-xs text-muted-foreground">作品展使用独立发布凭证（不是生图 API Key 或 Cloudflare 部署 Token）。先在后台 Worker 的 Variables and Secrets 中设置 PUBLISH_TOKEN，再在这里输入同一值。仅存储于本机 Android 安全存储。</p>
     <p role="status" className="text-sm">{configured===undefined?'读取配置中…':configured?'已配置专用发布凭证':'尚未配置发布凭证'}</p>
-    <Input ref={input} type="password" autoComplete="off" aria-label="作品展发布凭证" placeholder="输入专用发布凭证" disabled={busy} />
+    <div className="flex gap-2">
+      <AndroidCredentialInput ref={input} aria-label="作品展发布凭证" placeholder="输入或粘贴专用发布凭证" maxLength={1024} disabled={busy} />
+      <Button variant="outline" type="button" className="min-h-11 shrink-0" disabled={busy} onClick={()=>run(async()=>{
+        const field=input.current;if(!field)return;const previous=field.value
+        const {key}=await androidStudio.pasteKeyFromClipboard({purpose:'gallery-token'})
+        if(input.current===field&&field.value===previous)field.value=key
+      })}>粘贴</Button>
+    </div>
     <div className="flex flex-wrap gap-2">
       <Button variant="outline" type="button" disabled={busy} onClick={()=>run(async()=>{
         const bytes=crypto.getRandomValues(new Uint8Array(32));const token=btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replaceAll('=','')
@@ -55,7 +63,7 @@ export function GallerySettingsPanel() {
       })}>生成随机凭证</Button>
       <Button variant="outline" type="button" disabled={busy} onClick={()=>run(async()=>{
         const value=input.current?.value.trim()||'';if(!value)throw new Error('先输入或生成凭证。')
-        await navigator.clipboard.writeText(value);toast.success('已复制，请仅粘贴到自己的 Cloudflare Secret。')
+        await androidStudio.copyGalleryTokenToClipboard({token:value});toast.success('已复制，请仅粘贴到自己的 Cloudflare Secret。')
       })}>复制输入值</Button>
       <Button type="button" disabled={busy} onClick={()=>run(async()=>{
         const token=input.current?.value.trim()||'';if(!token)throw new Error('请先输入发布凭证。')

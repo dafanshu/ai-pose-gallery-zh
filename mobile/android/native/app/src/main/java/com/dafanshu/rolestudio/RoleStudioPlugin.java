@@ -143,6 +143,7 @@ public final class RoleStudioPlugin extends Plugin {
     /** Only invoked by the foreground settings paste button; never reads the vault. */
     @PluginMethod public void pasteKeyFromClipboard(PluginCall call) {
         final boolean backupToken = "backup-token".equals(call.getString("purpose"));
+        final boolean galleryToken = "gallery-token".equals(call.getString("purpose"));
         var activity = getActivity();
         if (activity == null) { call.reject("当前无法读取剪贴板。", "CLIPBOARD_UNAVAILABLE"); return; }
         activity.runOnUiThread(() -> {
@@ -157,13 +158,41 @@ public final class RoleStudioPlugin extends Plugin {
                     ? clip.getItemAt(0) : null;
                 CharSequence text = item != null && item.getUri() == null && item.getIntent() == null ? item.getText() : null;
                 String key = text == null || text.length() > 4096 ? null : text.toString().trim();
-                if (backupToken ? !StudioKeyVault.validBackupToken(key) : !StudioKeyVault.validKey(key)) {
-                    call.reject(backupToken ? "剪贴板中没有可粘贴的备份 Token。" : "剪贴板中没有可粘贴的 API Key。", "INVALID_CLIPBOARD_KEY");
+                if (galleryToken ? !GalleryPublisher.validToken(key) : backupToken ? !StudioKeyVault.validBackupToken(key) : !StudioKeyVault.validKey(key)) {
+                    call.reject(galleryToken ? "剪贴板中没有可粘贴的作品展发布凭证。" : backupToken ? "剪贴板中没有可粘贴的备份 Token。" : "剪贴板中没有可粘贴的 API Key。", "INVALID_CLIPBOARD_KEY");
                     return;
                 }
                 call.resolve(new JSObject().put("key", key));
             } catch (RuntimeException failure) {
                 call.reject("当前无法读取剪贴板。", "CLIPBOARD_UNAVAILABLE");
+            }
+        });
+    }
+
+    /** Copies only the user-entered draft on an explicit foreground action, never the vault. */
+    @PluginMethod public void copyGalleryTokenToClipboard(PluginCall call) {
+        final String token = call.getString("token");
+        if (!GalleryPublisher.validToken(token)) {
+            call.reject("请输入有效的作品展发布凭证。", "INVALID_CLIPBOARD_KEY");
+            return;
+        }
+        var activity = getActivity();
+        if (activity == null) { call.reject("当前无法使用剪贴板。", "CLIPBOARD_UNAVAILABLE"); return; }
+        activity.runOnUiThread(() -> {
+            if (destroyed.get() || !activity.hasWindowFocus()) {
+                call.reject("当前无法使用剪贴板。", "CLIPBOARD_UNAVAILABLE"); return;
+            }
+            try {
+                var clipboard = activity.getSystemService(ClipboardManager.class);
+                if (clipboard == null) { call.reject("当前无法使用剪贴板。", "CLIPBOARD_UNAVAILABLE"); return; }
+                var clip = android.content.ClipData.newPlainText("作品展发布凭证", token);
+                var extras = new android.os.PersistableBundle();
+                extras.putBoolean("android.content.extra.IS_SENSITIVE", true);
+                clip.getDescription().setExtras(extras);
+                clipboard.setPrimaryClip(clip);
+                call.resolve();
+            } catch (RuntimeException failure) {
+                call.reject("当前无法使用剪贴板。", "CLIPBOARD_UNAVAILABLE");
             }
         });
     }

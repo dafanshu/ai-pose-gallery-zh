@@ -9,6 +9,7 @@ import { Field, Section } from '@/components/common/FormSection'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { AndroidCredentialInput } from '@/components/studio/AndroidCredentialInput'
 import { AndroidBackupPanel } from '@/components/studio/AndroidBackupPanel'
 import { ANDROID_PROVIDERS, androidStudio, type AndroidProvider } from '@/lib/androidStudio'
 import { useStudio } from '@/store/studioStore'
@@ -139,7 +140,7 @@ function ProviderSettings({ provider, model, active, status, updateStatus, onBus
           <Input id="android-qwen-workspace" name="android-qwen-workspace" placeholder="例如 ws-xxx" value={workspaceDraft ?? ''} onChange={event => setWorkspaceDraft(event.target.value)} autoComplete="off" autoCapitalize="none" spellCheck={false} disabled={busy || (workspaceDraft === null && !statusError)} maxLength={63} className="min-h-11 font-mono" />
         </Field>}
         <Field label={configured ? '替换 API Key' : keyLabel} htmlFor={`android-key-${provider.id}`} hint="可长按输入框粘贴；输入内容默认遮住，不显示已保存的密钥。">
-          <div className="flex gap-2"><Input ref={keyInput} id={`android-key-${provider.id}`} type="text" inputMode="text" maxLength={1024} aria-label={keyLabel} placeholder="输入或粘贴 API Key" autoCorrect="off" autoComplete="off" autoCapitalize="none" spellCheck={false} disabled={busy} className="min-h-11 font-mono [-webkit-text-security:disc]" />
+          <div className="flex gap-2"><AndroidCredentialInput ref={keyInput} id={`android-key-${provider.id}`} maxLength={1024} aria-label={keyLabel} placeholder="输入或粘贴 API Key" disabled={busy} />
           <Button type="button" variant="outline" disabled={busy || pasting} onClick={() => void pasteKey()} className="min-h-11 shrink-0">粘贴</Button></div>
         </Field>
         <div className="flex flex-wrap gap-2">
