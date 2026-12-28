@@ -392,3 +392,21 @@ export function writeStudio2({ draft, ...manifest }: Studio2State, images: Pendi
     [imageKey(item.image, false), item.value], [imageKey(item.image, true), item.thumb],
   ] as [string, unknown][])]))
 }
+
+/** Views belong to an immutable existing character version. Serialize their
+ * image and metadata write with all other Studio 2 writes, without rewriting
+ * the existing manifest or draft from a stale page. */
+export function writeStudio2VersionData(target: { assetId: string; version: number; masterId: string },
+    key: string, value: unknown, images: PendingImage[] = [], expectedRevision: number) {
+  return enqueue(async () => {
+    const manifest = await idbRead<Omit<Studio2State, 'draft'>>(KEY)
+    const version = manifest?.assets.find(asset => asset.id === target.assetId)?.versions
+      .find(row => row.number === target.version && row.master.id === target.masterId)
+    if (!version) throw Error('该人物版本已不可用，请重新选择。未保存任何视角资料。')
+    const previous = await idbRead<{revision:number}>(key)
+    if ((previous===undefined?0:previous.revision)!==expectedRevision) throw Error('视角资料已由其他操作更新，请重新读取后再保存。未覆盖资料。')
+    await idbWriteMany([[key, value], ...images.flatMap(item => [
+      [imageKey(item.image, false), item.value], [imageKey(item.image, true), item.thumb],
+    ] as [string, unknown][])])
+  })
+}

@@ -1,3 +1,4 @@
+import { CharacterViewManager } from '@/components/studio/CharacterViewManager'
 import { Studio2PromptAgent } from '@/components/studio/Studio2PromptAgent'
 import { agentRecordEntry, buildAgentGeneration, discardAgentCandidate, type AgentRecord } from '@/lib/promptAgent'
 import { AndroidStudioGenerateDock } from '@/components/studio/AndroidStudioGenerateDock'
@@ -11,7 +12,7 @@ import { AndroidHistoryImagePicker } from '@/components/studio/AndroidHistoryIma
 import { AndroidHistoryBackupButton } from '@/components/studio/AndroidHistoryBackupButton'
 import { remoteBackupEntries, wakeRemoteBackups } from '@/lib/androidRemoteBackup'
 import { studio2BackupMetadata } from '@/lib/remoteBackupMetadata'
-import { createFileRoute, Link, useBlocker } from '@tanstack/react-router'
+import { createFileRoute, Link, Navigate, useBlocker, useNavigate } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { AndroidCharacterVersionStepper } from '@/components/studio/AndroidCharacterVersionStepper'
 import { AndroidCharacterArchive } from '@/components/studio/AndroidCharacterArchive'
@@ -34,6 +35,7 @@ import { copyStudioPrompt } from '@/lib/copyStudioPrompt'
 import { defaultBodyProfile, type BodyProfile, type BodyPreset } from '@/lib/bodyProfile'
 import { toast } from '@/lib/notifications'
 import { useStudio } from '@/store/studioStore'
+import { characterReturnTarget, isCharacterImport, type CharacterManagementSearch } from '@/lib/androidCharacterNavigation'
 
 export const Route = createFileRoute('/studio2')({
   staticData: { title: '合成台 2' },
@@ -63,7 +65,10 @@ type Editor = { assetId?: string; baseVersion?: number; inheritedSketchSources?:
   confirmed: boolean; reviewShape?: boolean; reviewBody: boolean; body: BodyProfile; sourceHistoryId?: string; sketchCandidate?: SketchCandidate; imported?: { baseVersion: number; photo: PendingPhoto; body?: BodyProfile } }
 
 function Studio2Entry() {
-  return isAndroidStudio() ? <Studio2Page /> : <Link to="/studio">返回合成台</Link>
+  const {source, result} = Route.useSearch()
+  return !isAndroidStudio() ? <Link to="/studio">返回合成台</Link>
+    : source ? <Navigate to="/characters" search={{ source }} replace />
+    : <Studio2Page targetResult={result} />
 }
 
 function Studio2Thumb({ image, label, onOpen }: { image: StoredImage; label: string; onOpen: (image: StoredImage) => void }) {
@@ -79,14 +84,26 @@ function Studio2Thumb({ image, label, onOpen }: { image: StoredImage; label: str
   </button>
 }
 
-function Studio2Page() {
+export function Studio2Page({ assetSearch, targetResult }: { assetSearch?: CharacterManagementSearch; targetResult?: string }) {
   const { loadHistoryItem, hydrated, bodyPresets, apiConfig } = useStudio()
-  const { source, result: targetResult } = Route.useSearch()
+  const assetMode = assetSearch !== undefined
+  const importTask = Boolean(assetSearch && isCharacterImport(assetSearch))
+  const source = assetSearch?.source
+  const fixedSource = assetSearch?.fixedSource
+  const [managementSelection, setManagementSelection] = useState<CharacterVersionSelection | undefined>(
+    assetSearch?.assetId && assetSearch.version ? { assetId: assetSearch.assetId, version: assetSearch.version } : undefined)
   const [historyPick, setHistoryPick] = useState<PickTarget>()
   const [sourcePicker, setSourcePicker] = useState<{ target: PickTarget; label: string;
     library?: 'portrait' | 'costume' | 'pose'; remove?: () => void }>()
   const nextSourceAction = useRef<(() => void) | undefined>(undefined)
-  const navigate = Route.useNavigate()
+  const navigate = useNavigate()
+  const leaveAssetTask = () => {
+    const target = assetSearch && characterReturnTarget(assetSearch)
+    if (target?.to === '/studio') void navigate({ to: '/studio', search: { result: target.result }, replace: true })
+    else if (target?.to === '/studio2') void navigate({ to: '/studio2', search: { result: target.result }, replace: true })
+    else if (target?.to === '/studio3') void navigate({ to: '/studio3', replace: true })
+    else void navigate({ to: '/workspace-home' })
+  }
   const [state, setState] = useState<Studio2State>()
   const latest = useRef<Studio2State>(undefined)
   const op = useRef(false)
@@ -98,14 +115,14 @@ function Studio2Page() {
   const hasState = !!state
   const poseControl = useRef<HTMLInputElement>(null)
   useEffect(() => {
-    if (!hasState) return
+    if (!hasState || assetMode) return
     let mounted = true
     void androidStudio.keyStatus({ provider: provider.id }).then(
       result => { if (mounted) setProviderKey({ provider: provider.id, status: result.configured ? 'ready' : 'missing' }) },
       () => { if (mounted) setProviderKey({ provider: provider.id, status: 'error' }) },
     )
     return () => { mounted = false }
-  }, [hasState, provider.id])
+  }, [hasState, provider.id, assetMode])
   const [error, setError] = useState('')
   const [generationError, setGenerationError] = useState('')
   const [generationDiagnostic, setGenerationDiagnostic] = useState('')
@@ -115,12 +132,10 @@ function Studio2Page() {
   const [versionPickerOpen, setVersionPickerOpen] = useState(false)
   const [editor, setEditor] = useState<Editor>()
   const [importTargetOpen, setImportTargetOpen] = useState(false)
-  const assetManagementPanel = useRef<HTMLDetailsElement>(null)
   const editorPanel = useRef<HTMLFieldSetElement>(null)
   const showingEditor = Boolean(editor)
   useEffect(() => {
     if (!showingEditor) return
-    if (assetManagementPanel.current) assetManagementPanel.current.open = true
     editorPanel.current?.scrollIntoView({ block: 'start' })
   }, [showingEditor])
   const [sketchForm, setSketchForm] = useState<SketchForm>()
@@ -255,34 +270,49 @@ function Studio2Page() {
       description: base ? target?.description ?? '' : '', sourceHistoryId,
       confirmed: false, reviewBody: false, imported: { baseVersion: base?.number ?? 0, photo, body } }
   }
-  const promoteResultVersion = (item: Studio2History) => run(async () => {
-    const selection = studio2ResultMasterTarget(latest.current!.assets, item)
-    if (!selection) throw Error('这张图生成时使用的母版版本已不可用。可从「管理人物资产 → 新建人物 → 选择造型母版 → 从生成历史选」手动保存，不会自动归到当前角色。')
-    const photo = await stageStudio2Image(await readStudio2Image(item.result))
-    if (!active.current) return
-    setSketchForm(undefined)
-    setPresets(bodyPresets)
-    setEditor(importedEditor(photo, item.id, item.version.body, selection))
-  })
+  const promoteResultVersion = (item: Studio2History) => {
+    if (!latest.current || op.current) return
+    if (!studio2ResultMasterTarget(latest.current.assets, item)) {
+      setError('这张图生成时使用的母版版本已不可用。可从人物资产管理的新建表单中手动选择该历史图。')
+      return
+    }
+    void navigate({ to: '/characters', search: { fixedSource: item.id } })
+  }
   const autoSource = useRef('')
   useEffect(() => {
-    if (!source) { autoSource.current = ''; return }
-    if (!state || !hydrated || autoSource.current === source) return
-    autoSource.current = source
+    const input = source ?? fixedSource
+    if (!input) { autoSource.current = ''; return }
+    const inputKey = (source ? 'studio:' : 'studio2:') + input
+    if (!state || !hydrated || autoSource.current === inputKey) return
+    autoSource.current = inputKey
     void run(async () => {
-      const item = await loadHistoryItem(source)
-      if (!item || !isAndroidLocalImage(item.imageUrl)) throw Error('找不到所选历史图片，请从历史或相册重新选择')
-      const photo = await stageStudio2Image(item.imageUrl)
+      let photo: PendingPhoto, historyId: string, body: BodyProfile | undefined
+      let selection: CharacterVersionSelection | undefined
+      if (source) {
+        const item = await loadHistoryItem(input)
+        if (!item || !isAndroidLocalImage(item.imageUrl)) throw Error('找不到所选历史图片，请返回历史或相册重新选择')
+        photo = await stageStudio2Image(item.imageUrl)
+        historyId = item.id
+        body = item.snapshot?.recipe.bodyProfile
+        const { assetId, version } = latest.current!.draft
+        selection = { assetId, version }
+      } else {
+        const item = latest.current!.history.find(row => row.id === input)
+        if (!item) throw Error('找不到所选生成结果，请返回历史重新选择')
+        selection = studio2ResultMasterTarget(latest.current!.assets, item)
+        if (!selection) throw Error('原母版版本已不可用，请从人物资产管理手动选择历史图')
+        photo = await stageStudio2Image(await readStudio2Image(item.result))
+        historyId = item.id
+        body = item.version.body
+      }
       if (!active.current) return
-      const { assetId, version } = latest.current!.draft
       setSketchForm(undefined)
       setPresets(bodyPresets)
-      setEditor(importedEditor(photo, item.id, item.snapshot?.recipe.bodyProfile, { assetId, version }))
-    }).finally(() => {
-      if (active.current) void navigate({ search: previous => previous.source === source ? { ...previous, source: undefined } : previous, replace: true })
+      setEditor(importedEditor(photo, historyId, body, selection))
     })
+    // Keep the task route and origin stable until save/cancel, even on reload.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [source, state, loadHistoryItem, hydrated])
+  }, [source, fixedSource, state, loadHistoryItem, hydrated])
   const pickImportTarget = (selection?: CharacterVersionSelection) => {
     if (!editor?.imported) return
     setEditor(importedEditor(editor.imported.photo, editor.sourceHistoryId, editor.sourceHistoryId ? editor.imported.body : undefined, selection, editor.master))
@@ -367,13 +397,15 @@ function Studio2Page() {
       toast.success('已用作形体线稿')
     }
   })
-  const saveAsset = () => run(async () => {
+  const saveAsset = async (stayAndManage = false) => {
+    let savedSelection: CharacterVersionSelection | undefined
+    await run(async () => {
     if (!editor?.confirmed || !editor.reviewBody || !editor.master || !editor.identity || !editor.name.trim())
       throw Error('请填写名称并确认身份、造型母版和形体快照')
     if (editor.shape && !editor.reviewShape) throw Error('请确认形体基准图是同一目标人物，且能看清身体轮廓')
     const prior = latest.current!
     const existing = prior.assets.find(asset => asset.id === editor.assetId)
-    if (editor.assetId && !existing) throw Error('所选角色已不可用，请重新选择')
+    if (editor.assetId && (!existing || !existing.versions.some(v=>v.number===editor.baseVersion))) throw Error('所选角色或基础版本已不可用，请重新选择')
     const candidate = editor.sketchCandidate
     const stagedImport = editor.imported?.photo
     const photos = (candidate ? [candidate.original, candidate.master] : stagedImport
@@ -388,13 +420,19 @@ function Studio2Page() {
       versions: [...(existing?.versions ?? []), version] }
     await persist({ ...prior, assets: [asset, ...prior.assets.filter(a => a.id !== asset.id)],
       draft: { ...prior.draft, assetId: asset.id, version: version.number } }, photos)
-    if (active.current) { setEditor(undefined); if (candidate) setSketchForm(undefined); setLastRun(''); toast.success(`已保存人物母版 v${version.number}`) }
-  })
-  const asset = state?.assets.find(a => a.id === state.draft.assetId)
-  const version = asset?.versions.find(v => v.number === state?.draft.version)
+    savedSelection = { assetId: asset.id, version: version.number }
+    if (active.current) { setEditor(undefined); setSketchForm(undefined); setImportTargetOpen(false); setLastRun(''); setManagementSelection(savedSelection); toast.success(`已保存人物母版 v${version.number}`) }
+    })
+    if (!active.current || !savedSelection || !importTask) return
+    if (stayAndManage) void navigate({ to: '/characters', search: savedSelection, replace: true })
+    else leaveAssetTask()
+  }
+  const selected = assetMode ? managementSelection ?? state?.draft : state?.draft
+  const asset = state?.assets.find(a => a.id === selected?.assetId)
+  const version = asset?.versions.find(v => v.number === selected?.version)
   const draft = state?.draft
   const outfitSource = draft?.outfit
-  const outfitCacheSource = draft?.outfitMode === 'style-only' && draft.changes.includes('outfit')
+  const outfitCacheSource = !assetMode && draft?.outfitMode === 'style-only' && draft.changes.includes('outfit')
     && outfitSource && ![version?.master?.id, version?.identity?.id, version?.shape?.id].includes(outfitSource.id)
     ? outfitSource : undefined
   useEffect(() => {
@@ -695,8 +733,22 @@ function Studio2Page() {
       </>}
     </>}
   </div>
+  const taskOnly = assetMode && (importTask || Boolean(editor || sketchForm))
+  const chooseManagement = (next: CharacterVersionSelection) => {
+    if (assetMode) setManagementSelection(next)
+    else updateDraft(next)
+  }
+  const cancelEditor = () => {
+    setEditor(undefined); setSketchForm(undefined); setImportTargetOpen(false); setError('')
+    if (importTask) leaveAssetTask()
+  }
   return <>
-    <header className="space-y-1">
+    {assetMode ? <header className="space-y-1">
+      <div className="flex items-center justify-between gap-2"><h1 className="text-xl font-semibold">{taskOnly ? '人物母版表单' : '人物资产管理'}</h1>
+        <Button type="button" variant="outline" disabled={busy} onClick={taskOnly ? cancelEditor : leaveAssetTask}>{taskOnly ? '取消' : '返回'}</Button></div>
+      {!taskOnly && <p className="text-sm text-muted-foreground">统一管理人物版本、参考和已确认视角。不会自动生成。</p>}
+      {importTask && !editor && !sketchForm && !error && <p role="status" className="text-sm text-muted-foreground">正在带入本机成图…</p>}
+    </header> : <header className="space-y-1">
       <div className="flex items-center justify-between gap-2">
         <h1 className="min-w-0 text-xl font-semibold">合成台 2</h1>
         <Button type="button" variant="outline" className="min-h-11 shrink-0" aria-controls="studio2-generation-history" onClick={() => {
@@ -707,33 +759,34 @@ function Studio2Page() {
         }}>生成历史</Button>
       </div>
       <p className="text-sm text-muted-foreground">用同一人物母版，换姿势、服饰和背景。</p>
-    </header>
+    </header>}
     {error && <p role="alert" className="rounded-lg border border-destructive/50 p-2 text-sm text-destructive">{error}</p>}
-    <section className="min-w-0 space-y-3 rounded-lg border p-3" aria-labelledby="studio2-master-heading">
+    {!taskOnly && <section className="min-w-0 space-y-3 rounded-lg border p-3" aria-labelledby="studio2-master-heading">
       <h2 id="studio2-master-heading" className="text-sm font-semibold">造型母版</h2>
       {!state.assets.some(row => row.versions.length) ?
-        <p className="text-sm text-muted-foreground">本机还没有已保存的造型母版。可展开下方「管理人物资产」创建。</p> :
+        <p className="text-sm text-muted-foreground">本机还没有已保存的造型母版。请在人物资产管理中创建。</p> :
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
           <p className="min-w-0 break-words text-sm" aria-label="当前母版版本">
             {asset && version ? asset.name + (asset.versions.length === 1 ? ` · V${version.number}` : '') : '尚未选用母版'}
           </p>
           <div className="flex max-w-full flex-wrap items-center gap-2">
             {asset && version && <AndroidCharacterVersionStepper versions={asset.versions} current={version.number}
-              disabled={busy} onChange={number => updateDraft({ version: number })} />}
+              disabled={busy} onChange={number => chooseManagement({ assetId: asset.id, version: number })} />}
             <Button type="button" variant="outline" className="min-h-11 shrink-0" disabled={busy}
               onClick={() => setVersionPickerOpen(true)}>{asset && version ? '换母版' : '选择母版版本'}</Button>
           </div>
         </div>}
-      {versionPickerOpen && <AndroidCharacterVersionPicker assets={state.assets} selected={{ assetId: draft.assetId, version: draft.version }}
+      {versionPickerOpen && <AndroidCharacterVersionPicker assets={state.assets} selected={{ assetId: selected?.assetId ?? '', version: selected?.version ?? 0 }}
         onClose={() => setVersionPickerOpen(false)}
-        onSelect={next => { updateDraft(next); setVersionPickerOpen(false) }}
-        onClear={() => { updateDraft({ assetId: '', version: 0 }); setVersionPickerOpen(false) }} />}
+        onSelect={next => { chooseManagement(next); setVersionPickerOpen(false) }}
+        onClear={() => { chooseManagement({ assetId: '', version: 0 }); setVersionPickerOpen(false) }} />}
       {version && <div key={JSON.stringify([asset?.id, version.number])} className="grid grid-cols-3 gap-2 sm:gap-3" aria-label="当前版本的参考图">
         <AndroidCharacterReferencePreview label="造型母版" image={version.master} />
         <AndroidCharacterReferencePreview label="身份图" image={version.identity} note={version.identity.id === version.master.id ? '与母版同图' : undefined} />
         <AndroidCharacterReferencePreview label="形体基准" image={version.shape} note={!version.shape ? '沿用造型母版' : undefined} />
       </div>}
-      <details className="space-y-2 rounded-lg border px-3 pb-2">
+      {!assetMode && <Button asChild variant="outline" className="min-h-11"><Link to="/characters" search={{ from: 'studio2', assetId: asset?.id, version: version?.number }}>管理人物资产</Link></Button>}
+      {!assetMode && <details className="space-y-2 rounded-lg border px-3 pb-2">
         <summary className="min-h-11 cursor-pointer py-2.5 text-sm font-medium">
           生成设置
           <span className="ml-2 break-words text-xs font-normal text-muted-foreground">{[provider.name, provider.models.find(model => model.value === draft.model)?.label ?? draft.model, ...(provider.id === 'gpt' ? [draft.size, draft.quality] : [])].filter(Boolean).join(' · ')}</span>
@@ -755,11 +808,11 @@ function Studio2Page() {
           <label>质量<select className={field} value={draft.quality} onChange={e => updateDraft({ quality: e.currentTarget.value })}>
             {MODEL_QUALITIES.map(quality => <option key={quality}>{quality}</option>)}</select></label>
         </fieldset>}
-      </details>
-    </section>
-    <details ref={assetManagementPanel} className="min-w-0 space-y-2 rounded-lg border px-3 open:pb-3">
-      <summary className="min-h-11 cursor-pointer py-2.5 text-sm font-semibold">管理人物资产</summary>
-      {!editor && !sketchForm && <>
+      </details>}
+    </section>}
+    {assetMode && <section className="min-w-0 space-y-2 rounded-lg border p-3" aria-label="人物资产管理">
+      {/* Direct import entry never renders management lists or the original synthesis form. */}
+      {!taskOnly && <>
         <div className="grid gap-2 sm:grid-cols-2">
           <div className="space-y-1 rounded-md border p-2">
             <Button type="button" className="min-h-11 w-full" variant={version ? 'outline' : 'default'}
@@ -773,6 +826,10 @@ function Studio2Page() {
           </div>}
         </div>
         {!version && state.assets.length > 0 && <p className="text-xs text-muted-foreground">先在上方选择母版版本，再为已有角色新增版本。</p>}
+        {state.assets.length > 0 && <details className="rounded-lg border px-2 pb-2">
+          <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">所有人物（{state.assets.length}）</summary>
+          <div className="grid gap-2 sm:grid-cols-2">{state.assets.filter(row=>row.versions.length).map(row => <Button key={row.id} variant={row.id===asset?.id?'secondary':'outline'} className="min-h-11 h-auto justify-between whitespace-normal" onClick={()=>setManagementSelection({assetId:row.id,version:row.versions.at(-1)!.number})}><span className="break-all">{row.name}</span><span className="shrink-0 text-xs">V{row.versions.at(-1)!.number}</span></Button>)}</div>
+        </details>}
         {asset && version && <details className="min-w-0 space-y-2 rounded-lg border px-2 open:pb-2">
           <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium">查看当前人物</summary>
           <AndroidCharacterArchive asset={asset} version={version} disabled={busy} />
@@ -789,6 +846,7 @@ function Studio2Page() {
           {asset.description && <p className="text-sm">{asset.description}</p>}
           <div className="text-xs text-muted-foreground">{version.body?.enabled ? `本地形体快照：${version.body.headRatio.toFixed(1)} 头身 · ${version.body.bodyType}（不发送）` : '未启用形体文字快照'}</div>
         </details>}
+        {asset && version && <CharacterViewManager key={JSON.stringify([asset.id,version.number,version.master.id])} asset={asset} version={version} settings={draft}/>}
       </>}
       {editor && <fieldset ref={editorPanel} aria-label="母版编辑" disabled={busy} className="scroll-mt-24 space-y-3 rounded-lg border p-2">
         <legend className="px-1 text-sm font-semibold">{editor.assetId ? '新增版本' : '新建人物'}</legend>
@@ -796,8 +854,11 @@ function Studio2Page() {
         {!editor.assetId && <p className="text-sm">保存后会创建独立人物的 V1。</p>}
         {editor.imported && <div className="space-y-2 rounded-lg border p-2">
           <p className="text-sm">历史图已带入。{editor.assetId ? `保存到「${state.assets.find(row => row.id === editor.assetId)?.name}」的新版本（基于 V${editor.imported.baseVersion}）` : '保存为新角色'}。</p>
-          {state.assets.some(row => row.versions.length) && <Button variant="outline" type="button" className="min-h-11"
-            onClick={() => setImportTargetOpen(true)}>更改保存对象</Button>}
+          {state.assets.some(row => row.versions.length) && <div className="grid grid-cols-2 gap-2">
+            <Button type="button" variant={!editor.assetId?'secondary':'outline'} className="min-h-11" disabled={!editor.assetId} onClick={()=>pickImportTarget()}>新建人物</Button>
+            <Button type="button" variant={editor.assetId?'secondary':'outline'} className="min-h-11 whitespace-normal" onClick={()=>setImportTargetOpen(true)}>给已有母版新增版本</Button>
+            <Button variant="outline" type="button" className="min-h-11 col-span-2" onClick={() => setImportTargetOpen(true)}>更改保存对象</Button>
+          </div>}
           {importTargetOpen && <AndroidCharacterVersionPicker assets={state.assets}
             selected={{ assetId: editor.assetId ?? '', version: editor.imported.baseVersion }}
             onClose={() => setImportTargetOpen(false)} onSelect={pickImportTarget} onClear={() => pickImportTarget()}
@@ -835,8 +896,11 @@ function Studio2Page() {
               onChange={e => setEditor({ ...editor, reviewShape: e.currentTarget.checked })} />我确认这张图是同一目标人物，身体轮廓清楚</label>
           </>}
         </div>
-        <AndroidBodyProfile value={editor.body} presets={presets ?? bodyPresets} onPresetsChange={setPresets}
-          onChange={body => setEditor({ ...editor, body, reviewBody: false })} disabled={busy} />
+        <details className="rounded-lg border px-2 pb-2">
+          <summary className="min-h-11 py-3 cursor-pointer text-sm font-medium">形体快照（仅本地，查看／修改）</summary>
+          <AndroidBodyProfile value={editor.body} presets={presets ?? bodyPresets} onPresetsChange={setPresets}
+            onChange={body => setEditor({ ...editor, body, reviewBody: false })} disabled={busy} />
+        </details>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={editor.confirmed}
           onChange={e => setEditor({ ...editor, confirmed: e.currentTarget.checked })} />我确认身份图及母版可作为该版本基准</label>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={editor.reviewBody}
@@ -844,7 +908,8 @@ function Studio2Page() {
         <div className="flex flex-wrap gap-2">
           <Button type="button" className="h-auto min-h-11 max-w-full whitespace-normal break-all text-center"
             onClick={() => void saveAsset()}>{editor.assetId ? `保存为「${editorTargetName(editor)}」的新版本` : '保存为新人物'}</Button>
-          <Button type="button" variant="outline" onClick={() => { setEditor(undefined); setSketchForm(undefined); setImportTargetOpen(false); setError('') }}>取消</Button>
+          {importTask && <Button type="button" variant="outline" onClick={() => void saveAsset(true)}>保存并继续完善人物</Button>}
+          <Button type="button" variant="outline" onClick={cancelEditor}>取消</Button>
         </div>
       </fieldset>}
       {sketchForm && !editor && <fieldset disabled={busy} className="space-y-3 rounded-lg border p-2">
@@ -916,7 +981,8 @@ function Studio2Page() {
           <details><summary className="text-sm">本次提示词</summary><pre className="whitespace-pre-wrap break-words text-xs">{sketchForm.candidate.sources.prompt}</pre></details>
         </div>}
       </fieldset>}
-    </details>
+    </section>}
+    {!assetMode && <>
     <section className={panel}>
       <h2 className="font-semibold">本次修改</h2>
       <p className="text-xs text-muted-foreground">只启用这张图要改的项目，其余沿用母版。</p>
@@ -1040,6 +1106,7 @@ function Studio2Page() {
           prepare={async () => (await prepareEdit(latest.current!.draft)).submission}>{button}</StudioModerationControl> : button
       })()}
     </AndroidStudioGenerateDock>
+    </>}
     {sourcePicker && <Dialog open onOpenChange={open => { if (!open) setSourcePicker(undefined) }}>
       <DialogContent showCloseButton={false} className="max-h-[85dvh] gap-4 overflow-y-auto" onCloseAutoFocus={event => {
         const action = nextSourceAction.current

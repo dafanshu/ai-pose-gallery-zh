@@ -20,7 +20,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
 
 function AndroidTopBar() {
   const pathname = useRouterState({ select: state => state.location.pathname })
-  const toolsActive = ['/workspace-home', '/resources', '/poses', '/remote-backups', '/settings'].includes(pathname)
+  const toolsActive = ['/workspace-home', '/characters', '/resources', '/poses', '/remote-backups', '/settings'].includes(pathname)
   useEffect(() => { rememberAndroidWorkspace(pathname, localStorage) }, [pathname])
   const action = 'flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg text-sm whitespace-nowrap focus-visible:outline-2 focus-visible:outline-ring'
   const active = { className: 'bg-primary/10 font-semibold text-primary' }
@@ -39,6 +39,7 @@ function AndroidTopBar() {
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           <DropdownMenuItem asChild className="min-h-11"><Link to="/workspace-home">主页</Link></DropdownMenuItem>
+          <DropdownMenuItem asChild className="min-h-11"><Link to="/characters">人物资产管理</Link></DropdownMenuItem>
           <DropdownMenuItem asChild className="min-h-11"><Link to="/resources">资源库</Link></DropdownMenuItem>
           <DropdownMenuItem asChild className="min-h-11"><Link to="/remote-backups">远端备份</Link></DropdownMenuItem>
           <DropdownMenuItem asChild className="min-h-11"><Link to="/settings">设置</Link></DropdownMenuItem>
@@ -49,9 +50,10 @@ function AndroidTopBar() {
 }
 
 function RootLayout() {
+  const hideTopBar = useRouterState({ select: state => state.location.pathname === '/characters' && Boolean(state.location.searchStr.includes('source=') || state.location.searchStr.includes('fixedSource=')) })
   if (isAndroidStudio()) return <TooltipProvider>
     <div className="flex min-h-dvh min-w-0 flex-col bg-background pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
-      <AndroidTopBar />
+      {!hideTopBar && <AndroidTopBar />}
       <AndroidWorkspaceContent />
     </div>
     <Toaster />

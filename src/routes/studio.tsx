@@ -2078,7 +2078,7 @@ function StudioPage() {
                 {previewResult && <Button type="button" variant="outline" onClick={() => {
                   void copyStudioPrompt(previewResult.prompt).then(() => toast.success('已复制提示词'), () => toast.error('无法写入剪贴板'))
                 }}>复制提示词</Button>}
-                {previewResult && <Button asChild variant="outline" className="min-h-11"><Link to="/studio2" search={{ source: previewResult.id }} onClick={() => close()}>存为母版</Link></Button>}
+                {previewResult && <Button asChild variant="outline" className="min-h-11"><Link to="/characters" search={{ source: previewResult.id }} onClick={() => close()}>存为母版</Link></Button>}
                 {previewResult && canComparePreview && <Button variant="outline" onClick={() => { close(); setComparisonResult(previewResult) }}>对比参考</Button>}
                 {previewResult && isCaptionImage(previewResult.imageUrl) && <Button type="button" variant="outline" onClick={() => { close(); openCaptions(previewResult.id) }}>为结果配文</Button>}
                 <AndroidSaveImage dataUrl={displayPreviewUrl} albumKey={androidAlbumKey(previewResult)} />
@@ -2193,7 +2193,7 @@ function StudioPage() {
                     void copyStudioPrompt(h.prompt).then(() => toast.success('已复制提示词'), () => toast.error('无法写入剪贴板'))
                   }}>复制提示词</Button>
                   {showImage && <>
-                    <Button asChild variant="outline" className="min-h-11"><Link to="/studio2" search={{ source: h.id }} onClick={() => close()}>存为母版</Link></Button>
+                    <Button asChild variant="outline" className="min-h-11"><Link to="/characters" search={{ source: h.id }} onClick={() => close()}>存为母版</Link></Button>
                     {canCompareWholeBody(h) && <Button type="button" variant="outline" onClick={() => { close(); setComparisonResult(h, true) }}>对比体型</Button>}
                     {!missingReferences && <Button type="button" variant="outline" onClick={() => { close(); setComparisonResult(h) }}>对比参考</Button>}
                     {isCaptionImage(h.imageUrl) && <Button type="button" variant="outline" onClick={() => { close(); openCaptions(h.id) }}>为这张图配文</Button>}

@@ -115,6 +115,13 @@ export async function studio2BackupMetadata(item: Studio2History, version: numbe
 
 export async function studio3BackupMetadata(item: Studio3History, version: number | null): Promise<BackupMetadata> {
   const snapshot = item.snapshot
+  if (item.composition) {
+    const c=item.composition
+    return { ...base('studio3',item,version),form:{kind:'studio3',output:item.kind??'turnaround',composition:'local-layout-v1',
+      character:{name:item.assetName,version:item.version,assetId:await identifier(c.assetId)},
+      slots:{master:await ref({id:c.masterId}),left:await ref({id:c.leftId}),rear:await ref({id:c.rearId}),identity:c.identityId?await ref({id:c.identityId}):null}},
+      generation:{provider:'local',model:'local-layout-v1',finalPrompt:item.prompt,params:{n:0}} }
+  }
   return { ...base('studio3', item, version), form: {
     kind: 'studio3',
     ...(item.kind === 'character_card' ? { output: item.kind } :

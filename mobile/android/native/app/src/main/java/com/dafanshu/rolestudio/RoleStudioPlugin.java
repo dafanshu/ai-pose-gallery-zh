@@ -964,6 +964,53 @@ public final class RoleStudioPlugin extends Plugin {
 
     @PluginMethod public void editGarment(PluginCall call) { editOpenAiSelection(call, false); }
 
+    /** Same-view body edit. First reference is the target canvas; optional
+     * donor crops follow it. The mask is in target coordinates only. */
+    @PluginMethod public void editBodySelection(PluginCall call) {
+        final String quality = call.getString("quality"), model = call.getString("model"),
+            prompt = call.getString("prompt"), size = call.getString("size"),
+            baseUrl = call.getString("base"), maskUrl = call.getString("mask");
+        final var inputs = call.getArray("references");
+        if (!Boolean.TRUE.equals(call.getBoolean("consent", false)) || "auto".equals(size) ||
+            !OpenAiImageEdits.validForm(model, prompt, size, quality) || baseUrl == null || maskUrl == null ||
+            inputs == null || inputs.length() >= OpenAiImageEdits.MAX_REFERENCES) {
+            call.reject("请确认图片使用权限、OpenAI 模型、底图和目标编辑选区；参考图总数最多 6 张。", "INVALID_FORM");
+            return;
+        }
+        if (!GENERATING.compareAndSet(false, true)) { rejectBusy(call); return; }
+        IO.execute(() -> {
+            try {
+                var base = StudioImages.reference(baseUrl);
+                var mask = StudioImages.reference(maskUrl);
+                if (!matchesEditPng(base, size) || !matchesEditPng(mask, size)) throw new IllegalArgumentException("Invalid edit size");
+                var images = new ArrayList<StudioImages.Encoded>();
+                images.add(base);
+                long total = (long) base.bytes.length + mask.bytes.length;
+                if (total > OpenAiImageEdits.MAX_TOTAL_REFERENCE_BYTES) throw new IllegalArgumentException("References too large");
+                for (int index = 0; index < inputs.length(); index++) {
+                    Object value = inputs.opt(index);
+                    if (!(value instanceof String)) throw new IllegalArgumentException("Unsupported reference");
+                    var image = StudioImages.reference((String) value);
+                    total += image.bytes.length;
+                    if (total > OpenAiImageEdits.MAX_TOTAL_REFERENCE_BYTES) throw new IllegalArgumentException("References too large");
+                    images.add(image);
+                }
+                final StudioKeyVault.Credential credential;
+                try { credential = vault(CloudImageProviders.GPT).resolve(); }
+                catch (Exception failure) { call.reject("本机密钥不能解密，请清除后重新输入。", "KEY_STORAGE"); return; }
+                if (credential == null) { call.reject("请先配置 OpenAI 的 API Key。", "KEY_REQUIRED"); return; }
+                var png = OpenAiImageEdits.generate(credential.key, model, prompt, size, quality, images, mask);
+                call.resolve(new JSObject().put("dataUrl", StudioImages.pngDataUrl(png)));
+            } catch (IllegalArgumentException failure) {
+                call.reject("底图、裁切参考、编辑范围或返回图片不符合要求，请检查尺寸及用量。", "INVALID_REFERENCES");
+            } catch (OpenAiImageEdits.Failure failure) {
+                call.reject(failure.getMessage(), failure.code, failure.diagnostics);
+            } catch (Exception failure) {
+                call.reject("未收到可保存的局部修订结果。不会自动重试，请先核对用量。", "GENERATION_FAILURE");
+            } finally { GENERATING.set(false); }
+        });
+    }
+
     private void editOpenAiSelection(PluginCall call, boolean head) {
         final String quality = head ? "medium" : call.getString("quality");
         final String model = call.getString("model"), prompt = call.getString("prompt"), size = call.getString("size");

@@ -50,6 +50,7 @@ export function describeOutfitStyle(fields: OutfitStyleFields): string {
 export type AndroidPhoto = { dataUrl: string; name: string } | { cancelled: true }
 type HeadEditRequest = { model: string; prompt: string; size: string; base: string; identity: string; mask: string; consent: boolean }
 type GarmentEditRequest = Omit<HeadEditRequest, 'identity'> & { quality: string }
+export type BodySelectionEditRequest = GarmentEditRequest & { references: string[] }
 export type GenerationRequest = { provider: AndroidProvider; model: string; prompt: string; images: string[]; size: string; quality: string }
 export type ModerationReport = {
   model: string; id?: string; requestId?: string; flagged: boolean
@@ -95,6 +96,7 @@ interface RoleStudioBridge extends AndroidGalleryBridge, AndroidBackupBridge, Ga
   promptAgent(input: { model: string; maxTokens: number; operation: 'test' | 'optimize' | 'evaluate'; context: string; images: string[] }): Promise<Record<string, unknown>>
   generate(input: GenerationRequest): Promise<{ dataUrl: string }>
   editGarment(input: GarmentEditRequest): Promise<{ dataUrl: string }>
+  editBodySelection(input: BodySelectionEditRequest): Promise<{ dataUrl: string }>
   editHead(input: HeadEditRequest): Promise<{ dataUrl: string }>
   saveImage(input: { dataUrl: string; name: string }): Promise<void>
 }
@@ -155,6 +157,7 @@ export const androidStudio: RoleStudioBridge = {
   promptAgent: async input => bridge().promptAgent(input),
   generate: async (input) => bridge().generate(input),
   editGarment: async input => bridge().editGarment(input),
+  editBodySelection: async (input: BodySelectionEditRequest) => bridge().editBodySelection(input),
   editHead: async (input: HeadEditRequest) => bridge().editHead(input),
   saveImage: async (input) => bridge().saveImage(input),
 }

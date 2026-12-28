@@ -2,6 +2,7 @@ import { ANDROID_IMAGE_MODELS, getAndroidProvider, type AndroidProvider } from '
 import { MODEL_QUALITIES, type StoredImage, type Studio2Draft } from './androidFixedCharacter'
 import { isAndroidLocalImage } from './androidReferenceFavorites'
 import { idbRead, idbWrite, idbWriteMany } from './idbStorage'
+import type { CharacterLayoutSources } from './androidCharacterLayout'
 
 const MAX_MASTER_BYTES = 5 * 1024 * 1024
 const PREFIX = 'android_studio3_turnaround:'
@@ -92,6 +93,7 @@ export type Studio3Draft = Studio3Selection & { settings?: Studio3Settings; prom
 export type Studio3History = {
   id: string; assetName: string; version: number; createdAt: number; prompt: string; kind?: Studio3Output
   historySource?: { id: string; label: string }
+  composition?: { assetId: string; masterId: string; leftId: string; rearId: string; identityId?: string }
   // The old single-result slot did not record the submitted model or source ID.
   snapshot?: { assetId: string; masterId: string; provider: AndroidProvider; model: string; quality: string; size: string; promptVersion?: Studio3PromptVersion }
 }
@@ -104,8 +106,16 @@ export function createStudio3Record(assetId: string, assetName: string, version:
     ...(kind === 'character_card' ? { kind } : {}),
     snapshot: { assetId, masterId: master.id, ...settings } }
 }
+export function createLocalStudio3Record(assetId: string, assetName: string, version: number,
+    sources: CharacterLayoutSources, kind: Studio3Output): Studio3History {
+  return {id:crypto.randomUUID(),assetName,version,createdAt:Date.now(),
+    ...(kind==='character_card'?{kind}:{}),
+    prompt:kind==='character_card'?'本地角色卡：原身份图及已验收三视角等比排版，无模型请求，不补未知视角。':'本地三视图：正面母版、已验收左侧面、已验收背面等比排版，无模型请求。',
+    composition:{assetId,masterId:sources.front.id,leftId:sources.left.id,rearId:sources.rear.id,...(kind==='character_card'?{identityId:sources.identity.id}:{})}}
+}
 export const studio3ResultLabel = (item: Studio3History) =>
-  item.kind === 'character_card' ? '角色设定卡' : studio3PromptLabel(item.snapshot?.promptVersion)
+  item.composition ? (item.kind==='character_card'?'角色卡 · 本地排版':'三视图 · 本地排版')
+    : item.kind === 'character_card' ? '角色设定卡' : studio3PromptLabel(item.snapshot?.promptVersion)
 
 export const readStudio3Draft = () => idbRead<Studio3Draft>(DRAFT)
 export const writeStudio3Draft = (draft: Studio3Draft) => idbWrite(DRAFT, draft)

@@ -68,6 +68,22 @@ public class OpenAiImageEditsTest {
         assertTrue(payload.substring(mask).contains("Content-Type: image/png"));
     }
 
+    @Test public void bodyEditKeepsTargetFirstAndDonorCropsBeforeIndependentMask() throws Exception {
+        var png = new StudioImages.Encoded(new byte[]{42}, "image/png");
+        var jpeg = new StudioImages.Encoded(new byte[]{43}, "image/jpeg");
+        var request = OpenAiImageEdits.buildRequest("fixture", "gpt-image-2", "body edit", "1024x1536", "medium",
+            java.util.List.of(png, jpeg, png), png);
+        var stream = new Buffer();
+        request.body().writeTo(stream);
+        var payload = stream.readUtf8();
+        int base = payload.indexOf("filename=\"reference-1.png\"");
+        int donor1 = payload.indexOf("filename=\"reference-2.jpg\"");
+        int donor2 = payload.indexOf("filename=\"reference-3.png\"");
+        int mask = payload.indexOf("filename=\"head-mask.png\"");
+        assertTrue(base >= 0 && donor1 > base && donor2 > donor1 && mask > donor2);
+        assertTrue(request.body().isOneShot());
+    }
+
     @Test public void onlySupportedOptionsAndNonemptyPromptPass() {
         for (String model : new String[]{"gpt-image-2.6-flare", "gpt-image-2.6-sunburst", "gpt-image-2"}) {
             assertTrue(OpenAiImageEdits.validForm(model, "reference prompt", "auto", "high"));

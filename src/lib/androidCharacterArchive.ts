@@ -29,7 +29,7 @@ export const archiveVersionPrefix = ({ assetId, version, masterId }: Target) =>
 export function archiveTarget(assets: CharacterAsset[], result: Studio3History, manual?: ArchiveTargetSelection) {
   // Historical input is not a mother asset. Require an explicit destination,
   // and never let a manually selected destination redirect a mother-derived result.
-  const snapshot = result.snapshot
+  const snapshot = result.composition ?? result.snapshot
   const target = result.historySource ? manual : snapshot && { assetId: snapshot.assetId, version: result.version, masterId: snapshot.masterId }
   if (!target?.assetId) return
   const asset = assets.find(row => row.id === target.assetId)

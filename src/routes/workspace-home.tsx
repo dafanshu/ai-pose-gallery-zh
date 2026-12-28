@@ -23,6 +23,7 @@ function WorkspaceHome() {
       </Button>
       <p className="text-xs text-muted-foreground">{last.name} · 保留现有草稿</p>
     </section>}
+    <Button asChild variant="outline" className="min-h-11"><Link to="/characters">人物资产管理<ArrowRightIcon aria-hidden="true" /></Link></Button>
     <section className="space-y-2">
       <h2 className="text-sm font-semibold">按任务选工作台</h2>
       <div className="grid gap-2 sm:grid-cols-3">

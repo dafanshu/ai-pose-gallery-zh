@@ -1,3 +1,5 @@
+import { characterViewTarget, readCharacterViews, acceptedCharacterView, type CharacterViews } from '@/lib/androidCharacterViews'
+import { confirmedLayoutSources, renderCharacterLayout } from '@/lib/androidCharacterLayout'
 import { Studio3ViewEdit } from '@/components/studio/Studio3ViewEdit'
 import { AndroidHistoryImagePicker, historyImageSourceLabel } from '@/components/studio/AndroidHistoryImagePicker'
 import { AndroidStudioGenerateDock } from '@/components/studio/AndroidStudioGenerateDock'
@@ -17,7 +19,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Button } from '@/components/ui/button'
 import { ARCHIVE_ANGLES, archiveTarget, saveCharacterArchive, type ArchiveAngle, type ArchiveTargetSelection } from '@/lib/androidCharacterArchive'
 import { MODEL_QUALITIES, readStudio2, readStudio2Image, stageStudio2Image, type Studio2State } from '@/lib/androidFixedCharacter'
-import { CHARACTER_CARD_PROMPT, resolveStudio3Output, studio3ResultLabel, createStudio3Record, deleteStudio3History, generateStudio3, planStudio3, prepareStudio3Request, readStudio3Draft, readStudio3History, readStudio3HistoryImage, saveStudio3History, resolveStudio3PromptVersion, STUDIO3_PROMPT_VERSIONS, TURNAROUND_SIZE, studio3Prompt, studio3PromptLabel, writeStudio3Draft, type Studio3Draft, type Studio3History } from '@/lib/androidStudio3'
+import { CHARACTER_CARD_PROMPT, resolveStudio3Output, studio3ResultLabel, createStudio3Record, createLocalStudio3Record, deleteStudio3History, generateStudio3, planStudio3, prepareStudio3Request, readStudio3Draft, readStudio3History, readStudio3HistoryImage, saveStudio3History, resolveStudio3PromptVersion, STUDIO3_PROMPT_VERSIONS, TURNAROUND_SIZE, studio3Prompt, studio3PromptLabel, writeStudio3Draft, type Studio3Draft, type Studio3History } from '@/lib/androidStudio3'
 import { remoteBackupEntries, wakeRemoteBackups } from '@/lib/androidRemoteBackup'
 import { studio3BackupMetadata } from '@/lib/remoteBackupMetadata'
 import { isAndroidLocalImage } from '@/lib/androidReferenceFavorites'
@@ -84,6 +86,17 @@ function Studio3Page() {
   const asset = state?.assets.find(row => row.id === selection.assetId)
   const version = asset?.versions.find(row => row.number === selection.version)
   const master = historyReference?.image.image ?? version?.master
+  const [confirmedViews,setConfirmedViews]=useState<CharacterViews>()
+  const [confirmFront,setConfirmFront]=useState(false)
+  const [viewDataError,setViewDataError]=useState('')
+  useEffect(()=>{
+    setConfirmedViews(undefined);setConfirmFront(false);setViewDataError('')
+    if(!asset||!version||historyReference)return
+    let live=true;void readCharacterViews(characterViewTarget(asset,version)).then(rows=>{if(live)setConfirmedViews(rows)},cause=>{if(live)setViewDataError(cause instanceof Error?cause.message:'无法读取视角定稿')})
+    return()=>{live=false}
+  },[asset?.id,version?.number,version?.master.id,Boolean(historyReference)])
+  const left=confirmedViews&&acceptedCharacterView(confirmedViews.left)
+  const rear=confirmedViews&&acceptedCharacterView(confirmedViews.rear)
   const readMaster = historyReference ? async () => historyReference.image.value : readStudio2Image
   const settings = selection.settings ?? state?.draft
   const promptVersion = resolveStudio3PromptVersion(selection.promptVersion)
@@ -103,7 +116,7 @@ function Studio3Page() {
   const archiveImage = useHistoryImage(archiveItem?.id, unsaved)
   const viewEditImage = useHistoryImage(viewEdit?.id, unsaved)
   const archiveAssets = state?.assets ?? []
-  const canEditView = (item: Studio3History) => item.kind !== 'character_card' && Boolean(archiveTarget(archiveAssets, item))
+  const canEditView = (item: Studio3History) => !item.composition && item.kind !== 'character_card' && Boolean(archiveTarget(archiveAssets, item))
   const archivingCard = archiveItem?.kind === 'character_card'
   const archiveDestination = archiveItem && archiveTarget(archiveAssets, archiveItem, manualArchiveTarget)
   const canArchive = (item: Studio3History) => Boolean(item.historySource || archiveTarget(archiveAssets, item))
@@ -144,8 +157,9 @@ function Studio3Page() {
   }
   const restore = (item: Studio3History) => {
     const snapshot = item.snapshot
-    const matches = (state?.assets ?? []).filter(row => snapshot ? row.id === snapshot.assetId : row.name === item.assetName)
-      .filter(row => row.versions.some(v => v.number === item.version && (!snapshot || v.master.id === snapshot.masterId)))
+    const link=item.composition??snapshot
+    const matches = (state?.assets ?? []).filter(row => link ? row.id === link.assetId : row.name === item.assetName)
+      .filter(row => row.versions.some(v => v.number === item.version && (!link || v.master.id === link.masterId)))
     const match = matches.length === 1 ? matches[0] : undefined
     if (!match) { toast.error('本机找不到唯一匹配的母版版本，当前表单未更改。'); return }
     if (snapshot && !getAndroidProvider(snapshot.provider)?.models.some(model => model.value === snapshot.model)) {
@@ -157,7 +171,7 @@ function Studio3Page() {
       { provider: snapshot.provider, model: snapshot.model, quality: snapshot.quality } })
     setPreviewId(undefined)
     formSection.current?.scrollIntoView({ block: 'start' })
-    toast.success(snapshot ? '已还原当时表单，未重新生成' : '已还原母版版本。旧记录未保存厂商与模型，沿用合成台 2 当前设置。')
+    toast.success(item.composition ? '已定位历史母版版本；本地排版前需核对当前定稿与历史记录中的视角来源。' : snapshot ? '已还原当时表单，未重新生成' : '已还原母版版本。旧记录未保存厂商与模型，沿用合成台 2 当前设置。')
   }
   const remove = async (id: string) => {
     if (pending.current) return
@@ -192,18 +206,28 @@ function Studio3Page() {
     } finally { pending.current = false; setArchiving(false) }
   }
 
-  const generate = async () => {
+  const generate = async (local = false) => {
     if (!master || (!historyReference && (!asset || !version)) || pending.current || !historyReady) return
+    if(local&&(!asset||!version||historyReference||!confirmedViews||!left||!rear||!confirmFront))return
     pending.current = true
     setBusy(true)
     setError('')
     setGenerationDiagnostic('')
     try {
-      const plan = planStudio3(master, settings, promptVersion, output)
-      const dataUrl = await generateStudio3(plan, readMaster, androidStudio.generate)
-      const item = historyReference
-        ? createStudio3Record('', historyReference.source.label, 0, plan, historyReference.source)
-        : createStudio3Record(asset!.id, asset!.name, version!.number, plan)
+      let dataUrl: string, item: Studio3History
+      if(local){
+        const fresh=await readCharacterViews(characterViewTarget(asset!,version!))
+        const sources=confirmedLayoutSources(asset!,version!,fresh)
+        if(sources.left.id!==left!.image.id||sources.rear.id!==rear!.image.id)throw Error('当前已确认视角发生变化，请重新打开合成台3核对定稿')
+        dataUrl=await renderCharacterLayout(sources,output,readStudio2Image)
+        item=createLocalStudio3Record(asset!.id,asset!.name,version!.number,sources,output)
+      }else{
+        const plan = planStudio3(master, settings, promptVersion, output)
+        dataUrl = await generateStudio3(plan, readMaster, androidStudio.generate)
+        item = historyReference
+          ? createStudio3Record('', historyReference.source.label, 0, plan, historyReference.source)
+          : createStudio3Record(asset!.id, asset!.name, version!.number, plan)
+      }
       if (live.current) setUnsaved({ item, dataUrl })
       let entries: [string, unknown][] = []
       let backupProblem = false
@@ -247,7 +271,7 @@ function Studio3Page() {
     <section ref={formSection} className="min-w-0 scroll-mt-28 space-y-3 rounded-lg border p-3">
       <h2 className="text-sm font-semibold">造型母版</h2>
       {loading ? <p role="status" className="text-sm">正在读取本机母版…</p> : !state?.assets.length ?
-        <p className="text-sm text-muted-foreground">本机还没有已保存的造型母版。<Link to="/studio2" search={{ source: undefined }} className="text-primary underline">去合成台 2 建立母版</Link></p> :
+        <p className="text-sm text-muted-foreground">本机还没有已保存的造型母版。<Link to="/characters" search={{ from: 'studio3' }} className="text-primary underline">去人物资产管理建立母版</Link></p> :
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
           <p className="min-w-0 break-words text-sm" aria-label="当前母版版本">
             {asset && version ? asset.name + (asset.versions.length === 1 ? ` · V${version.number}` : '') : '尚未选用母版'}
@@ -265,6 +289,7 @@ function Studio3Page() {
         onSelect={pick} />}
       {asset && version && <div className="flex flex-wrap gap-2">
         <AndroidCharacterArchive asset={asset} version={version} disabled={busy || archiving} />
+        <Button variant="outline" className="min-h-11" asChild><Link to="/characters" search={{from:'studio3',assetId:asset.id,version:version.number}}>完善当前人物</Link></Button>
       </div>}
       <div className="flex flex-wrap gap-2">
         <Button type="button" variant="outline" className="min-h-11" disabled={busy || archiving || loading}
@@ -288,6 +313,15 @@ function Studio3Page() {
         <AndroidCharacterReferencePreview label="形体基准" image={version.shape} note={version.shape ? '仅供核对' : undefined} />
       </div>}
       <p className="text-xs text-muted-foreground">{historyReference ? '本次只发送选中的历史参考图。' : '生成时只发送造型母版，身份图和形体基准仅供本机预览。全身母版保留头脚，半身母版不补画。'}</p>
+      {!historyReference&&asset&&version&&<section className="space-y-2 rounded-lg border bg-card p-3" aria-label="已验收视角本地排版">
+        <h3 className="text-sm font-semibold">已验收视角 · 本地排版</h3>
+        {viewDataError&&<p role="alert" className="text-xs text-destructive">{viewDataError}</p>}
+        <div className="grid grid-cols-3 gap-2"><AndroidCharacterReferencePreview image={version.master} label="正面母版"/><AndroidCharacterReferencePreview image={left?.image} label="已确认左侧面"/><AndroidCharacterReferencePreview image={rear?.image} label="已确认背面"/></div>
+        {left&&rear?<><label className="flex items-center gap-2 min-h-11 text-sm"><input type="checkbox" checked={confirmFront} disabled={busy} onChange={e=>setConfirmFront(e.target.checked)}/>我确认造型母版是正面全身图，三张定稿的身份及造型一致。</label>
+          <Button className="min-h-11 w-full" disabled={!confirmFront||busy||loading||!historyReady} onClick={()=>void generate(true)}>本地排版{outputLabel}（不生图）</Button>
+          <p className="text-xs text-muted-foreground">等比例排版已验收的图，不重绘人体。角色卡为三个已确认视角及原身份图，不补未确认的45°或细节；原 AI 角色卡路径保留。</p></>:
+          <p className="text-xs text-muted-foreground">先在人物资产管理确认左侧面与背面，便可用原正面母版本地组图。现有 AI 生成路径仍可使用。</p>}
+      </section>}
       <details className="space-y-2 rounded-lg border px-3 pb-2">
         <summary className="min-h-11 cursor-pointer py-2.5 text-sm font-medium">
           生成设置
@@ -360,7 +394,7 @@ function Studio3Page() {
         {image.url ? <img className="mx-auto max-h-[65dvh] w-full object-contain" src={image.url} alt={latest.kind === 'character_card' ? '角色设定卡' : '角色三视图，从左到右为正面、左侧面、背面'} />
           : <span className="text-sm text-muted-foreground">{image.failed ? '无法读取原图' : '正在读取原图…'}</span>}
       </button>
-      <p className="text-xs text-muted-foreground">{latest.kind === 'character_card' ? '请对照母版核对身份、服装和细节。新视角和细节由模型补全，结果不会替换母版。' : '请对照母版验收姿势、服装和比例。侧背面不可见细节由模型补全，不是精确测绘图。'}</p>
+      <p className="text-xs text-muted-foreground">{latest.composition ? '已验收原图本地等比排版，未调用模型；如需修改视角，请返回人物资产管理。' : latest.kind === 'character_card' ? '请对照母版核对身份、服装和细节。新视角和细节由模型补全，结果不会替换母版。' : '请对照母版验收姿势、服装和比例。侧背面不可见细节由模型补全，不是精确测绘图。'}</p>
     </section>}
     <details ref={historySection} open={historyOpen} onToggle={event => setHistoryOpen(event.currentTarget.open)}
       className="min-w-0 scroll-mt-28 space-y-2 rounded-lg border p-3">
@@ -374,7 +408,7 @@ function Studio3Page() {
         <div className="w-28 min-w-0"><HistoryThumbnail id={item.id} onOpen={() => setPreviewId(item.id)} /></div>
         <div className="min-w-0 flex-1 space-y-1 break-words">
           <p className="break-words text-sm">{item.assetName}{!item.historySource && ' · V' + item.version} · {studio3ResultLabel(item)} · {new Date(item.createdAt).toLocaleString()}</p>
-          <p className="text-xs text-muted-foreground">{item.snapshot ? `${getAndroidProvider(item.snapshot.provider)?.name ?? item.snapshot.provider} · ${item.snapshot.model}` : '旧版结果 · 未记录模型'}</p>
+          <p className="text-xs text-muted-foreground">{item.composition ? '本地排版 · 未调用模型' : item.snapshot ? `${getAndroidProvider(item.snapshot.provider)?.name ?? item.snapshot.provider} · ${item.snapshot.model}` : '旧版结果 · 未记录模型'}</p>
           <StudioResultActions subject={item.assetName}>{close => <>
             {!item.historySource && <Button type="button" variant="outline" disabled={busy || loading} onClick={() => close(() => restore(item))}>还原当时表单</Button>}
             {canArchive(item) && <Button type="button" variant="outline" className="min-h-11"
@@ -386,7 +420,7 @@ function Studio3Page() {
             <Button type="button" variant="outline" onClick={() => copyPrompt(item.prompt)}>复制提示词</Button>
             <details className="text-xs">
               <summary className="cursor-pointer">查看当时的表单和提示词</summary>
-              <p className="mt-2 text-muted-foreground">{item.historySource ? '参考：' + item.assetName : '母版：' + item.assetName + ' V' + item.version}{item.snapshot ? ` · ${item.snapshot.model} · ${item.snapshot.size} · 质量 ${item.snapshot.quality}` : ' · 旧版未记录生成参数'}</p>
+              <p className="mt-2 text-muted-foreground">{item.historySource ? '参考：' + item.assetName : '母版：' + item.assetName + ' V' + item.version}{item.composition ? ' · 采用已确认三视角，本地排版' : item.snapshot ? ` · ${item.snapshot.model} · ${item.snapshot.size} · 质量 ${item.snapshot.quality}` : ' · 旧版未记录生成参数'}</p>
               <pre className="mt-2 whitespace-pre-wrap break-words select-text">{item.prompt}</pre>
             </details>
             <div className="mt-1 grid border-t pt-2">
