@@ -1,0 +1,65 @@
+name: Retire only legacy gallery public routes
+on:
+  push:
+    branches: [feat/android-personal-app]
+    paths: ['.github/workflows/gallery-retire-legacy.yml']
+permissions:
+  contents: read
+concurrency:
+  group: role-studio-gallery-pages
+  cancel-in-progress: false
+jobs:
+  retire:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    environment: android-personal-signing
+    steps:
+      - name: Verify replacement APK and Pages, close old gallery direct and preview routes
+        shell: bash
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.ROLE_STUDIO_CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.ROLE_STUDIO_CLOUDFLARE_ACCOUNT_ID }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test -n "${CLOUDFLARE_API_TOKEN:-}"
+          [[ "${CLOUDFLARE_ACCOUNT_ID:-}" =~ ^[0-9a-fA-F]{32}$ ]]
+          base="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID"
+          pages="https://role-studio-gallery.pages.dev"
+          tmp=$(mktemp -d)
+          trap 'rm -rf -- "$tmp"' EXIT
+          api() {
+            local path="$1" method="${2:-GET}" data="${3:-}"
+            local args=()
+            if [[ -n "$data" ]]; then args=(-H 'Content-Type: application/json' --data "$data"); fi
+            local status
+            status=$(curl -sS --max-time 30 -o "$tmp/result.json" -w '%{http_code}' -X "$method" -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "${args[@]}" "$base/$path")
+            echo "Cloudflare $method $path HTTP $status"
+            jq -e '.success == true' "$tmp/result.json" >/dev/null
+          }
+          check_pages() {
+            curl -fsS --max-time 20 "$pages/" -o "$tmp/index"
+            grep -q 'ROLE STUDIO' "$tmp/index"
+            curl -fsS --max-time 20 "$pages/api/works" -o "$tmp/list.json"
+            jq -e '(.works|type=="array") and all(.works[]; (.imageUrl|type=="string") and (.imageUrl|startswith("/api/works/"))) and (.hasMore|type=="boolean")' "$tmp/list.json" >/dev/null
+            lock=$(curl -sS --max-time 20 -o "$tmp/lock.json" -w '%{http_code}' "$pages/api/admin/usage")
+            [[ "$lock" == 401 || "$lock" == 503 ]]
+            jq -e '.error|type=="string"' "$tmp/lock.json" >/dev/null
+          }
+          # Only enable this workflow after the replacement APK has been independently downloaded and verified.
+          curl -fsS --max-time 20 -H "Authorization: Bearer $GH_TOKEN" "https://api.github.com/repos/$GITHUB_REPOSITORY/releases/tags/role-studio-android-v1127" -o "$tmp/release.json"
+          jq -e '.tag_name=="role-studio-android-v1127" and any(.assets[]; .name=="role-studio-personal-1127.apk" and .size>0)' "$tmp/release.json" >/dev/null
+          api pages/projects/role-studio-gallery
+          jq -e '.result.subdomain=="role-studio-gallery.pages.dev"' "$tmp/result.json" >/dev/null
+          check_pages
+          api workers/scripts/role-studio-download/subdomain
+          jq -e '.result.enabled==true' "$tmp/result.json" >/dev/null
+          api workers/scripts/role-studio-gallery/subdomain
+          # Retire only the gallery worker's old direct URL and preview URLs. No account subdomain or other Worker change.
+          api workers/scripts/role-studio-gallery/subdomain POST '{"enabled":false,"previews_enabled":false}'
+          api workers/scripts/role-studio-gallery/subdomain
+          jq -e '.result.enabled==false and .result.previews_enabled==false' "$tmp/result.json" >/dev/null
+          api workers/scripts/role-studio-download/subdomain
+          jq -e '.result.enabled==true' "$tmp/result.json" >/dev/null
+          check_pages
+          echo 'PASS: legacy gallery direct and preview URLs disabled; Pages and APK download Worker stay available.'
