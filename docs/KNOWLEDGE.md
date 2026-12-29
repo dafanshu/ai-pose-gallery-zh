@@ -40,6 +40,7 @@
 - 已验证：中性 Pages 项目由用户手动创建。原流水线重复创建和关停旧 Worker 的时序不安全；已改为复用现有 Pages，先验证授权、绑定及公开只读接口，再发布新版 APP。1127 发布下载与域名检查通过后，按用户要求 [关闭旧作品展公网及预览地址](https://github.com/dafanshu/ai-pose-gallery-zh/actions/runs/52209894348)。旧首页及列表实测 HTTP 404，新 Pages 图片 200，APK 更新仍为 1127；旧版 APP 的作品展需覆盖升级。关闭公网访问不能删除历史记录中的旧域名。
 - 已验证部署经验（2026-12-28）：[首次 Pages 迁移 CI](https://github.com/dafanshu/ai-pose-gallery-zh/actions/runs/52208757225) 读取已创建项目和两 Worker 权限均 HTTP 200，Wrangler 4.171.0 明确拒绝 Pages 自定义 --config 路径；用隔离目录的默认 wrangler.json，不修改原 Worker 的配置。部署重试在 [52209046428](https://github.com/dafanshu/ai-pose-gallery-zh/actions/runs/52209046428) 成功；实测新旧公开列表一致，新图 200、匿名管理 401、不存在图片 404。
 - 已核迁移边界：旧 Android 凭证与原 origin 绑定，只换 URL 将导致已保存凭证被判定为未配置。新实现仅接受已知旧绑定的哈希，首次使用时通过固定新域名验证只读额度接口然后原子更新绑定。验证失败保留原凭证；不回显、不访问旧域名、不允许任意来源。原生回归测试验证迁移顺序、未知来源及失败不保存；[1127 发布 CI](https://github.com/dafanshu/ai-pose-gallery-zh/actions/runs/52209404636) 通过，实际下载 APK 解包确认旧完整主机名不再嵌入 dex 或前端 JS。已保存凭证的实际云端迁移与认证操作仍待真机验证。
+- 约束：成果卡片标明本机发布关联（未发布、已发布、已撤下、待确认、状态未知）；未读取成功或云端未确认不标成已发布。发布及撤下确认后刷新标记，通过既有对话框按需核对云端，不在每张卡片加载时查询，避免额外配额消耗；删除本机历史不撤下云端。
 - 证据：[Pages 部署脚本](../.github/workflows/gallery-pages-deploy.yml)，[APK 自动更新](ANDROID-UPDATES.md)，[固定签名](ANDROID-PERSONAL-SIGNING.md)，[Android CI](../.github/workflows/android-preview.yml)。
 
 ## K-06 素材和模板授权

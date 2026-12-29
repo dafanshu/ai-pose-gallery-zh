@@ -109,7 +109,12 @@ export function GalleryPublishDialog({rowKey,loadOriginal,onClose,onChanged}:{ro
             if(!live)return
             setWork(result);setTitle(result.title);setCat(category(result.category))
             if(result.status==='published')return
-          } catch(e){if(!(e instanceof GalleryError&&e.status===404))throw e}
+          } catch(e){
+            if(!(e instanceof GalleryError&&e.status===404))throw e
+            // A missing cloud ID is not proof of withdrawal. Preserve its identity for
+            // safe retry, but no longer present an old published record as confirmed.
+            if(previous.status==='published')await savePublication(rowKey,previous.id,'pending')
+          }
         }
         if(status.configured){
           const original=await loadOriginal()
@@ -188,7 +193,7 @@ export function GalleryManagerDialog({onClose,onChanged}:{onClose:()=>void;onCha
         <Button type="button" variant="outline" size="sm" disabled={busy} onClick={()=>{setSelected(w);setTitle(w.title);setCat(category(w.category));setConfirm(false)}}>管理</Button>
         {selected?.id===w.id&&<div className="space-y-2 rounded-md bg-muted/30 p-2">
           {w.status==='published'&&w.kind==='ai'&&<><Input aria-label="编辑公开标题" value={title} maxLength={80} onChange={e=>setTitle(e.target.value)} disabled={busy}/><Category value={cat} onChange={setCat} disabled={busy}/><Button disabled={busy||!validGalleryTitle(title)} onClick={()=>void run(async()=>{await galleryEdit(w.id,title.trim(),cat);await refresh(page);onChanged();toast.success('作品信息已更新')})}>保存信息</Button></>}
-          {confirm?<div className="space-y-1"><p className="text-xs text-destructive">撤下后公开链接不可访问；已保存的副本无法收回，本机原图保留。</p><Button variant="destructive" disabled={busy} onClick={()=>void run(async()=>{await galleryWithdraw(w.id);await updatePublicationById(w.id,'withdrawn');await refresh(page);onChanged();toast.success('作品已撤下')})}>确认撤下</Button><Button variant="ghost" disabled={busy} onClick={()=>setConfirm(false)}>取消</Button></div>:<Button variant="outline" className="text-destructive" disabled={busy} onClick={()=>setConfirm(true)}>撤下作品</Button>}
+          {confirm?<div className="space-y-1"><p className="text-xs text-destructive">撤下后公开链接不可访问；已保存的副本无法收回，本机原图保留。</p><Button variant="destructive" disabled={busy} onClick={()=>void run(async()=>{await galleryWithdraw(w.id);await updatePublicationById(w.id,'withdrawn');onChanged();toast.success('作品已撤下');await refresh(page)})}>确认撤下</Button><Button variant="ghost" disabled={busy} onClick={()=>setConfirm(false)}>取消</Button></div>:<Button variant="outline" className="text-destructive" disabled={busy} onClick={()=>setConfirm(true)}>撤下作品</Button>}
         </div>}
       </div>)}
       <div className="flex items-center justify-between"><Button variant="outline" disabled={busy||page===1} onClick={()=>void run(()=>refresh(page-1))}>上一页</Button><span className="text-xs">第 {page} 页</span><Button variant="outline" disabled={busy||!more} onClick={()=>void run(()=>refresh(page+1))}>下一页</Button></div>

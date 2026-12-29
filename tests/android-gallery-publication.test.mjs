@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { GALLERY_ORIGIN, GALLERY_CATEGORIES, validGalleryTitle, newPublicationId } from '../src/lib/androidGalleryPublication.ts'
+import { GALLERY_ORIGIN, GALLERY_CATEGORIES, validGalleryTitle, newPublicationId, readResultPublicationState, RESULT_PUBLICATION_LABEL, RESULT_PUBLICATION_ACTION } from '../src/lib/androidGalleryPublication.ts'
 test('gallery destination, separate public title and stable-size identity',()=>{
   assert.equal(GALLERY_ORIGIN,'https://role-studio-gallery.pages.dev')
   assert.equal(GALLERY_CATEGORIES.includes('测试'),false)
@@ -25,4 +25,21 @@ test('all gallery actions target neutral Pages and publication still requires ex
   assert.match(ui,/consent:true\}/)
   assert.match(publisher,/if\(!consent\)throw new IllegalArgumentException/)
   assert.doesNotMatch(ui+publisher+bridge,/temporaryConsent|role-studio-gallery\.\d+\.workers\.dev/)
+})
+
+test('result publication badge reflects local success, withdrawn history, unknown and unconfirmed states',async()=>{
+  const key='studio3:picture'
+  assert.equal(await readResultPublicationState(key,async()=>undefined),'unpublished')
+  for(const status of ['published','withdrawn','pending']){
+    assert.equal(await readResultPublicationState(key,async()=>({rowKey:key,id:'test-id',status})),status)
+  }
+  assert.equal(await readResultPublicationState(key,async()=>{throw Error('IDB unavailable')}),'unavailable')
+  assert.equal(await readResultPublicationState(key,async()=>({rowKey:'studio2:picture',id:'test-id',status:'published'})),'unavailable')
+  assert.equal(await readResultPublicationState(key,async()=>({rowKey:key,id:'',status:'published'})),'unavailable')
+  assert.equal(await readResultPublicationState(key,async()=>({rowKey:key,id:'test-id',status:'invalid'})),'unavailable')
+  assert.deepEqual(['unpublished','published','withdrawn','pending','loading','unavailable'].map(s=>RESULT_PUBLICATION_LABEL[s]),
+    ['未发布','已发布','已撤下','待确认','读取中','状态未知'])
+  assert.equal(RESULT_PUBLICATION_ACTION.published,'查看发布状态')
+  assert.equal(RESULT_PUBLICATION_ACTION.withdrawn,'重新发布到作品展')
+  assert.equal(RESULT_PUBLICATION_ACTION.pending,'查看发布状态')
 })

@@ -1,5 +1,6 @@
 import { GalleryManagerDialog, GalleryPublishDialog } from '@/components/studio/AndroidGalleryPublication'
-import { readPublication, type GalleryState } from '@/lib/androidGalleryPublication'
+import { readResultPublicationState, RESULT_PUBLICATION_ACTION, RESULT_PUBLICATION_LABEL, type ResultPublicationState } from '@/lib/androidGalleryPublication'
+import { Badge } from '@/components/ui/badge'
 import { AndroidFrontFaceResource } from '@/components/studio/AndroidFrontFaceResource'
 import { HistoryDeleteConfirmation } from '@/components/studio/HistoryDeleteConfirmation'
 import { StudioResultActions } from '@/components/studio/StudioResultActions'
@@ -130,6 +131,7 @@ function ResultsPage() {
           <h1 className="text-xl font-semibold">成果</h1>
           <p className="mt-1 text-sm text-muted-foreground">只显示本机生成记录。各合成台的历史仍独立保存。</p>
           <Button type="button" variant="outline" size="sm" className="mt-2 min-h-11" onClick={()=>setGalleryManaging(true)}>作品展管理</Button>
+          <p className="mt-1 text-xs text-muted-foreground">发布标记基于本机记录；可在更多操作中查询云端状态。</p>
         </div>
       </div>
       <div className="flex flex-wrap gap-2" role="group" aria-label="按合成台筛选" data-no-pull-back>
@@ -177,9 +179,13 @@ function ResultsPage() {
 function ResultTile({ row, onOpen, onDelete, onPublish, galleryRevision }: { row: ResultRow; onOpen: () => void; onDelete: () => void; onPublish: () => void; galleryRevision: number }) {
   const target = useRef<HTMLButtonElement>(null)
   const [thumb, setThumb] = useState<string>()
-  const [publication, setPublication] = useState<GalleryState>()
+  const [publication, setPublication] = useState<ResultPublicationState>('loading')
   const localKey = resultKey(row)
-  useEffect(()=>{let live=true;void readPublication(localKey).then(r=>{if(live)setPublication(r?.status)},()=>{});return()=>{live=false}},[localKey,galleryRevision])
+  useEffect(() => {
+    let live = true
+    void readResultPublicationState(localKey).then(status => { if (live) setPublication(status) })
+    return () => { live = false }
+  }, [localKey, galleryRevision])
   const { loadHistoryItem } = useStudio()
   useEffect(() => {
     let active = true
@@ -223,12 +229,20 @@ function ResultTile({ row, onOpen, onDelete, onPublish, galleryRevision }: { row
       {RESULT_SOURCE_LABEL[row.source]}{row.item.createdAt > 0 && row.item.createdAt <= 8.64e15 ? ' · ' + day.format(row.item.createdAt) : ''}
     </span>
     </button>
-    {publication && publication !== 'withdrawn' && <p className="text-xs text-muted-foreground">{publication === 'published' ? '已发布到作品展' : '发布状态待确认'}</p>}
-    <StudioResultActions subject={resultTitle(row)}>{close => <>
-      <Button type="button" variant="outline" className="min-h-11" onClick={() => close(onPublish)}>{publication==='published'?'查看发布状态':'发布到作品展'}</Button>
-      <Button type="button" variant="outline" className="min-h-11 text-destructive"
-        onClick={() => close(onDelete)}>删除本机记录</Button>
-    </>}</StudioResultActions>
+    <div className="mt-1 flex min-w-0 flex-wrap items-center justify-between gap-x-1 gap-y-0">
+      <Badge variant="outline" data-gallery-state={publication} aria-label={`作品展：${RESULT_PUBLICATION_LABEL[publication]}`}
+        className={publication === 'published' ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-800 dark:text-emerald-300'
+          : publication === 'pending' || publication === 'unavailable' ? 'border-amber-500/40 bg-amber-500/15 text-amber-800 dark:text-amber-300'
+          : publication === 'withdrawn' ? 'border-border bg-muted text-foreground'
+          : 'text-muted-foreground'}>
+        {RESULT_PUBLICATION_LABEL[publication]}
+      </Badge>
+      <StudioResultActions subject={resultTitle(row)}>{close => <>
+        <Button type="button" variant="outline" className="min-h-11" onClick={() => close(onPublish)}>{RESULT_PUBLICATION_ACTION[publication]}</Button>
+        <Button type="button" variant="outline" className="min-h-11 text-destructive"
+          onClick={() => close(onDelete)}>删除本机记录</Button>
+      </>}</StudioResultActions>
+    </div>
   </article>
 }
 

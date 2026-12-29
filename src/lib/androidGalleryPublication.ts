@@ -7,6 +7,16 @@ export const GALLERY_ORIGIN = 'https://role-studio-gallery.pages.dev'
 export const GALLERY_CATEGORIES = ['人物', '穿搭', '角色设定', '场景', '其他'] as const
 export type GalleryCategory = typeof GALLERY_CATEGORIES[number]
 export type GalleryState = 'pending' | 'published' | 'withdrawn'
+export type ResultPublicationState = GalleryState | 'unpublished' | 'loading' | 'unavailable'
+// This describes the local publication record, not a fresh cloud observation.
+export const RESULT_PUBLICATION_LABEL: Record<ResultPublicationState, string> = {
+  unpublished: '未发布', published: '已发布', withdrawn: '已撤下',
+  pending: '待确认', loading: '读取中', unavailable: '状态未知',
+}
+export const RESULT_PUBLICATION_ACTION: Record<ResultPublicationState, string> = {
+  unpublished: '发布到作品展', published: '查看发布状态', withdrawn: '重新发布到作品展',
+  pending: '查看发布状态', loading: '查看发布状态', unavailable: '查看发布状态',
+}
 export type GalleryWork = { id: string; title: string; category: GalleryCategory | '测试'; kind: 'ai' | 'test'; status: GalleryState; createdAt: string; updatedAt: string; imageUrl: string | null }
 export type GalleryUsage = { reservedBytes: number; published: number; newToday: number; readToday: number; writeToday: number; maxBytes: number; maxItems: number; maxNewToday: number; maxReadsToday: number; maxWritesToday: number }
 export type GalleryRequest =
@@ -32,6 +42,14 @@ type LocalPublication = { rowKey: string; id: string; status: GalleryState }
 const prefix = () => storageKey('gallery-publication:')
 const key = (rowKey: string) => prefix() + rowKey
 export const readPublication = (rowKey: string) => idbRead<LocalPublication>(key(rowKey))
+export async function readResultPublicationState(rowKey: string, read = readPublication): Promise<ResultPublicationState> {
+  try {
+    const record = await read(rowKey)
+    if (record === undefined) return 'unpublished'
+    if (record?.rowKey === rowKey && record.id && ['published', 'withdrawn', 'pending'].includes(record.status)) return record.status
+    return 'unavailable'
+  } catch { return 'unavailable' }
+}
 export async function savePublication(rowKey: string, id: string, status: GalleryState) {
   await idbWrite(key(rowKey), { rowKey, id, status } satisfies LocalPublication)
 }
