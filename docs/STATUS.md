@@ -1,16 +1,16 @@
 # Role Studio｜研发状态
 
-更新时间：2026-12-29。基线为合成台 1 背面补正面业务提交 [4784662ad056ec07e814e9f1c1b498cfcbf23955](https://github.com/dafanshu/ai-pose-gallery-zh/commit/4784662ad056ec07e814e9f1c1b498cfcbf23955)。1129 已签名发布，业务提交 [ea29eef](https://github.com/dafanshu/ai-pose-gallery-zh/commit/ea29eef354de3a2acdff4092be5a777e75acb472)；1130 已签名发布，业务提交 [1c5e9c6](https://github.com/dafanshu/ai-pose-gallery-zh/commit/1c5e9c6350d56efd3424344ff55c459c3fe1feaa)。下一次任务先通过远端分支实际提交核对本页是否仍然最新。
+更新时间：2026-12-29。基线为合成台 1 背面补正面业务提交 [4784662ad056ec07e814e9f1c1b498cfcbf23955](https://github.com/dafanshu/ai-pose-gallery-zh/commit/4784662ad056ec07e814e9f1c1b498cfcbf23955)。1129 已签名发布，业务提交 [ea29eef](https://github.com/dafanshu/ai-pose-gallery-zh/commit/ea29eef354de3a2acdff4092be5a777e75acb472)；1130 已签名发布，业务提交 [1c5e9c6](https://github.com/dafanshu/ai-pose-gallery-zh/commit/1c5e9c6350d56efd3424344ff55c459c3fe1feaa)。1131 已签名发布，业务提交 [c0e5989](https://github.com/dafanshu/ai-pose-gallery-zh/commit/c0e5989cd8a51c2eb2c27c8e58e75e900b8e092b)。下一次任务先通过远端分支实际提交核对本页是否仍然最新。
 
 ## 当前版本与验收
 
 | 项目 | 状态 / 证据 |
 |---|---|
 | Android 维护分支 | `feat/android-personal-app` |
-| 最新已验证发布 | 1130，包名与既有 Android 个人版一致。[Actions 构建、签名与 Cloudflare 镜像](https://github.com/dafanshu/ai-pose-gallery-zh/actions/runs/52454476400) 均 success |
-| 源码与构建 | 332 项 JS/TS 测试全部通过；前端 TypeScript/Vite 构建通过；Android 原生测试及签名检查在 CI 通过。 |
-| 实际下载 | 2026-12-29 Cloudflare 清单版本 1130，APK HTTP 200，9,762,085 bytes，SHA-256 与清单一致（`52053bac45480ccd191ea886bd7ce41a53e1403afeb7afd47103eb851b615985`）；解包确认背面候选单人单机位新提示词。1129 历史验收见下文。 |
-| 模拟/真机 | 1130 已通过 390×844 Chromium 正常操作入口、合成测试素材与模拟原生桥回归；真实设备、真实模型未调用，待用户实际验收。 |
+| 最新已验证发布 | 1131，包名与既有 Android 个人版一致。[Actions 构建、签名与 Cloudflare 镜像](https://github.com/dafanshu/ai-pose-gallery-zh/actions/runs/52459298336) 均 success |
+| 源码与构建 | 333 项 JS/TS 测试全部通过；前端 TypeScript/Vite 构建通过；Android 原生测试及签名检查在 CI 通过。 |
+| 实际下载 | 2026-12-29 Cloudflare 清单版本 1131，实际 APK 下载 9,762,085 bytes，SHA-256 与清单一致（`38875c67bf9eaacc56e04ba7e1a9f062cbda31b1522bba54ede3a2cc27ff630d`）；解包核对自适应画布代码。 |
+| 模拟/真机 | 1131 已通过 390×844 Chromium 实际入口排版及导出 PNG 验证；真实设备、真实模型未调用，待用户实际验收。 |
 | 业务变化 | 三类 Android 凭证共用普通可选择、视觉遮挡输入组件；作品展提供原生复制粘贴。见 [K-01](KNOWLEDGE.md#k-01-凭证交互2026-12-28)。1127 打开/发布/管理统一为中性 Pages；首次使用已知旧绑定验证额度再原子迁移；保留复制粘贴及公开发布确认。1128 增加合成台 1 背面补正面选项，仅在确认整图背面基准及姿势文字模式后启用。无新生图请求或上传私人素材 |
 | 作品展 | 1125 临时 Worker 真实云端合成测试数据联调通过；中性 Pages 地址已创建且筹备页可访问，[Pages 正式部署](https://github.com/dafanshu/ai-pose-gallery-zh/actions/runs/52209046428)通过；实测新旧公开列表一致（不披露内容），新域名图片 200、匿名管理 401、未知图片 404。1127 APP 发布已实测；[旧公网及预览地址退役 CI](https://github.com/dafanshu/ai-pose-gallery-zh/actions/runs/52209894348) success，旧首页和列表 HTTP 404；新 Pages 列表和图片 HTTP 200（1127 切换时 APK 更新清单未受影响，现已正常更新 1128） |
 | 工程知识 | 第一阶段：根 AGENTS、PROJECT、KNOWLEDGE、STATUS 四类入口；保留既有专项文档和代码。后续三至五个真实任务再验证跨会话继承能力 |
@@ -55,4 +55,4 @@
 ## 合成台 3 本地三视图顶部留白（2026-12-29）
 
 - 远端基线：维护分支 `126edf2e8701c6c79d6789121229f47c7096aaf1`，已发布 1130。固定 1536×1024 画布在 2:3 原图等比缩至 512×768 后底对齐，产生 256px 顶部空白。独立三视图改按共同等比高度确定画布；保留三等宽区、原图完整与相同高度，角色卡专用布局、AI 生成、原有历史与母版不变。
-- 验收：333 项 JS/TS 测试通过，Android 前端构建、lint（既有警告）通过；390×844 Chromium 正常入口实测合成素材输出 PNG 1536×768，首尾行像素无新增空白，未调用模型。尚未推送正式发布、未验真机；旧历史图不会被重写，可在新版重新本地排版。
+- 验收：333 项 JS/TS 测试通过，Android 前端构建、lint（既有警告）通过；390×844 Chromium 正常入口实测合成素材输出 PNG 1536×768，首尾行像素无新增空白，未调用模型。已获用户推送授权并正式发布 1131，CI run 131 同签名、原生测试、Cloudflare 更新验证通过；独立实际下载和 APK 解包、SHA-256 验证通过。未验真机；旧历史图不会被重写，可在新版重新本地排版。
