@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { androidStudio } from '@/lib/androidStudio'
 import {
   GALLERY_CATEGORIES, GALLERY_ORIGIN, GalleryError, galleryEdit, galleryGet, galleryList, galleryRequest, galleryUsage, galleryWithdraw,
-  newPublicationId, prepareGalleryImage, readPublication, savePublication, updatePublicationById, validGalleryTitle,
+  newPublicationId, prepareGalleryImage, readPublication, savePublication, updatePublicationById, resolveGalleryPublicationTitle, validGalleryTitle,
   type GalleryCategory, type GalleryUsage, type GalleryWork,
 } from '@/lib/androidGalleryPublication'
 import { toast } from 'sonner'
@@ -127,14 +127,15 @@ export function GalleryPublishDialog({rowKey,loadOriginal,onClose,onChanged}:{ro
     return()=>{live=false}
   },[rowKey,loadOriginal,check])
   const retry=()=>{setLoading(true);setError('');setCheck(x=>x+1)}
+  const publicationTitle=resolveGalleryPublicationTitle(title,cat)
   async function publish() {
-    if(lock.current||!display||!configured||!consent||!validGalleryTitle(title))return
+    if(lock.current||!display||!configured||!consent||!publicationTitle)return
     lock.current=true;setBusy(true);setError('')
     try{
       const id=work?.status==='withdrawn'||!storedId?newPublicationId():storedId
       // Persist the identity before network transmission so an uncertain response may be checked safely.
       await savePublication(rowKey,id,'pending');setStoredId(id)
-      const result=await galleryRequest<GalleryWork>({operation:'publish',id,title:title.trim(),category:cat,image:display.url,consent:true})
+      const result=await galleryRequest<GalleryWork>({operation:'publish',id,title:publicationTitle,category:cat,image:display.url,consent:true})
       await savePublication(rowKey,id,result.status);setWork(result);onChanged();toast.success('作品已公开发布')
     }catch(e){setError(message(e));onChanged()}
     finally{setBusy(false);lock.current=false}
@@ -151,14 +152,15 @@ export function GalleryPublishDialog({rowKey,loadOriginal,onClose,onChanged}:{ro
       {published&&<div className="space-y-2 rounded-lg border p-3"><p className="font-medium">已发布 · {work.title}</p><p className="text-xs">请在「作品展管理」修改或撤下。不会覆盖本机历史。</p><Button variant="outline" onClick={()=>void androidStudio.galleryOpen().catch(e=>toast.error(message(e)))}>查看公开作品展</Button></div>}
       {!published&&display&&<><img className="max-h-[34dvh] w-full rounded-md bg-muted object-contain" src={display.url} alt="将公开的展示版照片（带AI生成标识）"/>
         <p className="text-xs text-muted-foreground">展示版约 {Math.ceil(display.bytes/1024)} KB，保留原图构图并附加 AI 生成标识。压缩版本可能不保留全部元数据；本机原图不变。</p>
-        <label className="grid gap-1 text-sm">公开标题<Input aria-label="公开标题" maxLength={80} value={title} onChange={e=>setTitle(e.target.value)} placeholder="手动填写，不会自动使用提示词" disabled={busy}/></label>
+        <label className="grid gap-1 text-sm">公开标题（选填）<Input aria-label="公开标题（选填）" maxLength={80} value={title} onChange={e=>setTitle(e.target.value)} placeholder={`留空使用「${cat}作品」`} disabled={busy}/></label>
+        <p className="text-xs text-muted-foreground">留空时按分类生成默认标题，不使用提示词或历史名称。</p>
         <Category value={cat} onChange={setCat} disabled={busy}/>
         <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1 size-4 shrink-0" checked={consent} onChange={e=>setConsent(e.target.checked)} disabled={busy}/>我确认作品适合公开展示、拥有相关授权，并接受公开后可能被他人保存。</label>
         </>}
       </div>
       <div className="grid shrink-0 grid-cols-2 gap-2 border-t bg-background pt-2">
       <Button type="button" variant="outline" disabled={busy} onClick={onClose}>关闭</Button>
-      {!published&&display&&<Button type="button" disabled={loading||busy||!!error||!consent||!validGalleryTitle(title)} onClick={()=>void publish()}>{busy?'发布中…':'确认公开发布'}</Button>}
+      {!published&&display&&<Button type="button" disabled={loading||busy||!!error||!consent||!publicationTitle} onClick={()=>void publish()}>{busy?'发布中…':'确认公开发布'}</Button>}
       </div>
     </DialogContent>
   </Dialog>

@@ -60,6 +60,12 @@ export async function updatePublicationById(id: string, status: GalleryState) {
 export function newPublicationId() { return crypto.randomUUID().replaceAll('-', '') }
 export function validGalleryTitle(title: string) { return title.trim().length > 0 && title.trim().length <= 80 && !/[\u0000-\u001f\u007f]/.test(title) }
 
+/** A blank publication title uses only the selected public category; no history or prompts. */
+export function resolveGalleryPublicationTitle(title: string, category: GalleryCategory): string | undefined {
+  const effective = title.trim() ? title : `${title}${category}作品`
+  return validGalleryTitle(effective) ? effective.trim() : undefined
+}
+
 /** Generate a separate, bounded web display copy with a legible AI marker. The original is never modified. */
 export async function prepareGalleryImage(source: string): Promise<{ url: string; bytes: number }> {
   if (!isAndroidLocalImage(source)) throw new Error('仅支持本机成功生成的图片。')

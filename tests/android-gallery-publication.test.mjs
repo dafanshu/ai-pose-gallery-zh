@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { GALLERY_ORIGIN, GALLERY_CATEGORIES, validGalleryTitle, newPublicationId, readResultPublicationState, RESULT_PUBLICATION_LABEL, RESULT_PUBLICATION_ACTION } from '../src/lib/androidGalleryPublication.ts'
+import { GALLERY_ORIGIN, GALLERY_CATEGORIES, validGalleryTitle, resolveGalleryPublicationTitle, newPublicationId, readResultPublicationState, RESULT_PUBLICATION_LABEL, RESULT_PUBLICATION_ACTION } from '../src/lib/androidGalleryPublication.ts'
 test('gallery destination, separate public title and stable-size identity',()=>{
   assert.equal(GALLERY_ORIGIN,'https://role-studio-gallery.pages.dev')
   assert.equal(GALLERY_CATEGORIES.includes('测试'),false)
@@ -42,4 +42,18 @@ test('result publication badge reflects local success, withdrawn history, unknow
   assert.equal(RESULT_PUBLICATION_ACTION.published,'查看发布状态')
   assert.equal(RESULT_PUBLICATION_ACTION.withdrawn,'重新发布到作品展')
   assert.equal(RESULT_PUBLICATION_ACTION.pending,'查看发布状态')
+})
+
+
+test('optional publication title uses selected category only and preserves explicit title validation',()=>{
+  for(const category of GALLERY_CATEGORIES){
+    assert.equal(resolveGalleryPublicationTitle('', category),category+'作品')
+    assert.equal(resolveGalleryPublicationTitle(' 　', category),category+'作品')
+    assert.equal(resolveGalleryPublicationTitle('  自定义作品  ', category),'自定义作品')
+  }
+  assert.equal(resolveGalleryPublicationTitle('a'.repeat(80),'人物'),'a'.repeat(80))
+  assert.equal(resolveGalleryPublicationTitle('a'.repeat(81),'人物'),undefined)
+  assert.equal(resolveGalleryPublicationTitle('买\n卖','人物'),undefined)
+  assert.equal(resolveGalleryPublicationTitle('\t','人物'),undefined)
+  assert.equal(validGalleryTitle(''),false) // published-work metadata editing still requires title
 })

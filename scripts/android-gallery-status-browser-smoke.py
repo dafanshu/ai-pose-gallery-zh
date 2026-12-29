@@ -38,7 +38,7 @@ with sync_playwright() as p:
     page.evaluate("""async seed=>{localStorage.setItem('android-personal:last-workspace:v1','/studio');await new Promise((ok,fail)=>{const r=indexedDB.open('android-personal:pose_atlas_studio_db',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv_store');r.onsuccess=()=>{const db=r.result,t=db.transaction('kv_store','readwrite');for(const [k,v] of Object.entries(seed))t.objectStore('kv_store').put(v,k);t.oncomplete=()=>{db.close();ok()};t.onerror=()=>fail(t.error)};r.onerror=()=>fail(r.error)})}""",seed)
     mock="""(() => {
       const works=new Map();window.galleryCalls=[];
-      const make=(id,status,title)=>({id,status,title,category:'人物',kind:'ai',createdAt:'2026-01-01',updatedAt:'2026-01-01',imageUrl:null});
+      const make=(id,status,title,category='人物')=>({id,status,title,category,kind:'ai',createdAt:'2026-01-01',updatedAt:'2026-01-01',imageUrl:null});
       for(const [name,status] of [['live','published'],['removed','withdrawn'],['pending','published']]){
         const id='fixture-'+name+'-id-000001';works.set(id,make(id,status,name));
       }
@@ -47,12 +47,13 @@ with sync_playwright() as p:
         keyStatus:async()=>({configured:true}),remoteBackupStatus:async()=>({configured:false,enabled:false,appVersionCode:1131}),galleryStatus:async()=>({configured:true}),
         galleryZipStatus:async()=>({configured:false}),frameAtlasStatus:async()=>({configured:false}),
         galleryRequest:async req=>{
-          window.galleryCalls.push({operation:req.operation,id:req.id,consent:req.consent});
+          window.galleryCalls.push({operation:req.operation,id:req.id,consent:req.consent,title:req.title,category:req.category});
           switch(req.operation){
             case 'get':return works.has(req.id)?reply(works.get(req.id)):{ok:false,status:404,message:'作品不存在'};
-            case 'publish':if(req.consent!==true)throw Error('consent missing');works.set(req.id,make(req.id,'published',req.title));return reply(works.get(req.id));
+            case 'publish':if(req.consent!==true)throw Error('consent missing');works.set(req.id,make(req.id,'published',req.title,req.category));return reply(works.get(req.id));
             case 'list':return reply({works:[...works.values()].filter(x=>x.status!=='withdrawn'),hasMore:false,page:req.page});
             case 'usage':return reply({reservedBytes:0,published:2,newToday:0,readToday:0,writeToday:0,maxBytes:1073741824,maxItems:1000,maxNewToday:50,maxReadsToday:20000,maxWritesToday:200});
+            case 'edit':if(!req.title.trim())throw Error('title missing');Object.assign(works.get(req.id),{title:req.title,category:req.category});return reply(works.get(req.id));
             case 'withdraw':if(req.consent!==true)throw Error('consent missing');works.get(req.id).status='withdrawn';return reply(works.get(req.id));
             default:throw Error('unexpected operation');
           }
@@ -77,25 +78,40 @@ with sync_playwright() as p:
     page.get_by_role('button',name='关闭',exact=True).click()
     status('pending','published')
     action('never','发布到作品展')
-    page.get_by_label('公开标题').fill('测试新发布')
+    title=page.get_by_label('公开标题（选填）')
+    expect(title).to_have_value('')
+    expect(title).to_have_attribute('placeholder','留空使用「人物作品」')
+    before=page.evaluate('window.galleryCalls.length')
+    page.get_by_label('作品分类').select_option('穿搭')
+    expect(title).to_have_attribute('placeholder','留空使用「穿搭作品」')
+    expect(title).to_have_value('')
+    assert page.evaluate('window.galleryCalls.length')==before
     confirm=page.get_by_role('button',name='确认公开发布',exact=True)
     expect(confirm).to_be_disabled()
     page.get_by_role('checkbox').check()
     confirm.click()
-    page.get_by_text('已发布 · 测试新发布',exact=True).wait_for()
+    page.get_by_text('已发布 · 穿搭作品',exact=True).wait_for()
     page.get_by_role('button',name='关闭',exact=True).click()
     status('never','published')
     page.get_by_role('button',name='作品展管理',exact=True).click()
     dlg=page.get_by_role('dialog')
-    entry=dlg.locator('div.rounded-md.border').filter(has=page.get_by_text('测试新发布',exact=True))
+    entry=dlg.locator('div.rounded-md.border').filter(has=page.get_by_text('穿搭作品',exact=True))
+    entry.get_by_role('button',name='管理',exact=True).click()
+    edit=dlg.get_by_label('编辑公开标题')
+    edit.fill('')
+    expect(dlg.get_by_role('button',name='保存信息')).to_be_disabled()
+    edit.fill('测试后续修改')
+    dlg.get_by_role('button',name='保存信息').click()
+    entry=dlg.locator('div.rounded-md.border').filter(has=page.get_by_text('测试后续修改',exact=True))
+    expect(entry.get_by_role('button',name='管理',exact=True)).to_be_visible()
     entry.get_by_role('button',name='管理',exact=True).click()
     dlg.get_by_role('button',name='撤下作品',exact=True).click()
     dlg.get_by_role('button',name='确认撤下',exact=True).click()
-    expect(dlg.get_by_text('测试新发布',exact=True)).to_have_count(0)
+    expect(dlg.get_by_text('测试后续修改',exact=True)).to_have_count(0)
     dlg.get_by_role('button',name='关闭',exact=True).click()
     status('never','withdrawn')
     action('never','重新发布到作品展')
-    page.get_by_label('公开标题').fill('测试重新发布')
+    page.get_by_label('公开标题（选填）').fill('测试重新发布')
     page.get_by_role('checkbox').check()
     page.get_by_role('button',name='确认公开发布',exact=True).click()
     page.get_by_text('已发布 · 测试重新发布',exact=True).wait_for()
@@ -105,6 +121,8 @@ with sync_playwright() as p:
     published=[c for c in calls if c['operation']=='publish']
     assert len(published)==2 and published[0]['id']!=published[1]['id']
     assert all(c['consent'] for c in published)
+    assert [(c['title'],c['category']) for c in published]==[('穿搭作品','穿搭'),('测试重新发布','穿搭')]
+    assert 'fixture' not in published[0]['title'] and names['never'] not in published[0]['title']
     assert not errors,errors
-    print('PASS: local badges, no automatic gallery requests, explicit pending reconciliation, publication, withdrawal, re-publication with new ID and consent')
+    print('PASS: local badges, no automatic gallery requests, explicit pending reconciliation, category-derived optional title, metadata editing, withdrawal, custom re-publication with new ID and consent')
     browser.close()
