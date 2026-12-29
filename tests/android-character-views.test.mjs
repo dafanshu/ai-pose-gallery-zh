@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {characterManagementSearch, characterReturnTarget, isCharacterImport} from '../src/lib/androidCharacterNavigation.ts'
 import {emptyCharacterViews, characterViewTarget, characterViewsKey, readCharacterViews, saveCharacterViews, setViewReference, removeViewReference, addViewCandidate, confirmViewCandidate, discardViewCandidate, acceptedCharacterView, planCharacterView} from '../src/lib/androidCharacterViews.ts'
-import {confirmedLayoutSources,equalHeightLayout,renderCharacterLayout} from '../src/lib/androidCharacterLayout.ts'
+import {confirmedLayoutSources,equalHeightLayout,turnaroundCanvasLayout,renderCharacterLayout} from '../src/lib/androidCharacterLayout.ts'
 import {createLocalStudio3Record,studio3ResultLabel} from '../src/lib/androidStudio3.ts'
 import {archiveTarget} from '../src/lib/androidCharacterArchive.ts'
 import {studio3BackupMetadata} from '../src/lib/remoteBackupMetadata.ts'
@@ -152,11 +152,35 @@ test('local layout uses only explicitly accepted views, fits full frames at the 
   const meta=await studio3BackupMetadata(record,1129)
   assert.equal(meta.generation.provider,'local');assert.equal(meta.generation.params.n,0)
   assert.equal(meta.form.slots.left.refId,'candidate-image')
-  const read=[],rendered=[]
+  const read=[],rendered=[],canvases=[]
   const restore=(key,value)=>{const p=Object.getOwnPropertyDescriptor(globalThis,key);Object.defineProperty(globalThis,key,{configurable:true,value});t.after(()=>{if(p)Object.defineProperty(globalThis,key,p);else delete globalThis[key]})}
   restore('Image',class{naturalWidth=200;naturalHeight=300;async decode(){}})
-  restore('document',{createElement:()=>({getContext:()=>({fillRect(){},fillText(){},drawImage(...args){rendered.push(args)}}),toDataURL:()=> 'data:image/png;base64,iVBORw0KGgo='})})
+  restore('document',{createElement:()=>{const canvas={getContext:()=>({fillRect(){},fillText(){},drawImage(...args){rendered.push(args)}}),toDataURL:()=> 'data:image/png;base64,iVBORw0KGgo='};canvases.push(canvas);return canvas}})
   await renderCharacterLayout(sources,'turnaround',async image=>{read.push(image.id);return 'data:image/png;base64,iVBORw0KGgo='})
   assert.deepEqual(read,['master','candidate-image','rear-result'])
   assert.equal(rendered.length,3);assert.ok(rendered.every(x=>x.length===5))
+  assert.deepEqual([canvases[0].width,canvases[0].height],[1536,768])
+  assert.deepEqual(rendered.map(x=>x.slice(1)),[[0,0,512,768],[512,0,512,768],[1024,0,512,768]])
+  await renderCharacterLayout(sources,'character_card',async()=> 'data:image/png;base64,iVBORw0KGgo=')
+  assert.deepEqual([canvases[1].width,canvases[1].height],[1536,1024])
+  assert.equal(rendered.length,7)
+})
+
+test('standalone turnaround tightly fits common height without cropping or uneven scaling',()=>{
+  for(const sizes of [
+    Array(3).fill({width:1024,height:1536}),
+    [{width:768,height:1024},{width:1024,height:1536},{width:512,height:1024}],
+    Array(3).fill({width:512,height:1024}),
+    Array(3).fill({width:1024,height:1024}),
+  ]){
+    const {width,height,frames}=turnaroundCanvasLayout(sizes)
+    assert.equal(width,1536)
+    assert.equal(height,Math.floor(Math.min(1024,...sizes.map(s=>512*s.height/s.width))))
+    frames.forEach((f,i)=>{
+      assert.equal(f.y,0);assert.equal(f.height,height)
+      assert.ok(Math.abs(f.width/f.height-sizes[i].width/sizes[i].height)<1e-10)
+      assert.ok(f.x>=512*i-1e-8 && f.x+f.width<=512*(i+1)+1e-8)
+    })
+  }
+  assert.throws(()=>turnaroundCanvasLayout([{width:0,height:1},{width:1,height:1},{width:1,height:1}]),/无效/)
 })

@@ -184,7 +184,16 @@ with sync_playwright() as p:
     page.get_by_role('button',name='本地排版三视图（不生图）').click()
     page.get_by_text('三视图 · 本地排版',exact=False).first.wait_for(timeout=15000)
     assert len(page.evaluate('window.requests'))==3
-    print('PASS local composition without model requests; pageerrors=',errors)
+    result=page.get_by_role('button',name='放大查看三视图').locator('img')
+    result.wait_for()
+    data=result.evaluate("(im)=>im.decode().then(()=>im.src)")
+    composite=Image.open(io.BytesIO(base64.b64decode(data.split(',',1)[1]))).convert('RGB')
+    assert composite.size==(1536,768), composite.size
+    # Synthetic sources have a different top row from the canvas background.
+    assert all(composite.getpixel((x,0))==(238,238,238) for x in [256,768,1280])
+    assert all(composite.getpixel((x,767))==(238,238,238) for x in [256,768,1280])
+    composite.save(output_dir+'/turnaround-output.png')
+    print('PASS local composition: 1536x768, no added top/bottom padding, no model requests; pageerrors=',errors)
     page.screenshot(path=output_dir+'/layout.png',full_page=True)
     assert not errors, errors
     browser.close()

@@ -16,6 +16,15 @@ export function equalHeightLayout(sizes: Dimensions[], paneWidth:number, maxHeig
   const height=Math.min(maxHeight,...sizes.map(s=>paneWidth*s.height/s.width))
   return sizes.map((s,i)=>{const width=height*s.width/s.height;return {x:x+i*paneWidth+(paneWidth-width)/2,y:y+maxHeight-height,width,height}})
 }
+// A standalone turnaround has no fixed header/footer. Fit the widest
+// view into its third, then size the canvas to the common image height.
+export function turnaroundCanvasLayout(sizes: Dimensions[]) {
+  const width=1536, paneWidth=width/3
+  const fitted=equalHeightLayout(sizes,paneWidth,1024)
+  const height=Math.floor(fitted[0].height)
+  if(height<1)throw Error('视角图片比例过宽，无法排版')
+  return {width,height,frames:equalHeightLayout(sizes,paneWidth,height)}
+}
 async function decode(url:string) {
   if(!/^data:image\/(png|jpeg);base64,/i.test(url))throw Error('只能排版本机已保存的有效 PNG/JPEG')
   const image=new Image();image.src=url;await image.decode()
@@ -25,13 +34,14 @@ async function decode(url:string) {
 /** Compose confirmed images deterministically: no model call, no crop/stretch/redraw. */
 export async function renderCharacterLayout(sources:CharacterLayoutSources,kind:Studio3Output,read:(image:StoredImage)=>Promise<string>) {
   const [front,left,rear,identity]=await Promise.all([sources.front,sources.left,sources.rear,...(kind==='character_card'?[sources.identity]:[])].map(async image=>decode(await read(image))))
-  const canvas=document.createElement('canvas');canvas.width=1536;canvas.height=1024
-  const ctx=canvas.getContext('2d');if(!ctx)throw Error('当前设备无法本地排版')
-  ctx.fillStyle='#edecea';ctx.fillRect(0,0,1536,1024)
   const views=[front,left,rear]
   const sizes=views.map(image=>({width:image.naturalWidth,height:image.naturalHeight}))
   const card=kind==='character_card'
-  const frames=card?equalHeightLayout(sizes,Math.floor((1536-424-24)/3),800,424,96):equalHeightLayout(sizes,512,1024)
+  const layout=card?{width:1536,height:1024,frames:equalHeightLayout(sizes,Math.floor((1536-424-24)/3),800,424,96)}:turnaroundCanvasLayout(sizes)
+  const canvas=document.createElement('canvas');canvas.width=layout.width;canvas.height=layout.height
+  const ctx=canvas.getContext('2d');if(!ctx)throw Error('当前设备无法本地排版')
+  ctx.fillStyle='#edecea';ctx.fillRect(0,0,canvas.width,canvas.height)
+  const {frames}=layout
   for(let i=0;i<3;i++){const f=frames[i];ctx.drawImage(views[i],f.x,f.y,f.width,f.height)}
   if(card&&identity){
     ctx.fillStyle='#fff';ctx.fillRect(16,16,392,992)
