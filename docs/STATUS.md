@@ -1,16 +1,16 @@
 # Role Studio｜研发状态
 
-更新时间：2026-12-29。基线为合成台 1 背面补正面业务提交 [4784662ad056ec07e814e9f1c1b498cfcbf23955](https://github.com/dafanshu/ai-pose-gallery-zh/commit/4784662ad056ec07e814e9f1c1b498cfcbf23955)。1129 已签名发布，业务提交 [ea29eef](https://github.com/dafanshu/ai-pose-gallery-zh/commit/ea29eef354de3a2acdff4092be5a777e75acb472)；1130 已签名发布，业务提交 [1c5e9c6](https://github.com/dafanshu/ai-pose-gallery-zh/commit/1c5e9c6350d56efd3424344ff55c459c3fe1feaa)。1131 已签名发布，业务提交 [c0e5989](https://github.com/dafanshu/ai-pose-gallery-zh/commit/c0e5989cd8a51c2eb2c27c8e58e75e900b8e092b)；1132 已签名发布，业务提交 [12536d8](https://github.com/dafanshu/ai-pose-gallery-zh/commit/12536d8e633937d0aa62e5deae3bdc5019648810)。下一次任务先通过远端分支实际提交核对本页是否仍然最新。
+更新时间：2026-12-29。基线为合成台 1 背面补正面业务提交 [4784662ad056ec07e814e9f1c1b498cfcbf23955](https://github.com/dafanshu/ai-pose-gallery-zh/commit/4784662ad056ec07e814e9f1c1b498cfcbf23955)。1129 已签名发布，业务提交 [ea29eef](https://github.com/dafanshu/ai-pose-gallery-zh/commit/ea29eef354de3a2acdff4092be5a777e75acb472)；1130 已签名发布，业务提交 [1c5e9c6](https://github.com/dafanshu/ai-pose-gallery-zh/commit/1c5e9c6350d56efd3424344ff55c459c3fe1feaa)。1131 已签名发布，业务提交 [c0e5989](https://github.com/dafanshu/ai-pose-gallery-zh/commit/c0e5989cd8a51c2eb2c27c8e58e75e900b8e092b)；1132 已签名发布，业务提交 [12536d8](https://github.com/dafanshu/ai-pose-gallery-zh/commit/12536d8e633937d0aa62e5deae3bdc5019648810)；1133 已签名发布，业务提交 [6e5962d](https://github.com/dafanshu/ai-pose-gallery-zh/commit/6e5962de6e5b8d432e86c7b56ee5aaffee10d473)。下一次任务先通过远端分支实际提交核对本页是否仍然最新。
 
 ## 当前版本与验收
 
 | 项目 | 状态 / 证据 |
 |---|---|
 | Android 维护分支 | `feat/android-personal-app` |
-| 最新已验证发布 | 1132，包名与既有 Android 个人版一致。[Actions 构建、签名与 Cloudflare 镜像](https://github.com/dafanshu/ai-pose-gallery-zh/actions/runs/52493931299) 均 success |
-| 源码与构建 | 334 项 JS/TS 测试全部通过；前端 TypeScript/Vite 构建通过；Android 原生测试及签名检查在 CI 通过。 |
-| 实际下载 | 2026-12-29 Cloudflare 清单版本 1132，实际 APK 下载 9,762,085 bytes，SHA-256 与清单一致（`1f262da9bd3f54a30322dee9201e2ab1225318daf9a854e4790204c6abda22f4`）；解包核对成果发布状态标记代码。 |
-| 模拟/真机 | 1132 已通过 390×844 Chromium 正常成果入口，使用合成图片与原生桥模拟验证发布、撤下、状态刷新；真实设备及生产发布操作待用户验收。 |
+| 最新已验证发布 | 1133，包名与既有 Android 个人版一致。[Actions](https://github.com/dafanshu/ai-pose-gallery-zh/actions/runs/52502109176) 原生测试、签名构建及部署成功；镜像部署后首次 APK 下载校验返回 404，CI 发布任务标 failure；独立实际清单及 APK 下载验证随后通过。 |
+| 源码与构建 | 335 项 JS/TS 测试全部通过；前端 TypeScript/Vite 构建通过；Android 原生测试及签名检查在 CI 通过。 |
+| 实际下载 | 2026-12-29 Cloudflare 清单版本 1133，实际 APK 下载 9,762,085 bytes，SHA-256 与清单一致（`ee4460190e0adfd7c32692406bed7a0194607a5d962568e95ce47bb72ff0fdf9`）；解包核对发布标题选填和随分类默认标题。 |
+| 模拟/真机 | 1133 已通过 390×844 Chromium 正常成果入口，以合成图片及模拟原生桥验证标题留空、分类默认标题、显式确认、后续编辑、撤下、自定义标题重新发布和状态刷新；真实设备及生产发布操作待验。 |
 | 业务变化 | 三类 Android 凭证共用普通可选择、视觉遮挡输入组件；作品展提供原生复制粘贴。见 [K-01](KNOWLEDGE.md#k-01-凭证交互2026-12-28)。1127 打开/发布/管理统一为中性 Pages；首次使用已知旧绑定验证额度再原子迁移；保留复制粘贴及公开发布确认。1128 增加合成台 1 背面补正面选项，仅在确认整图背面基准及姿势文字模式后启用。无新生图请求或上传私人素材 |
 | 作品展 | 1125 临时 Worker 真实云端合成测试数据联调通过；中性 Pages 地址已创建且筹备页可访问，[Pages 正式部署](https://github.com/dafanshu/ai-pose-gallery-zh/actions/runs/52209046428)通过；实测新旧公开列表一致（不披露内容），新域名图片 200、匿名管理 401、未知图片 404。1127 APP 发布已实测；[旧公网及预览地址退役 CI](https://github.com/dafanshu/ai-pose-gallery-zh/actions/runs/52209894348) success，旧首页和列表 HTTP 404；新 Pages 列表和图片 HTTP 200（1127 切换时 APK 更新清单未受影响，现已正常更新 1128） |
 | 工程知识 | 第一阶段：根 AGENTS、PROJECT、KNOWLEDGE、STATUS 四类入口；保留既有专项文档和代码。后续三至五个真实任务再验证跨会话继承能力 |
@@ -63,6 +63,6 @@
 - 验收：334 项 JS/TS 测试及 Android 前端编译、lint（既有警告）通过；390×844 Chromium 从普通成果入口验证四种本机标记、显式查询待确认、发布／撤下／新 ID 重新发布，截图检查两列排版。模拟本机数据和原生桥，列表没有额外云请求，未调用实际生图或上传作品。已获推送授权并正式发布 1132，[CI run 132](https://github.com/dafanshu/ai-pose-gallery-zh/actions/runs/52493931299) 原生测试、原证书签名、Cloudflare 更新均通过；[作品展预检](https://github.com/dafanshu/ai-pose-gallery-zh/actions/runs/52493931185) 成功，未重新部署作品展。独立下载及 APK 解包验证成功，真实设备待验。
 
 
-### 作品展发布标题选填（待发布）
+### 作品展发布标题选填（1133）
 - 远端基线：维护分支 `48cc124db34edb18098adac75ad6c4e1bd8e8031`，已发布 1132。Android 发布对话框将标题改为选填；留空随分类生成「分类作品」，自定义标题仍执行原有校验；发布时发送最终非空标题，不读取提示词或历史，不新增网络请求。发布确认、状态、后续编辑、撤下及服务端契约不变。
-- 本地验收：335 项 JS/TS 测试、Android 前端构建、lint（既有警告）通过；390×844 Chromium 正常成果入口使用合成图片和模拟原生桥，验证标题留空、选择分类更新默认标题、显式同意、分类变更无额外请求、实际发布请求仅使用公开标题、发布后编辑、撤下和自定义标题重新发布。真实设备和实际作品发布未执行。原生 CI、签名及下载验收待发布后记录。
+- 本地验收：335 项 JS/TS 测试、Android 前端构建、lint（既有警告）通过；390×844 Chromium 正常成果入口使用合成图片和模拟原生桥，验证标题留空、选择分类更新默认标题、显式同意、分类变更无额外请求、实际发布请求仅使用公开标题、发布后编辑、撤下和自定义标题重新发布。真实设备和实际作品发布未执行。已获推送授权并正式发布 1133；[CI run 133](https://github.com/dafanshu/ai-pose-gallery-zh/actions/runs/52502109176) 原生测试、原证书签名、GitHub Release 及 Wrangler Cloudflare 新静态资产部署完成。发布任务在部署后首次 APK 下载校验因 HTTP 404 标 failure；独立实际下载 1133 清单与 APK 成功，大小、SHA-256 和解包标记均核实，确认应用内更新源已发布。未重建、未重复部署，也未变更作品展 Worker。真实设备仍待验。
