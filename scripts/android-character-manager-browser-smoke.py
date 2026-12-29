@@ -45,7 +45,7 @@ with sync_playwright() as p:
     mock="""(() => {const pics = """+json.dumps({k:v[0] for k,v in pics.items()})+"""; window.requests=[];window.Capacitor={getPlatform:()=> 'android',Plugins:{RoleStudio:{
       keyStatus:async()=>({configured:true}),remoteBackupStatus:async()=>({configured:false,enabled:false,appVersionCode:1129}),galleryStatus:async()=>({configured:false}),
       galleryZipStatus:async()=>({configured:false}),frameAtlasStatus:async()=>({configured:false}),pickImage:async()=>({dataUrl:pics.donor,name:'fixture.png'}),extractOutfitStyle:async()=>({cached:false}),
-      generate:async req=>{window.requests.push({type:'generate',req});return {dataUrl:req.prompt.includes('正背面')?pics.rear:pics.side}},
+      generate:async req=>{window.requests.push({type:'generate',req});return {dataUrl:req.prompt.includes('正后方 180°')?pics.rear:pics.side}},
       editBodySelection:async req=>{window.requests.push({type:'edit',req});const im=new Image();im.src=req.base;await im.decode();const c=document.createElement('canvas');c.width=im.naturalWidth;c.height=im.naturalHeight;const ctx=c.getContext('2d');ctx.fillStyle='#bd8888';ctx.fillRect(0,0,c.width,c.height);return {dataUrl:c.toDataURL('image/png')}},
       remoteBackupRequest:async()=>({ok:false,code:'test',message:'no remote'})
     }}}})();"""
@@ -171,6 +171,11 @@ with sync_playwright() as p:
     page.get_by_role('button',name='返回人物资产',exact=True).click()
     requests=page.evaluate('window.requests')
     assert len(requests)==3 and len(requests[2]['req']['images'])==1
+    prompt=requests[2]['req']['prompt']
+    assert '仅生成一张该人物的正后方 180° 全身候选照' in prompt
+    assert '只有一人、一个机位、一张照片' in prompt
+    assert '不参与最终画面排版' in prompt and '不回头，不出现正脸' in prompt
+    assert '正背面' not in prompt
     print('PASS separate rear acceptance')
     # Local layout in Studio 3: no model invocation.
     page.get_by_role('link',name='合成台 3：生成角色卡与三视图').click()

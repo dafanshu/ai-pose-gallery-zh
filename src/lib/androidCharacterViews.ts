@@ -101,9 +101,13 @@ export function planCharacterView(input: CharacterViewPlanInput) {
   if (count > provider.limit) throw Error(`${provider.name} 最多 ${provider.limit} 张图，本次计划 ${count} 张；请取消部分参考，不会自动舍弃。`)
   if (bounded.some(row => !Number.isFinite(row.image.bytes) || row.image.bytes < 1 || row.image.bytes > MAX_SOURCE) ||
       bounded.reduce((sum,row)=>sum+row.image.bytes,0) > maxTotal) throw Error('参考图大小超限，单张最多 5 MiB；请调整参考。')
-  const heading = CHARACTER_VIEW_ANGLES[angle]
+  // Display labels are not generation instructions: “正背面” can be
+  // interpreted as front AND back instead of a single rear camera position.
+  const heading = angle === 'rear' ? '背面 180°' : CHARACTER_VIEW_ANGLES[angle]
   const directives = mode === 'initial' ? [
-    `图${index}是已确认角色的造型母版，生成一张该人物的${heading}全身候选照。只改变观察方向，保留母版身份、服饰、发型、骨段比例、动作、承重和可可靠确认的体量。`,
+    angle === 'rear'
+      ? `图${index}是已确认角色的造型母版。仅生成一张该人物的正后方 180° 全身候选照，相机位于人物正后方（相对于人物正面机位旋转 180°）。最终画面只有一人、一个机位、一张照片，不生成正面照、前后对照、并排图、多格图或参考图拼接。参考图只提供指定属性，不参与最终画面排版。只改变观察方向，保留母版身份、服饰、发型、骨段比例、动作、承重和可可靠确认的体量。`
+      : `图${index}是已确认角色的造型母版，生成一张该人物的${heading}全身候选照。只改变观察方向，保留母版身份、服饰、发型、骨段比例、动作、承重和可可靠确认的体量。`,
     angle === 'left' ? `以图${identity}的可辨认五官、发型和肤色为唯一身份参考。人物自身左侧朝向镜头，正侧不转为三分之四角度。自然补全只能在该方向看到的脸部，不强迫转头。` : '身体与头部自然背向镜头，不回头，不出现正脸；延续母版发型、肤色和服饰，不另造身份。',
     sideIndex ? `图${sideIndex}是该角色已验收的侧面图，仅用可确认的身体前后厚度和轮廓关系补充背面形体，不迁移其机位、姿势或面部。` : '',
     '缺失的侧背面只能合理补全，不是正面图的精确三维重建。不改变已知身体比例，不为适配参考衣物而瘦身或拉长腿。全身头脚完整，平视自然透视，保持原服饰覆盖，不添加无关文字。',

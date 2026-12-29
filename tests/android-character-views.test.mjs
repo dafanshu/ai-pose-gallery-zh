@@ -38,6 +38,41 @@ test('first side view submits only the mother, existing identity and explicitly 
   assert.deepEqual(planCharacterView({...initial,references:[],version:{...version,identity:version.master}}).references.map(r=>r.roles),[['造型母版','身份图']])
 })
 
+test('rear generation requests one person and one rear-only camera view, never a front/rear layout',()=>{
+  const refWithFeatures={...donor,features:['waistHipCurve','hipWidth','hipDepth']}
+  for(const spec of [
+    {...initial,angle:'rear',references:[]},
+    {...initial,angle:'rear',references:[refWithFeatures]},
+    {...initial,angle:'rear',references:[refWithFeatures],side:{...base,acceptedAt:4}},
+    {...initial,angle:'rear',provider:'qwen',model:'qwen-image-3.0',references:[refWithFeatures]},
+  ]){
+    const plan=planCharacterView(spec)
+    assert.match(plan.prompt,/仅生成一张该人物的正后方 180° 全身候选照/)
+    assert.match(plan.prompt,/最终画面只有一人、一个机位、一张照片/)
+    assert.match(plan.prompt,/不生成正面照、前后对照、并排图、多格图或参考图拼接/)
+    assert.match(plan.prompt,/参考图只提供指定属性，不参与最终画面排版/)
+    assert.match(plan.prompt,/不回头，不出现正脸/)
+    assert.match(plan.prompt,/骨段比例、动作、承重/)
+    assert.match(plan.prompt,/不是正面图的精确三维重建/)
+    assert.doesNotMatch(plan.prompt,/正背面/)
+    assert.equal(plan.references[0].image.id,'master')
+    assert.ok(!plan.references.some(r=>r.image.id==='identity'||r.image.id==='other-full'))
+    if(spec.references.length){
+      assert.match(plan.prompt,/仅采用：腰臀过渡曲线、臀胯横向宽度、臀部前后厚度/)
+      assert.match(plan.prompt,/不采用其身份、服饰、动作、镜头、背景或未勾选的体型属性/)
+      assert.equal(plan.references.at(-1).image.id,'other-crop')
+    }
+  }
+  const left=planCharacterView(initial)
+  assert.match(left.prompt,/人物左侧面 90°全身候选照/)
+  assert.doesNotMatch(left.prompt,/最终画面只有一人|正后方 180°/)
+  const revise=planCharacterView({...initial,angle:'rear',mode:'revise',base})
+  assert.match(revise.prompt,/已经存在的背面 180°底图/)
+  assert.match(revise.prompt,/只在用户圈定的目标身体区域内/)
+  assert.doesNotMatch(revise.prompt,/正背面|仅生成一张该人物/)
+  assert.deepEqual(revise.references.map(r=>r.image.id),['candidate-image','other-crop'])
+})
+
 test('local same-view edit has its own base first and cannot silently fall back or send another full portrait',()=>{
   const plan=planCharacterView({...initial,mode:'revise',base})
   assert.deepEqual(plan.references.map(r=>r.image.id),['candidate-image','other-crop'])
