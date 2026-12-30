@@ -10,7 +10,6 @@ const LAST_RESULT = PREFIX + 'last'
 const HISTORY = PREFIX + 'history:v1'
 const DRAFT = PREFIX + 'draft:v1'
 const imageKey = (id: string) => PREFIX + 'result:' + id
-export const STUDIO3_HISTORY_LIMIT = 30
 
 export const TURNAROUND_SIZE = '1536x1024'
 const turnaroundSections = [
@@ -135,15 +134,27 @@ export async function readStudio3History({ migrateLegacy = true }: { migrateLega
   if (migrateLegacy) await idbWriteMany([[HISTORY, [row]], [imageKey(row.id), dataUrl]], [LAST_RESULT])
   return [row]
 }
-export async function saveStudio3History(previous: Studio3History[], item: Studio3History, image: string, queue: [string, unknown][] = []) {
-  const combined = [item, ...previous.filter(row => row.id !== item.id)]
-  const kept = combined.slice(0, STUDIO3_HISTORY_LIMIT)
-  await idbWriteMany([[HISTORY, kept], [imageKey(item.id), image], ...queue],
-    combined.slice(STUDIO3_HISTORY_LIMIT).map(row => imageKey(row.id)))
-  return kept
+// Keep every original until explicit deletion. Serialize writes and re-read the
+// manifest so stale page state cannot overwrite a more recent save/delete.
+let historyWrites: Promise<unknown> = Promise.resolve()
+function enqueueHistoryWrite<T>(write: () => Promise<T>): Promise<T> {
+  const operation = historyWrites.then(write)
+  historyWrites = operation.catch(() => {})
+  return operation
 }
-export async function deleteStudio3History(previous: Studio3History[], id: string) {
-  const kept = previous.filter(row => row.id !== id)
-  await idbWriteMany([[HISTORY, kept]], [imageKey(id)])
-  return kept
+export function saveStudio3History(previous: Studio3History[], item: Studio3History, image: string, queue: [string, unknown][] = []) {
+  return enqueueHistoryWrite(async () => {
+    const latest = await idbRead<Studio3History[]>(HISTORY) ?? previous
+    const kept = [item, ...latest.filter(row => row.id !== item.id)]
+    await idbWriteMany([[HISTORY, kept], [imageKey(item.id), image], ...queue])
+    return kept
+  })
+}
+export function deleteStudio3History(previous: Studio3History[], id: string) {
+  return enqueueHistoryWrite(async () => {
+    const latest = await idbRead<Studio3History[]>(HISTORY) ?? previous
+    const kept = latest.filter(row => row.id !== id)
+    await idbWriteMany([[HISTORY, kept]], [imageKey(id)])
+    return kept
+  })
 }

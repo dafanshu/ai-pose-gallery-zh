@@ -1,3 +1,4 @@
+import { Studio3TurnaroundExport } from '@/components/studio/Studio3TurnaroundExport'
 import { GalleryManagerDialog, GalleryPublishDialog } from '@/components/studio/AndroidGalleryPublication'
 import { readResultPublicationState, RESULT_PUBLICATION_ACTION, RESULT_PUBLICATION_LABEL, type ResultPublicationState } from '@/lib/androidGalleryPublication'
 import { Badge } from '@/components/ui/badge'
@@ -314,7 +315,8 @@ function ResultPreview({ row, count, index, onClose, onStep }: {
           <Button type="button" variant="outline" size="sm" className="min-h-11" disabled={index <= 0} onClick={() => onStep(-1)} aria-label="上一张"><span aria-hidden>‹</span></Button>
           <Button type="button" variant="outline" size="sm" className="min-h-11" disabled={index + 1 >= count} onClick={() => onStep(1)} aria-label="下一张"><span aria-hidden>›</span></Button>
         </div>}
-        <div className="ml-auto flex gap-1">
+        <div className="ml-auto flex flex-wrap gap-1">
+          {isTurnaround && angle === -1 && <Studio3TurnaroundExport key={key} id={row.item.id} original={original} />}
           {view && row.source !== 'studio4' && (row.source !== 'studio3' || angle === 0) && <StudioResultActions subject={resultTitle(row)} label="更多">
             {close => <Button type="button" variant="outline" onClick={() => close(() => setFrontFace(view))}>存为正脸资源</Button>}
           </StudioResultActions>}

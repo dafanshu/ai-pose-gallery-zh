@@ -133,7 +133,7 @@ function RemoteBackupsPage() {
   </div>
 
   return <>
-    <PageHeader title="远端备份" description="浏览各合成台已备份的结果，不受本机 30 条历史记录限制。" actions={<>
+    <PageHeader title="远端备份" description="浏览各合成台已备份的结果，与本机历史独立。" actions={<>
       {binding !== null && <Button type="button" variant="outline" size="sm" className="min-h-11" disabled={busy} onClick={refresh}>刷新列表</Button>}
       <Button variant="outline" size="sm" className="min-h-11" asChild>
         <Link to="/settings" search={{ section: 'remote-backup' }}>备份设置</Link>

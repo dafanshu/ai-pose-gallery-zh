@@ -1,3 +1,4 @@
+import { Studio3TurnaroundExport } from '@/components/studio/Studio3TurnaroundExport'
 import { characterViewTarget, readCharacterViews, acceptedCharacterView, type CharacterViews } from '@/lib/androidCharacterViews'
 import { confirmedLayoutSources, renderCharacterLayout } from '@/lib/androidCharacterLayout'
 import { Studio3ViewEdit } from '@/components/studio/Studio3ViewEdit'
@@ -493,7 +494,7 @@ function Studio3Page() {
       close={() => setViewEdit(undefined)} onBusy={next => { pending.current = next; setBusy(next) }} />}
     {preview && <AndroidImageViewer imageUrl={previewImage.url ?? ''} open onOpenChange={open => { if (!open) setPreviewId(undefined) }}
       loadStatus={previewImage.failed ? '无法读取本机原图' : previewImage.url ? undefined : '正在读取本机原图…'}
-      compactActions albumKey={`studio3:${preview.id}`} sequence={{ index: previewIndex, count: results.length,
+      compactActions primaryAction={preview.kind !== 'character_card' && <Studio3TurnaroundExport key={preview.id} id={preview.id} original={previewImage.url} />} albumKey={`studio3:${preview.id}`} sequence={{ index: previewIndex, count: results.length,
         onStep: direction => { const next = results[previewIndex + direction]; if (next) setPreviewId(next.id) },
         onCopy: () => copyPrompt(preview.prompt) }} />}
     <details className="rounded-lg border p-3 text-sm">
