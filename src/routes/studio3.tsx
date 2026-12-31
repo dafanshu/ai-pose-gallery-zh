@@ -1,3 +1,5 @@
+import { Studio3BackReferenceForm } from '@/components/studio/Studio3BackReferenceForm'
+import { BACK_FACE_SHAPES, BACK_REFERENCE_SIZE, BACK_REFERENCE_ROLES, backReferencePrompt, backReferenceSnapshot, emptyBackReference, planBackReference, renderBackReferenceTurnaround, validateBackCandidate, type BackReferenceInputs, type BackReferenceHistoryPayload } from '@/lib/androidStudio3BackReference'
 import { Studio3TurnaroundExport } from '@/components/studio/Studio3TurnaroundExport'
 import { characterViewTarget, readCharacterViews, acceptedCharacterView, type CharacterViews } from '@/lib/androidCharacterViews'
 import { confirmedLayoutSources, renderCharacterLayout } from '@/lib/androidCharacterLayout'
@@ -11,7 +13,7 @@ import { resultSearchId, revealResultCard } from '@/lib/androidResults'
 import { StudioResultActions } from '@/components/studio/StudioResultActions'
 import { createFileRoute, Link, useBlocker } from '@tanstack/react-router'
 import { AndroidCharacterVersionStepper } from '@/components/studio/AndroidCharacterVersionStepper'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { AndroidImageViewer, AndroidSaveImage } from '@/components/studio/AndroidStudioUi'
 import { AndroidCharacterReferencePreview, AndroidCharacterVersionPicker, type CharacterVersionSelection } from '@/components/studio/AndroidCharacterVersionPicker'
 import { AndroidCharacterArchive } from '@/components/studio/AndroidCharacterArchive'
@@ -20,11 +22,11 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Button } from '@/components/ui/button'
 import { ARCHIVE_ANGLES, archiveTarget, saveCharacterArchive, type ArchiveAngle, type ArchiveTargetSelection } from '@/lib/androidCharacterArchive'
 import { MODEL_QUALITIES, readStudio2, readStudio2Image, stageStudio2Image, type Studio2State } from '@/lib/androidFixedCharacter'
-import { CHARACTER_CARD_PROMPT, resolveStudio3Output, studio3ResultLabel, createStudio3Record, createLocalStudio3Record, deleteStudio3History, generateStudio3, planStudio3, prepareStudio3Request, readStudio3Draft, readStudio3History, readStudio3HistoryImage, saveStudio3History, resolveStudio3PromptVersion, STUDIO3_PROMPT_VERSIONS, TURNAROUND_SIZE, studio3Prompt, studio3PromptLabel, writeStudio3Draft, type Studio3Draft, type Studio3History } from '@/lib/androidStudio3'
+import { CHARACTER_CARD_PROMPT, createBackStudio3Record, readStudio3BackDraft, writeStudio3BackDraft, readStudio3BackReference, readStudio3BackPending, writeStudio3BackPending, clearStudio3BackPending, resolveStudio3Output, studio3ResultLabel, createStudio3Record, createLocalStudio3Record, deleteStudio3History, generateStudio3, planStudio3, prepareStudio3Request, readStudio3Draft, readStudio3History, readStudio3HistoryImage, saveStudio3History, resolveStudio3PromptVersion, STUDIO3_PROMPT_VERSIONS, TURNAROUND_SIZE, studio3Prompt, studio3PromptLabel, writeStudio3Draft, type Studio3Draft, type Studio3History } from '@/lib/androidStudio3'
 import { remoteBackupEntries, wakeRemoteBackups } from '@/lib/androidRemoteBackup'
 import { studio3BackupMetadata } from '@/lib/remoteBackupMetadata'
 import { isAndroidLocalImage } from '@/lib/androidReferenceFavorites'
-import { ANDROID_PROVIDERS, androidStudio, getAndroidProvider, isAndroidStudio } from '@/lib/androidStudio'
+import { ANDROID_PROVIDERS, androidStudio, getAndroidProvider, isAndroidStudio, type GenerationRequest } from '@/lib/androidStudio'
 import { copyStudioPrompt } from '@/lib/copyStudioPrompt'
 import { toast } from '@/lib/notifications'
 
@@ -38,6 +40,11 @@ function Studio3Page() {
   const [state, setState] = useState<Studio2State>()
   const [loading, setLoading] = useState(true)
   const [selection, setSelection] = useState<Studio3Draft>({ assetId: '', version: 0 })
+  const [backMode, setBackMode] = useState(false)
+  const [backInputs, setBackInputs] = useState<BackReferenceInputs>(emptyBackReference)
+  const [backCandidate, setBackCandidate] = useState<{ inputs: BackReferenceInputs; plan: GenerationRequest; candidate: string; preview?: string; issue?: string }>()
+  const [confirmedCandidate, setConfirmedCandidate] = useState(false)
+  const [sourcePreview, setSourcePreview] = useState<string>()
   const [pickerOpen, setPickerOpen] = useState(false)
   const [historyPickerOpen, setHistoryPickerOpen] = useState(false)
   const [historyReference, setHistoryReference] = useState<{
@@ -101,11 +108,16 @@ function Studio3Page() {
   const readMaster = historyReference ? async () => historyReference.image.value : readStudio2Image
   const settings = selection.settings ?? state?.draft
   const promptVersion = resolveStudio3PromptVersion(selection.promptVersion)
-  const output = resolveStudio3Output(selection.output)
+  const output = backMode ? 'turnaround' : resolveStudio3Output(selection.output)
   const isCard = output === 'character_card'
   const outputLabel = isCard ? '角色卡' : '三视图'
-  const currentPrompt = isCard ? CHARACTER_CARD_PROMPT : studio3Prompt(promptVersion)
+  const currentPrompt = backMode ? backReferencePrompt(backInputs.face, backInputs.extras.map(row => row.role)) : isCard ? CHARACTER_CARD_PROMPT : studio3Prompt(promptVersion)
   const provider = getAndroidProvider(settings?.provider ?? 'gpt') ?? ANDROID_PROVIDERS[0]
+  const { plan: backPlan, error: backError } = useMemo(() => {
+    if (!backMode || !backInputs.rear || !backInputs.confirmed) return { plan: undefined, error: '' }
+    try { return { plan: planBackReference(backInputs, settings), error: '' } }
+    catch (failure) { return { plan: undefined, error: failure instanceof Error ? failure.message : '请检查参考图' } }
+  }, [backMode, backInputs, settings])
   const model = provider.models.find(item => item.value === settings?.model) ?? provider.models[0]
   const quality = MODEL_QUALITIES.find(item => item === settings?.quality) ?? 'medium'
   const results = unsaved ? [unsaved.item, ...history] : history
@@ -130,15 +142,30 @@ function Studio3Page() {
   useEffect(() => {
     live.current = true
     let current = true
-    void Promise.all([readStudio2(), readStudio3Draft().catch(() => undefined)]).then(([saved, draft]) => {
+    void Promise.all([readStudio2(), readStudio3Draft().catch(() => undefined),
+      readStudio3BackDraft().catch(() => { if (current) toast.error('无法读取背影参考草稿'); return undefined }),
+      readStudio3BackPending().catch(() => { if (current) toast.error('无法读取待验收候选草稿'); return undefined })]).then(async ([saved, draft, backDraft, backPending]) => {
       if (!current) return
       if (saved && (saved.schema !== 1 || !Array.isArray(saved.assets))) throw Error('无法读取造型母版')
       setState(saved)
       const preferred = saved?.assets.find(row => row.id === saved?.draft.assetId) ?? saved?.assets[0]
       const preferredVersion = preferred?.versions.find(row => row.number === saved?.draft.version) ?? preferred?.versions.at(-1)
       setSelection(draft && saved?.assets.some(asset => asset.id === draft.assetId && asset.versions.some(v => v.number === draft.version))
-        ? draft : { assetId: preferred?.id ?? '', version: preferredVersion?.number ?? 0, promptVersion: resolveStudio3PromptVersion(draft?.promptVersion), output: resolveStudio3Output(draft?.output) })
-    }).catch(() => { if (current) setError('无法读取造型母版，请先到合成台 2 核对本机人物资源。') })
+        ? draft : { assetId: preferred?.id ?? '', version: preferredVersion?.number ?? 0, promptVersion: resolveStudio3PromptVersion(draft?.promptVersion), output: resolveStudio3Output(draft?.output), settings: draft?.settings })
+      if (backDraft && Array.isArray(backDraft.extras) && Object.hasOwn(BACK_FACE_SHAPES, backDraft.face)) setBackInputs(backDraft)
+      if (backPending && backPending.inputs.rear) {
+        let preview: string | undefined, issue = backPending.issue
+        if (!issue) {
+          try { preview = await renderBackReferenceTurnaround(backPending.candidate, backPending.inputs.rear.value) }
+          catch (failure) { issue = failure instanceof Error ? failure.message : '无法读取候选' }
+        }
+        if (!current) return
+        const inputs = backPending.inputs
+        const plan = { ...backPending.plan, images: [inputs.rear!.value, ...inputs.extras.map(row => row.photo.value)] }
+        setBackInputs(inputs); setBackMode(true)
+        setBackCandidate({ inputs, plan, candidate: backPending.candidate, preview, issue })
+      }
+    }).catch(() => { if (current) setError('无法读取本机人物或背影候选，请检查本机资源。') })
       .finally(() => { if (current) setLoading(false) })
     void readStudio3History().then(saved => {
       if (current) { setHistory(saved); setHistoryReady(true) }
@@ -151,13 +178,40 @@ function Studio3Page() {
     setSelection(next)
     void writeStudio3Draft(next).catch(() => toast.error('未能记住选择，本次仍可使用'))
   }
+  const updateBackInputs = (next: BackReferenceInputs) => {
+    setBackInputs(next)
+    void writeStudio3BackDraft(next).catch(() => toast.error('背影参考草稿未能保存，本次仍可使用'))
+  }
   const pick = (next: CharacterVersionSelection) => {
     setHistoryReference(undefined)
     select({ ...next, settings: selection.settings, promptVersion, output })
     setPickerOpen(false)
   }
-  const restore = (item: Studio3History) => {
+  const restore = async (item: Studio3History) => {
     const snapshot = item.snapshot
+    if (backCandidate || pending.current) return
+    if (item.backReference) {
+      if (!snapshot || !getAndroidProvider(snapshot.provider)?.models.some(model => model.value === snapshot.model)) {
+        toast.error('当时的生图模型已不可用，当前表单未更改。'); return
+      }
+      pending.current = true; setBusy(true)
+      try {
+        const payload = await readStudio3BackReference(item.id)
+        if (!payload || JSON.stringify(backReferenceSnapshot(payload.inputs)) !== JSON.stringify(item.backReference)) throw Error('本机找不到历史背影参考原图')
+        const restoredSettings = { provider: snapshot.provider, model: snapshot.model, quality: snapshot.quality }
+        const request = planBackReference(payload.inputs, restoredSettings)
+        if (request.prompt !== item.prompt) throw Error('历史提示词版本已变更，请手动核对原记录')
+        if (!live.current) return
+        updateBackInputs(payload.inputs)
+        setBackMode(true)
+        select({ ...selection, settings: restoredSettings })
+        setError(''); setPreviewId(undefined)
+        formSection.current?.scrollIntoView({ block: 'start' })
+        toast.success('已还原背影参考和参数，未重新生成')
+      } catch (failure) { toast.error(failure instanceof Error ? failure.message : '未能还原，当前表单未更改') }
+      finally { pending.current = false; setBusy(false) }
+      return
+    }
     const link=item.composition??snapshot
     const matches = (state?.assets ?? []).filter(row => link ? row.id === link.assetId : row.name === item.assetName)
       .filter(row => row.versions.some(v => v.number === item.version && (!link || v.master.id === link.masterId)))
@@ -167,12 +221,21 @@ function Studio3Page() {
       toast.error('当时的生图模型已不可用，当前表单未更改。')
       return
     }
+    setBackMode(false)
     setHistoryReference(undefined)
     select({ assetId: match.id, version: item.version, output: resolveStudio3Output(item.kind), promptVersion: resolveStudio3PromptVersion(snapshot?.promptVersion), settings: snapshot &&
       { provider: snapshot.provider, model: snapshot.model, quality: snapshot.quality } })
     setPreviewId(undefined)
     formSection.current?.scrollIntoView({ block: 'start' })
     toast.success(item.composition ? '已定位历史母版版本；本地排版前需核对当前定稿与历史记录中的视角来源。' : snapshot ? '已还原当时表单，未重新生成' : '已还原母版版本。旧记录未保存厂商与模型，沿用合成台 2 当前设置。')
+  }
+  const showBackSource = async (item: Studio3History, source: 'rear' | 'candidate') => {
+    try {
+      const payload = await readStudio3BackReference(item.id)
+      const url = source === 'rear' ? payload?.inputs.rear?.value : payload?.candidate
+      if (!isAndroidLocalImage(url)) throw Error('本机原图暂不可用')
+      setSourcePreview(url)
+    } catch { toast.error('无法读取背影补全原图') }
   }
   const remove = async (id: string) => {
     if (pending.current) return
@@ -207,28 +270,7 @@ function Studio3Page() {
     } finally { pending.current = false; setArchiving(false) }
   }
 
-  const generate = async (local = false) => {
-    if (!master || (!historyReference && (!asset || !version)) || pending.current || !historyReady) return
-    if(local&&(!asset||!version||historyReference||!confirmedViews||!left||!rear||!confirmFront))return
-    pending.current = true
-    setBusy(true)
-    setError('')
-    setGenerationDiagnostic('')
-    try {
-      let dataUrl: string, item: Studio3History
-      if(local){
-        const fresh=await readCharacterViews(characterViewTarget(asset!,version!))
-        const sources=confirmedLayoutSources(asset!,version!,fresh)
-        if(sources.left.id!==left!.image.id||sources.rear.id!==rear!.image.id)throw Error('当前已确认视角发生变化，请重新打开合成台3核对定稿')
-        dataUrl=await renderCharacterLayout(sources,output,readStudio2Image)
-        item=createLocalStudio3Record(asset!.id,asset!.name,version!.number,sources,output)
-      }else{
-        const plan = planStudio3(master, settings, promptVersion, output)
-        dataUrl = await generateStudio3(plan, readMaster, androidStudio.generate)
-        item = historyReference
-          ? createStudio3Record('', historyReference.source.label, 0, plan, historyReference.source)
-          : createStudio3Record(asset!.id, asset!.name, version!.number, plan)
-      }
+  const persistResult = async (item: Studio3History, dataUrl: string, backPayload?: BackReferenceHistoryPayload) => {
       if (live.current) setUnsaved({ item, dataUrl })
       let entries: [string, unknown][] = []
       let backupProblem = false
@@ -236,16 +278,87 @@ function Studio3Page() {
       catch { backupProblem = true }
       try {
         let next: Studio3History[]
-        try { next = await saveStudio3History(history, item, dataUrl, entries) }
+        try { next = await saveStudio3History(history, item, dataUrl, entries, backPayload) }
         catch (failure) {
           if (!entries.length) throw failure
-          next = await saveStudio3History(history, item, dataUrl)
+          next = await saveStudio3History(history, item, dataUrl, [], backPayload)
           backupProblem = true
         }
         if (live.current) { setHistory(next); setUnsaved(undefined) }
         if (backupProblem) toast.error('已保存本机历史，但这张图未加入远程备份队列')
         else if (entries.length) wakeRemoteBackups()
-      } catch { if (live.current) setError(`${outputLabel}已生成，但本机没能保留结果。可手动导出到相册。`) }
+        return true
+      } catch { if (live.current) setError(`${outputLabel}已生成，但本机没能保留结果。可手动导出到相册。`); return false }
+  }
+
+  const acceptBackCandidate = async () => {
+    if (!backCandidate || !backCandidate.preview || backCandidate.issue || !confirmedCandidate || pending.current || !backCandidate.inputs.rear) return
+    pending.current = true; setBusy(true); setError('')
+    try {
+      const dataUrl = backCandidate.preview
+      const item = createBackStudio3Record(backCandidate.plan, backReferenceSnapshot(backCandidate.inputs))
+      if (await persistResult(item, dataUrl, { inputs: backCandidate.inputs, candidate: backCandidate.candidate })) {
+        setBackCandidate(undefined); setConfirmedCandidate(false)
+        toast.success('三视图已本地排版并保存，右格使用背影原图')
+      }
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : '本地排版失败，候选图仍保留')
+    } finally { pending.current = false; setBusy(false) }
+  }
+
+  const discardBackCandidate = async () => {
+    if (!backCandidate || pending.current) return
+    pending.current = true; setBusy(true)
+    try {
+      await clearStudio3BackPending()
+      setBackCandidate(undefined); setConfirmedCandidate(false)
+      if (unsaved?.item.backReference) setUnsaved(undefined)
+      setError('')
+    } catch { toast.error('无法清除本机候选，请重试；候选仍保留') }
+    finally { pending.current = false; setBusy(false) }
+  }
+
+  const generate = async (local = false) => {
+    if (pending.current || !historyReady || (backMode ? (!backPlan || !!backCandidate || local) : (!master || (!historyReference && (!asset || !version))))) return
+    if(local&&(!asset||!version||historyReference||!confirmedViews||!left||!rear||!confirmFront))return
+    pending.current = true
+    setBusy(true)
+    setError('')
+    setGenerationDiagnostic('')
+    try {
+      let dataUrl: string, item: Studio3History
+      if (backMode) {
+        if (!backPlan) return
+        const result = await androidStudio.generate(backPlan)
+        if (!isAndroidLocalImage(result.dataUrl) || !/^data:image\/(png|jpeg);base64,/i.test(result.dataUrl)) throw Error('未收到可预览的候选图片')
+        let issue: string | undefined, preview: string | undefined
+        try {
+          await validateBackCandidate(result.dataUrl)
+          preview = await renderBackReferenceTurnaround(result.dataUrl, backInputs.rear!.value)
+        } catch (failure) { issue = failure instanceof Error ? failure.message : '无法识别候选双格' }
+        if (live.current) {
+          const { images: _images, ...requestSettings } = backPlan
+          try { await writeStudio3BackPending({ inputs: backInputs, plan: requestSettings, candidate: result.dataUrl, issue }) }
+          catch { setError('候选原图未能保留到本机草稿，请先保存到相册或确认排版。') }
+          setBackCandidate({ candidate: result.dataUrl, inputs: backInputs, plan: backPlan, preview, issue })
+          setConfirmedCandidate(false)
+        }
+        return
+      }
+      if(local){
+        const fresh=await readCharacterViews(characterViewTarget(asset!,version!))
+        const sources=confirmedLayoutSources(asset!,version!,fresh)
+        if(sources.left.id!==left!.image.id||sources.rear.id!==rear!.image.id)throw Error('当前已确认视角发生变化，请重新打开合成台3核对定稿')
+        dataUrl=await renderCharacterLayout(sources,output,readStudio2Image)
+        item=createLocalStudio3Record(asset!.id,asset!.name,version!.number,sources,output)
+      }else{
+        const plan = planStudio3(master!, settings, promptVersion, output)
+        dataUrl = await generateStudio3(plan, readMaster, androidStudio.generate)
+        item = historyReference
+          ? createStudio3Record('', historyReference.source.label, 0, plan, historyReference.source)
+          : createStudio3Record(asset!.id, asset!.name, version!.number, plan)
+      }
+      await persistResult(item, dataUrl)
     } catch (failure) {
       if (live.current) {
         const message = (failure as { message?: unknown } | null)?.message
@@ -267,9 +380,20 @@ function Studio3Page() {
           historySection.current?.scrollIntoView({ block: 'start' })
         }}>生成历史</Button>
       </div>
-      <p className="text-sm text-muted-foreground">基于已定稿的造型母版，生成角色设定卡或独立三视图。</p>
+      <p className="text-sm text-muted-foreground">基于已定稿造型母版生成角色卡与三视图，或者从背影补全同一角色正面和左侧面。</p>
     </header>
     <section ref={formSection} className="min-w-0 scroll-mt-28 space-y-3 rounded-lg border p-3">
+      <fieldset disabled={busy || archiving || loading || !!backCandidate} className="grid grid-cols-2 gap-2 text-sm">
+        <legend className="text-sm font-semibold mb-1">生成来源</legend>
+        <label className="flex min-h-11 items-center gap-2 rounded border px-2">
+          <input type="radio" name="studio3-source" checked={!backMode} onChange={() => { setBackMode(false); setError('') }} />造型母版
+        </label>
+        <label className="flex min-h-11 items-center gap-2 rounded border px-2">
+          <input type="radio" name="studio3-source" checked={backMode} onChange={() => { setBackMode(true); setError('') }} />背影生成三视图
+        </label>
+      </fieldset>
+      {backMode ? <Studio3BackReferenceForm inputs={backInputs} onChange={updateBackInputs} limit={provider.limit}
+        disabled={busy || archiving || loading || !!backCandidate} onBusy={next => { pending.current = next; setBusy(next) }} /> : <>
       <h2 className="text-sm font-semibold">造型母版</h2>
       {loading ? <p role="status" className="text-sm">正在读取本机母版…</p> : !state?.assets.length ?
         <p className="text-sm text-muted-foreground">本机还没有已保存的造型母版。<Link to="/characters" search={{ from: 'studio3' }} className="text-primary underline">去人物资产管理建立母版</Link></p> :
@@ -323,14 +447,15 @@ function Studio3Page() {
           <p className="text-xs text-muted-foreground">等比例排版已验收的图，不重绘人体。角色卡为三个已确认视角及原身份图，不补未确认的45°或细节；原 AI 角色卡路径保留。</p></>:
           <p className="text-xs text-muted-foreground">先在人物资产管理确认左侧面与背面，便可用原正面母版本地组图。现有 AI 生成路径仍可使用。</p>}
       </section>}
+      </>}
       <details className="space-y-2 rounded-lg border px-3 pb-2">
         <summary className="min-h-11 cursor-pointer py-2.5 text-sm font-medium">
           生成设置
           <span className="ml-2 break-words text-xs font-normal text-muted-foreground">
-            {[model.label, TURNAROUND_SIZE, provider.id === 'gpt' ? quality : '', selection.settings ? '本台配置' : '沿用合成台 2'].filter(Boolean).join(' · ')}
+            {[model.label, backMode ? BACK_REFERENCE_SIZE : TURNAROUND_SIZE, provider.id === 'gpt' ? quality : '', selection.settings ? '本台配置' : '沿用合成台 2'].filter(Boolean).join(' · ')}
           </span>
         </summary>
-        <fieldset disabled={busy || loading} className="grid min-w-0 grid-cols-2 gap-2 text-sm">
+        <fieldset disabled={busy || loading || !!backCandidate} className="grid min-w-0 grid-cols-2 gap-2 text-sm">
           <label className="grid min-w-0 gap-1">生图厂商
             <select className="min-h-11 min-w-0 rounded-lg border bg-background px-2" value={provider.id} onChange={e => {
               const next = getAndroidProvider(e.currentTarget.value)
@@ -350,11 +475,11 @@ function Studio3Page() {
             </select>
           </label>}
         </fieldset>
-        <p className="text-xs text-muted-foreground">两种结果均按横版 {TURNAROUND_SIZE} 提交。这里的设置不会改合成台 2。</p>
-        {selection.settings && <Button type="button" variant="outline" size="sm" className="min-h-11" disabled={busy || loading}
+        <p className="text-xs text-muted-foreground">{backMode ? '仅发起一次正面／左侧面双格请求，确认后本地加入背面原图。' : '两种结果均按横版 ' + TURNAROUND_SIZE + ' 提交。'}这里的设置不会改合成台 2。</p>
+        {selection.settings && <Button type="button" variant="outline" size="sm" className="min-h-11" disabled={busy || loading || !!backCandidate}
           onClick={() => select({ ...selection, settings: undefined })}>改用合成台 2 当前配置</Button>}
       </details>
-      <fieldset disabled={busy || loading} className="space-y-1">
+      {!backMode && <><fieldset disabled={busy || loading} className="space-y-1">
         <legend className="text-sm font-semibold">生成类型</legend>
         <div className="flex flex-wrap gap-2">
           {[['turnaround', '三视图'], ['character_card', '角色卡']].map(([value, label]) => <label key={value} className="flex min-h-11 items-center gap-2 rounded-md border px-3 text-sm">
@@ -375,10 +500,42 @@ function Studio3Page() {
           </label>)}
         </div>
         <p className="text-xs text-muted-foreground">切换只替换提示词，母版和生图设置不变。每次只生成当前版本。</p>
-      </fieldset>}
+      </fieldset>}</>}
+      {backMode && backError && <p role="alert" className="text-sm text-destructive">{backError}</p>}
       {error && <p role="alert" className="whitespace-pre-wrap break-words text-sm text-destructive">{error}</p>}
       {error && <AndroidDiagnosticCopy text={generationDiagnostic} />}
     </section>
+    {backMode && backCandidate && <section className="min-w-0 space-y-2 rounded-lg border p-3" aria-label="背影补全候选">
+      <h2 className="text-sm font-semibold">待验收候选 · 正面／左侧面</h2>
+      <p className="text-xs text-muted-foreground">实际生成：{backCandidate.plan.model}</p>
+      <button type="button" aria-label="放大查看双格候选" className="relative block w-full cursor-zoom-in overflow-hidden rounded border" onClick={() => setSourcePreview(backCandidate.candidate)}>
+        <img src={backCandidate.candidate} alt="模型返回的双格候选原图" className="block w-full object-contain" />
+        {!backCandidate.issue && <div aria-hidden="true" className="pointer-events-none absolute inset-0 grid grid-cols-2"><i className="border-r-2 border-dashed border-sky-500" /><i /></div>}
+      </button>
+      <div className="flex items-center gap-2">
+        <button type="button" aria-label="放大查看原背影" onClick={() => setSourcePreview(backCandidate.inputs.rear?.value)} className="cursor-zoom-in shrink-0"><img src={backCandidate.inputs.rear?.thumb} alt="原背影保持不变" className="max-h-32 rounded object-contain" /></button>
+        <p className="text-xs text-muted-foreground">背影原图（第三格）。请核对正侧候选与原背影的肩、腰、胯、大腿、小腿、头身比及动作，避免体量漂移。</p>
+      </div>
+      {backCandidate.preview && <div className="space-y-1">
+        <p className="text-xs text-muted-foreground">三视图等高预览（尚未收录）· 左、中为候选，右为原背影</p>
+        <button type="button" aria-label="放大核对三视图候选" className="block w-full rounded border" onClick={() => setSourcePreview(backCandidate.preview)}>
+          <img src={backCandidate.preview} alt="正面、左侧面、原背影等高预览" className="block w-full object-contain" />
+        </button>
+      </div>}
+      {backCandidate.issue ? <p role="alert" className="text-sm text-destructive">{backCandidate.issue}</p> :
+        <label className="flex min-h-11 gap-2 items-center text-sm">
+          <input type="checkbox" disabled={busy} checked={confirmedCandidate} onChange={e => setConfirmedCandidate(e.currentTarget.checked)} />
+          我确认左半格只有正面、右半格只有左侧面，无跨格裁切，且形体与背影一致。
+        </label>}
+      <Button className="min-h-11 w-full" disabled={busy || !confirmedCandidate || !backCandidate.preview || !!backCandidate.issue} onClick={() => void acceptBackCandidate()}>确认并排版三视图（不再生图）</Button>
+      <div className="flex flex-wrap gap-2">
+        <AndroidSaveImage dataUrl={backCandidate.candidate} name={'back-reference-candidate.' + (backCandidate.candidate.startsWith('data:image/jpeg') ? 'jpg' : 'png')} />
+        <AlertDialog>
+          <AlertDialogTrigger asChild><Button type="button" variant="outline" disabled={busy}>放弃候选</Button></AlertDialogTrigger>
+          <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>放弃当前候选？</AlertDialogTitle><AlertDialogDescription>未确认的双格候选不会作为三视图入库，参考图保持不变。需要保留原始候选，可先保存到相册。</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>取消</AlertDialogCancel><AlertDialogAction onClick={() => void discardBackCandidate()}>确认放弃</AlertDialogAction></AlertDialogFooter></AlertDialogContent>
+        </AlertDialog>
+      </div>
+    </section>}
     {latest && <section className="min-w-0 space-y-2 rounded-lg border p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-semibold">最近一次结果 · {latest.assetName}{!latest.historySource && ' V' + latest.version} · {studio3ResultLabel(latest)}</h2>
@@ -386,7 +543,8 @@ function Studio3Page() {
           disabled={busy || archiving} onClick={() => openArchive(latest)}>收录到角色档案</Button>}
         {canEditView(latest) && <Button type="button" variant="outline" className="min-h-11"
           disabled={busy || archiving} onClick={() => setViewEdit(latest)}>单视角修体型</Button>}
-        <StudioResultActions subject={latest.assetName}>{() => <>
+        <StudioResultActions subject={latest.assetName}>{close => <>
+          {latest.backReference && <><Button type="button" variant="outline" onClick={() => close(() => void showBackSource(latest, 'rear'))}>查看原背影</Button><Button type="button" variant="outline" onClick={() => close(() => void showBackSource(latest, 'candidate'))}>查看双格原候选</Button></>}
           <Button type="button" variant="outline" onClick={() => copyPrompt(latest.prompt)}>复制提示词</Button>
           <AndroidSaveImage key={latest.id} dataUrl={image.url ?? ''} name={`${latest.kind === 'character_card' ? 'character-card' : 'turnaround'}-${latest.createdAt}.png`} albumKey={`studio3:${latest.id}`} />
         </>}</StudioResultActions>
@@ -395,7 +553,7 @@ function Studio3Page() {
         {image.url ? <img className="mx-auto max-h-[65dvh] w-full object-contain" src={image.url} alt={latest.kind === 'character_card' ? '角色设定卡' : '角色三视图，从左到右为正面、左侧面、背面'} />
           : <span className="text-sm text-muted-foreground">{image.failed ? '无法读取原图' : '正在读取原图…'}</span>}
       </button>
-      <p className="text-xs text-muted-foreground">{latest.composition ? '已验收原图本地等比排版，未调用模型；如需修改视角，请返回人物资产管理。' : latest.kind === 'character_card' ? '请对照母版核对身份、服装和细节。新视角和细节由模型补全，结果不会替换母版。' : '请对照母版验收姿势、服装和比例。侧背面不可见细节由模型补全，不是精确测绘图。'}</p>
+      <p className="text-xs text-muted-foreground">{latest.backReference ? '背面原图本地等比显示，正面与左侧面为人工核对的补全候选；未知部分是模型推断。原背图与双格候选存于历史。' : latest.composition ? '已验收原图本地等比排版，未调用模型；如需修改视角，请返回人物资产管理。' : latest.kind === 'character_card' ? '请对照母版核对身份、服装和细节。新视角和细节由模型补全，结果不会替换母版。' : '请对照母版验收姿势、服装和比例。侧背面不可见细节由模型补全，不是精确测绘图。'}</p>
     </section>}
     <details ref={historySection} open={historyOpen} onToggle={event => setHistoryOpen(event.currentTarget.open)}
       className="min-w-0 scroll-mt-28 space-y-2 rounded-lg border p-3">
@@ -411,17 +569,19 @@ function Studio3Page() {
           <p className="break-words text-sm">{item.assetName}{!item.historySource && ' · V' + item.version} · {studio3ResultLabel(item)} · {new Date(item.createdAt).toLocaleString()}</p>
           <p className="text-xs text-muted-foreground">{item.composition ? '本地排版 · 未调用模型' : item.snapshot ? `${getAndroidProvider(item.snapshot.provider)?.name ?? item.snapshot.provider} · ${item.snapshot.model}` : '旧版结果 · 未记录模型'}</p>
           <StudioResultActions subject={item.assetName}>{close => <>
-            {!item.historySource && <Button type="button" variant="outline" disabled={busy || loading} onClick={() => close(() => restore(item))}>还原当时表单</Button>}
+            {(!item.historySource || item.backReference) && <Button type="button" variant="outline" disabled={busy || loading || !!backCandidate} onClick={() => close(() => void restore(item))}>还原当时表单</Button>}
             {canArchive(item) && <Button type="button" variant="outline" className="min-h-11"
               disabled={busy || archiving} onClick={() => close(() => openArchive(item))}>收录到角色档案</Button>}
             {canEditView(item) && <Button type="button" variant="outline" className="min-h-11"
               disabled={busy || archiving} onClick={() => close(() => setViewEdit(item))}>单视角修体型</Button>}
             <AndroidHistoryBackupButton source="studio3" id={item.id} disabled={busy} readOriginal={async () => (await readStudio3HistoryImage(item.id)) ?? ''}
               build={code => studio3BackupMetadata(item, code)} />
+            {item.backReference && <><Button type="button" variant="outline" onClick={() => close(() => void showBackSource(item, 'rear'))}>查看原背影</Button><Button type="button" variant="outline" onClick={() => close(() => void showBackSource(item, 'candidate'))}>查看双格原候选</Button></>}
             <Button type="button" variant="outline" onClick={() => copyPrompt(item.prompt)}>复制提示词</Button>
             <details className="text-xs">
               <summary className="cursor-pointer">查看当时的表单和提示词</summary>
               <p className="mt-2 text-muted-foreground">{item.historySource ? '参考：' + item.assetName : '母版：' + item.assetName + ' V' + item.version}{item.composition ? ' · 采用已确认三视角，本地排版' : item.snapshot ? ` · ${item.snapshot.model} · ${item.snapshot.size} · 质量 ${item.snapshot.quality}` : ' · 旧版未记录生成参数'}</p>
+              {item.backReference && <p className="text-muted-foreground">脸型：{BACK_FACE_SHAPES[item.backReference.face]}；{item.backReference.references.map((row, i) => '图' + (i + 2) + '：' + BACK_REFERENCE_ROLES[row.role]).join('；') || '无附加参考'}。背面原图本地排版。</p>}
               <pre className="mt-2 whitespace-pre-wrap break-words select-text">{item.prompt}</pre>
             </details>
             <div className="mt-1 grid border-t pt-2">
@@ -449,7 +609,7 @@ function Studio3Page() {
         <AlertDialogHeader>
           <AlertDialogTitle>收录到角色档案</AlertDialogTitle>
           <AlertDialogDescription>
-            {archiveItem.historySource ? (archiveDestination ? `目标：${archiveDestination.name} · V${archiveDestination.version}。` : '历史参考图生成的结果，须手动选择收录目标。') : `目标：${archiveDestination?.name ?? archiveItem.assetName} · V${archiveItem.version}。`}{archivingCard ? '保存整张角色卡，不裁切，不替换母版。' : '请确认左、中、右分别是正面、人物左侧面、背面，且每个视角没有跨格。只收录勾选的视角，按三等分裁切，不替换已有参考图。'}
+            {archiveItem.historySource ? (archiveDestination ? `目标：${archiveDestination.name} · V${archiveDestination.version}。` : (archiveItem.backReference ? '背影补全结果，须手动选择收录目标。' : '历史参考图生成的结果，须手动选择收录目标。')) : `目标：${archiveDestination?.name ?? archiveItem.assetName} · V${archiveItem.version}。`}{archivingCard ? '保存整张角色卡，不裁切，不替换母版。' : archiveItem.backReference ? '只收录勾选视角；正面和左侧面从原双格候选取完整分格，背面保存原背影，不替换母版。' : '请确认左、中、右分别是正面、人物左侧面、背面，且每个视角没有跨格。只收录勾选的视角，按三等分裁切，不替换已有参考图。'}
           </AlertDialogDescription>
         </AlertDialogHeader>
         {archiveItem.historySource && <div className="space-y-2 rounded-lg border p-3">
@@ -497,18 +657,19 @@ function Studio3Page() {
       compactActions primaryAction={preview.kind !== 'character_card' && <Studio3TurnaroundExport key={preview.id} id={preview.id} original={previewImage.url} />} albumKey={`studio3:${preview.id}`} sequence={{ index: previewIndex, count: results.length,
         onStep: direction => { const next = results[previewIndex + direction]; if (next) setPreviewId(next.id) },
         onCopy: () => copyPrompt(preview.prompt) }} />}
+    {sourcePreview && <AndroidImageViewer open imageUrl={sourcePreview} onOpenChange={open => { if (!open) setSourcePreview(undefined) }} />}
     <details className="rounded-lg border p-3 text-sm">
-      <summary className="cursor-pointer">查看{outputLabel}提示词{isCard ? '' : ` · ${studio3PromptLabel(promptVersion)}`}</summary>
+      <summary className="cursor-pointer">查看{outputLabel}提示词{backMode ? ' · 背影补全' : isCard ? '' : ` · ${studio3PromptLabel(promptVersion)}`}</summary>
       <Button type="button" variant="outline" size="sm" className="my-2 min-h-11" onClick={() => copyPrompt(currentPrompt)}>复制提示词</Button>
       <p className="whitespace-pre-wrap text-sm text-muted-foreground">{currentPrompt}</p>
     </details>
     <AndroidStudioGenerateDock>
       {(() => {
-        const disabled = !master || busy || loading || !historyReady
+        const disabled = (backMode ? !backPlan || !!backCandidate : !master) || busy || loading || !historyReady
         const button = <Button type="button" className="min-h-11 w-full sm:w-auto" disabled={disabled}
-          onClick={() => void generate()}>{busy ? `正在生成${outputLabel}…` : `生成${outputLabel}`}</Button>
-        return provider.id === 'gpt' ? <StudioModerationControl scope={[master, settings, currentPrompt]} disabled={disabled}
-          prepare={() => prepareStudio3Request(planStudio3(master, settings, promptVersion, output), readMaster)}>{button}</StudioModerationControl> : button
+          onClick={() => void generate()}>{busy ? (backMode ? '处理中…' : `正在生成${outputLabel}…`) : backMode ? '生成正面／左侧面候选' : `生成${outputLabel}`}</Button>
+        return provider.id === 'gpt' ? <StudioModerationControl scope={[backMode ? backInputs : master, settings, currentPrompt]} disabled={disabled}
+          prepare={() => backMode ? planBackReference(backInputs, settings) : prepareStudio3Request(planStudio3(master, settings, promptVersion, output), readMaster)}>{button}</StudioModerationControl> : button
       })()}
     </AndroidStudioGenerateDock>
   </>

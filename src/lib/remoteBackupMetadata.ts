@@ -115,6 +115,17 @@ export async function studio2BackupMetadata(item: Studio2History, version: numbe
 
 export async function studio3BackupMetadata(item: Studio3History, version: number | null): Promise<BackupMetadata> {
   const snapshot = item.snapshot
+  if (item.backReference) {
+    const back = item.backReference
+    return { ...base('studio3', item, version), form: {
+      kind: 'studio3', output: 'turnaround', inputMode: 'back-reference', composition: 'back-original-layout-v1',
+      face: back.face,
+      slots: { master: await ref(back.rear) },
+      references: await Promise.all(back.references.map(async (entry, i) =>
+        ({ order: i + 2, role: entry.role, refId: await identifier(entry.image.id) }))),
+    }, generation: { provider: snapshot?.provider ?? 'unknown', model: snapshot?.model ?? 'unknown',
+      finalPrompt: item.prompt, params: snapshot ? params(snapshot.provider, snapshot.model, snapshot.size, snapshot.quality) : {} } }
+  }
   if (item.composition) {
     const c=item.composition
     return { ...base('studio3',item,version),form:{kind:'studio3',output:item.kind??'turnaround',composition:'local-layout-v1',

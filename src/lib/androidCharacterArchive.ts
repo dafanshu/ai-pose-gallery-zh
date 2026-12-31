@@ -1,6 +1,7 @@
 import { stageStudio2Image, type CharacterAsset, type CharacterVersion, type StoredImage } from './androidFixedCharacter'
 import { isAndroidLocalImage } from './androidReferenceFavorites'
-import type { Studio3History } from './androidStudio3'
+import { readStudio3BackReference, type Studio3History } from './androidStudio3'
+import { backReferencePanelBounds } from './androidStudio3BackReference'
 import { idbListPrefix, idbRead, idbWriteMany } from './idbStorage'
 
 const PREFIX = 'android_character_archive:v1:'
@@ -71,13 +72,26 @@ export async function saveCharacterArchive(assets: CharacterAsset[], result: Stu
   const missing = new Set(selected.filter(view => !existing?.views.some(saved => saved.angle === view.key)).map(view => view.key))
   if (!missing.size) return 'exists'
   if (!isAndroidLocalImage(dataUrl)) throw Error('无法读取三视图原图，未收录。')
+  const payload = result.backReference ? await readStudio3BackReference(result.id) : undefined
+  if (result.backReference && (!payload || !isAndroidLocalImage(payload.candidate))) throw Error('背影补全原始候选暂不可用，未收录；请先保存完整生成历史。')
   const source = new Image()
-  source.src = dataUrl
+  source.src = payload?.candidate ?? dataUrl
   try { await source.decode() } catch { throw Error('三视图原图无法读取，未收录。') }
   const images = []
   for (const [index, { key: angle }] of ARCHIVE_ANGLES.entries()) {
     if (!missing.has(angle)) continue
-    const bounds = archivePanelBounds(source.naturalWidth, source.naturalHeight, index)
+    if (angle === 'rear' && result.backReference) {
+      const photo = payload?.inputs.rear
+      if (!photo || photo.image.id !== result.backReference.rear.id) throw Error('背影原图暂不可用，未收录；请先保存完整生成历史。')
+      // The archive owns the original rear bytes, not the scaled tile.
+      const staged = await stageStudio2Image(photo.value, true)
+      if (staged.image.id !== result.backReference.rear.id) throw Error('背影原图与历史记录不匹配，未收录。')
+      images.push({ angle, ...staged })
+      continue
+    }
+    const bounds = payload
+      ? backReferencePanelBounds(source.naturalWidth, source.naturalHeight)[index]
+      : archivePanelBounds(source.naturalWidth, source.naturalHeight, index)
     const canvas = document.createElement('canvas')
     canvas.width = bounds.width
     canvas.height = bounds.height

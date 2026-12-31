@@ -1,8 +1,10 @@
 import { ANDROID_IMAGE_MODELS, getAndroidProvider, type AndroidProvider } from './androidStudio'
 import { MODEL_QUALITIES, type StoredImage, type Studio2Draft } from './androidFixedCharacter'
 import { isAndroidLocalImage } from './androidReferenceFavorites'
-import { idbRead, idbWrite, idbWriteMany } from './idbStorage'
+import { idbRead, idbWrite, idbWriteMany, idbDelete } from './idbStorage'
 import type { CharacterLayoutSources } from './androidCharacterLayout'
+import type { BackReferenceHistoryPayload, BackReferenceInputs, BackReferenceSnapshot, BackReferencePending } from './androidStudio3BackReference'
+import type { GenerationRequest } from './androidStudio'
 
 const MAX_MASTER_BYTES = 5 * 1024 * 1024
 const PREFIX = 'android_studio3_turnaround:'
@@ -10,6 +12,9 @@ const LAST_RESULT = PREFIX + 'last'
 const HISTORY = PREFIX + 'history:v1'
 const DRAFT = PREFIX + 'draft:v1'
 const imageKey = (id: string) => PREFIX + 'result:' + id
+const backInputKey = (id: string) => PREFIX + 'back-input:' + id
+const BACK_DRAFT = PREFIX + 'back-draft:v1'
+const BACK_PENDING = PREFIX + 'back-pending:v1'
 
 export const TURNAROUND_SIZE = '1536x1024'
 const turnaroundSections = [
@@ -92,6 +97,7 @@ export type Studio3Draft = Studio3Selection & { settings?: Studio3Settings; prom
 export type Studio3History = {
   id: string; assetName: string; version: number; createdAt: number; prompt: string; kind?: Studio3Output
   historySource?: { id: string; label: string }
+  backReference?: BackReferenceSnapshot
   composition?: { assetId: string; masterId: string; leftId: string; rearId: string; identityId?: string }
   // The old single-result slot did not record the submitted model or source ID.
   snapshot?: { assetId: string; masterId: string; provider: AndroidProvider; model: string; quality: string; size: string; promptVersion?: Studio3PromptVersion }
@@ -105,6 +111,11 @@ export function createStudio3Record(assetId: string, assetName: string, version:
     ...(kind === 'character_card' ? { kind } : {}),
     snapshot: { assetId, masterId: master.id, ...settings } }
 }
+export function createBackStudio3Record(plan: GenerationRequest, backReference: BackReferenceSnapshot): Studio3History {
+  return { id: crypto.randomUUID(), assetName: '背影补全三视图', version: 0, createdAt: Date.now(), prompt: plan.prompt,
+    historySource: { id: 'back-reference:' + backReference.rear.id, label: '背影主基准' }, backReference,
+    snapshot: { assetId: '', masterId: backReference.rear.id, provider: plan.provider, model: plan.model, quality: plan.quality, size: plan.size } }
+}
 export function createLocalStudio3Record(assetId: string, assetName: string, version: number,
     sources: CharacterLayoutSources, kind: Studio3Output): Studio3History {
   return {id:crypto.randomUUID(),assetName,version,createdAt:Date.now(),
@@ -113,8 +124,23 @@ export function createLocalStudio3Record(assetId: string, assetName: string, ver
     composition:{assetId,masterId:sources.front.id,leftId:sources.left.id,rearId:sources.rear.id,...(kind==='character_card'?{identityId:sources.identity.id}:{})}}
 }
 export const studio3ResultLabel = (item: Studio3History) =>
-  item.composition ? (item.kind==='character_card'?'角色卡 · 本地排版':'三视图 · 本地排版')
+  item.backReference ? '三视图 · 背影补全' : item.composition ? (item.kind==='character_card'?'角色卡 · 本地排版':'三视图 · 本地排版')
     : item.kind === 'character_card' ? '角色设定卡' : studio3PromptLabel(item.snapshot?.promptVersion)
+
+let backDraftWrites: Promise<unknown> = Promise.resolve()
+export async function readStudio3BackDraft() {
+  await backDraftWrites
+  return idbRead<BackReferenceInputs>(BACK_DRAFT)
+}
+export function writeStudio3BackDraft(inputs: BackReferenceInputs) {
+  const operation = backDraftWrites.then(() => idbWrite(BACK_DRAFT, inputs))
+  backDraftWrites = operation.catch(() => {})
+  return operation
+}
+export const readStudio3BackPending = () => idbRead<BackReferencePending>(BACK_PENDING)
+export const writeStudio3BackPending = (candidate: BackReferencePending) => idbWrite(BACK_PENDING, candidate)
+export const clearStudio3BackPending = () => idbDelete(BACK_PENDING)
+export const readStudio3BackReference = (id: string) => idbRead<BackReferenceHistoryPayload>(backInputKey(id))
 
 export const readStudio3Draft = () => idbRead<Studio3Draft>(DRAFT)
 export const writeStudio3Draft = (draft: Studio3Draft) => idbWrite(DRAFT, draft)
@@ -142,11 +168,12 @@ function enqueueHistoryWrite<T>(write: () => Promise<T>): Promise<T> {
   historyWrites = operation.catch(() => {})
   return operation
 }
-export function saveStudio3History(previous: Studio3History[], item: Studio3History, image: string, queue: [string, unknown][] = []) {
+export function saveStudio3History(previous: Studio3History[], item: Studio3History, image: string, queue: [string, unknown][] = [], backPayload?: BackReferenceHistoryPayload) {
   return enqueueHistoryWrite(async () => {
     const latest = await idbRead<Studio3History[]>(HISTORY) ?? previous
     const kept = [item, ...latest.filter(row => row.id !== item.id)]
-    await idbWriteMany([[HISTORY, kept], [imageKey(item.id), image], ...queue])
+    if (item.backReference && !backPayload) throw Error('背影补全原图与候选资料未保存')
+    await idbWriteMany([[HISTORY, kept], [imageKey(item.id), image], ...(backPayload ? [[backInputKey(item.id), backPayload] as [string, unknown]] : []), ...queue], backPayload ? [BACK_PENDING] : [])
     return kept
   })
 }
@@ -154,7 +181,7 @@ export function deleteStudio3History(previous: Studio3History[], id: string) {
   return enqueueHistoryWrite(async () => {
     const latest = await idbRead<Studio3History[]>(HISTORY) ?? previous
     const kept = latest.filter(row => row.id !== id)
-    await idbWriteMany([[HISTORY, kept]], [imageKey(id)])
+    await idbWriteMany([[HISTORY, kept]], [imageKey(id), backInputKey(id)])
     return kept
   })
 }

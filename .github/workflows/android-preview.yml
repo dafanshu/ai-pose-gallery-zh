@@ -325,13 +325,12 @@ jobs:
           fi
           # Allow the new deployment to propagate before treating the mirror as ready.
           for attempt in 1 2 3 4 5; do
-            if fetch 8192 "$scratch/served.json" update.json && cmp -s "$scratch/served.json" "$scratch/public/update.json"; then
-              fetch 26214400 "$scratch/served.apk" "$filename"
-              cmp "$scratch/served.apk" "$scratch/public/$filename"
+            if fetch 8192 "$scratch/served.json" update.json && cmp -s "$scratch/served.json" "$scratch/public/update.json" &&
+              fetch 26214400 "$scratch/served.apk" "$filename" && cmp -s "$scratch/served.apk" "$scratch/public/$filename"; then
               echo "Cloudflare update $version verified."
               exit 0
             fi
             sleep 5
           done
-          echo "::error::Cloudflare still does not serve the expected update manifest."
+          echo "::error::Cloudflare still does not serve the expected update manifest and APK."
           exit 1
