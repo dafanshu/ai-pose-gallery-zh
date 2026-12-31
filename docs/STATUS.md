@@ -1,16 +1,16 @@
 # Role Studio｜研发状态
 
-更新时间：2026-12-31（北京时间）。基线为合成台 1 背面补正面业务提交 [4784662ad056ec07e814e9f1c1b498cfcbf23955](https://github.com/dafanshu/ai-pose-gallery-zh/commit/4784662ad056ec07e814e9f1c1b498cfcbf23955)。1129 已签名发布，业务提交 [ea29eef](https://github.com/dafanshu/ai-pose-gallery-zh/commit/ea29eef354de3a2acdff4092be5a777e75acb472)；1130 已签名发布，业务提交 [1c5e9c6](https://github.com/dafanshu/ai-pose-gallery-zh/commit/1c5e9c6350d56efd3424344ff55c459c3fe1feaa)。1131 已签名发布，业务提交 [c0e5989](https://github.com/dafanshu/ai-pose-gallery-zh/commit/c0e5989cd8a51c2eb2c27c8e58e75e900b8e092b)；1132 已签名发布，业务提交 [12536d8](https://github.com/dafanshu/ai-pose-gallery-zh/commit/12536d8e633937d0aa62e5deae3bdc5019648810)；1133 已签名发布，业务提交 [6e5962d](https://github.com/dafanshu/ai-pose-gallery-zh/commit/6e5962de6e5b8d432e86c7b56ee5aaffee10d473)。1134 已签名发布，业务提交 [882e9a9](https://github.com/dafanshu/ai-pose-gallery-zh/commit/882e9a90db1f445fc80d0eae6cc87b8a7e0cda79)。1135 已签名发布，业务及传播期校验修复提交 [7b75bada](https://github.com/dafanshu/ai-pose-gallery-zh/commit/7b75bada1b1d36f8db09adb7c8d5e57877c342b9)。下一次任务先通过远端分支实际提交核对本页是否仍然最新。
+更新时间：2026-12-31（北京时间）。基线为合成台 1 背面补正面业务提交 [4784662ad056ec07e814e9f1c1b498cfcbf23955](https://github.com/dafanshu/ai-pose-gallery-zh/commit/4784662ad056ec07e814e9f1c1b498cfcbf23955)。1129 已签名发布，业务提交 [ea29eef](https://github.com/dafanshu/ai-pose-gallery-zh/commit/ea29eef354de3a2acdff4092be5a777e75acb472)；1130 已签名发布，业务提交 [1c5e9c6](https://github.com/dafanshu/ai-pose-gallery-zh/commit/1c5e9c6350d56efd3424344ff55c459c3fe1feaa)。1131 已签名发布，业务提交 [c0e5989](https://github.com/dafanshu/ai-pose-gallery-zh/commit/c0e5989cd8a51c2eb2c27c8e58e75e900b8e092b)；1132 已签名发布，业务提交 [12536d8](https://github.com/dafanshu/ai-pose-gallery-zh/commit/12536d8e633937d0aa62e5deae3bdc5019648810)；1133 已签名发布，业务提交 [6e5962d](https://github.com/dafanshu/ai-pose-gallery-zh/commit/6e5962de6e5b8d432e86c7b56ee5aaffee10d473)。1134 已签名发布，业务提交 [882e9a9](https://github.com/dafanshu/ai-pose-gallery-zh/commit/882e9a90db1f445fc80d0eae6cc87b8a7e0cda79)。1135 已签名发布，业务及传播期校验修复提交 [7b75bada](https://github.com/dafanshu/ai-pose-gallery-zh/commit/7b75bada1b1d36f8db09adb7c8d5e57877c342b9)。1136 已签名发布，业务提交 [cf9513e](https://github.com/dafanshu/ai-pose-gallery-zh/commit/cf9513e1afa3c4d3988582ee4fb4de086bbb56cd)。下一次任务先通过远端分支实际提交核对本页是否仍然最新。
 
 ## 当前版本与验收
 
 | 项目 | 状态 / 证据 |
 |---|---|
 | Android 维护分支 | `feat/android-personal-app` |
-| 最新已验证发布 | 1135，包名与原签名一致。[Actions](https://github.com/dafanshu/ai-pose-gallery-zh/actions/runs/52911515115) 原生测试、签名、GitHub Release、Cloudflare 部署及传播期完整字节验证全部成功。 |
-| 源码与构建 | 344 项 JS/TS 测试全部通过；前端 TypeScript/Vite 构建及 lint（既有警告）、Android 原生测试和原证书签名在 CI 通过。 |
-| 实际下载 | 2026-12-31 13:56（北京时间）Cloudflare 清单版本 1135，实际 APK 下载 9,770,379 bytes，SHA-256 与清单及 GitHub Release 官方资产摘要一致（`956b9788b4bf39f0de8593e5ca6bcdc6e33b0b1d3133411c44f1876708d175e6`）；APK 二进制 manifest、ZIP 解包、新功能标记及与实际1134 APK 的 v2 签名证书一致性通过。 |
-| 模拟/真机 | 1135 已通过 390×844 Chromium 正常入口，以合成图/模拟原生桥验证新背影补全、候选检查、原背影排版及历史/档案隔离；1134 全历史和统一尺寸导出回归继续通过。真实手机覆盖升级和实际生成效果待验。 |
+| 最新已验证发布 | 1136，包名与原签名一致。[Actions](https://github.com/dafanshu/ai-pose-gallery-zh/actions/runs/52941034955) 原生测试、签名、GitHub Release、Cloudflare 部署及传播期完整字节验证全部成功。 |
+| 源码与构建 | 348 项 JS/TS 测试全部通过；前端 TypeScript/Vite 构建及 lint（既有警告）、Android 原生测试和原证书签名在 CI 通过。 |
+| 实际下载 | 2026-12-31 17:41（北京时间）Cloudflare 清单版本 1136，实际 APK 下载 9,774,475 bytes，SHA-256 与清单及 GitHub Release 官方资产摘要一致（`d306dd0eeb6b29edae5b45baaf675039d763b565a251ae894921c208811803fa`）；APK 二进制 manifest、ZIP 解包、新功能标记及与实际 1135 APK 的 v2 签名证书一致性通过。 |
+| 模拟/真机 | 1136 已通过 390×844 Chromium 正常入口，使用合成图/模拟原生桥检查可选背面校正、候选验收、原图独立留存、历史和人物档案；1135 双格和原背影、1134 全历史和统一尺寸导出回归通过。真实手机覆盖升级和实际生成效果待验。 |
 | 业务变化 | 三类 Android 凭证共用普通可选择、视觉遮挡输入组件；作品展提供原生复制粘贴。见 [K-01](KNOWLEDGE.md#k-01-凭证交互2026-12-28)。1127 打开/发布/管理统一为中性 Pages；首次使用已知旧绑定验证额度再原子迁移；保留复制粘贴及公开发布确认。1128 增加合成台 1 背面补正面选项，仅在确认整图背面基准及姿势文字模式后启用。无新生图请求或上传私人素材 |
 | 作品展 | 1125 临时 Worker 真实云端合成测试数据联调通过；中性 Pages 地址已创建且筹备页可访问，[Pages 正式部署](https://github.com/dafanshu/ai-pose-gallery-zh/actions/runs/52209046428)通过；实测新旧公开列表一致（不披露内容），新域名图片 200、匿名管理 401、未知图片 404。1127 APP 发布已实测；[旧公网及预览地址退役 CI](https://github.com/dafanshu/ai-pose-gallery-zh/actions/runs/52209894348) success，旧首页和列表 HTTP 404；新 Pages 列表和图片 HTTP 200（1127 切换时 APK 更新清单未受影响，现已正常更新 1128） |
 | 工程知识 | 第一阶段：根 AGENTS、PROJECT、KNOWLEDGE、STATUS 四类入口；保留既有专项文档和代码。后续三至五个真实任务再验证跨会话继承能力 |
@@ -81,10 +81,10 @@
 - 验收：344 项 JS/TS 全量测试（背影补全4项，发布传播2项）通过；TypeScript/Vite Android 前端构建、lint（既有警告）通过。390×844 Chromium 从正常合成台3入口使用合成测试图与模拟原生桥，验证单图／多图顺序、脸型及用途、非法双格不入库和无自动重试、候选重开无需调用、确认本地排版 1536×768 且三格逐像素等于原测试图（尺寸相符时）、原始输入/候选字节留存、手动收录不替换母版、历史恢复/删除隔离。旧合成台3保留全部历史、分页及统一尺寸导出浏览器回归通过。脚本 `scripts/android-studio3-back-reference-browser-smoke.py`、`scripts/android-studio3-retention-browser-smoke.py`。
 - 发布验收：[CI run 135](https://github.com/dafanshu/ai-pose-gallery-zh/actions/runs/52911515115) build 和 publish-public-update 均 success，原生测试、原证书签名和验签、[GitHub Release 1135](https://github.com/dafanshu/ai-pose-gallery-zh/releases/tag/role-studio-android-v1135)、Cloudflare 镜像及完整字节核验均通过。另依 K-11 修复传播期 APK 404 导致发布任务提前退出的问题，测试短暂404后成功和持续不匹配失败；未重复部署、不改原签名、原部署地址。北京时间 13:56 独立实际下载 Cloudflare update.json 与 APK 1135，两者 SHA-256 和大小与 GitHub Release 官方资产摘要一致；APK 9,770,379 bytes、SHA256 `956b9788b4bf39f0de8593e5ca6bcdc6e33b0b1d3133411c44f1876708d175e6`，二进制 manifest 包名与 versionCode、ZIP 完整性及八个新功能标记核实，已退役作品展域名未嵌入前端 JS。另实际下载上版 1134，确认其字节哈希与此前发布一致，APK v2 签名证书字节与 1135 完全相同；App 内更新源可用。真实 Android 手机、实际模型保真效果仍待验，未调用真实生图/审核或上传私人图片。
 
-### 合成台 3 背面校正开关（本地开发，未发布）
+### 合成台 3 背面校正开关（2026-12-31，1136 已正式发布）
 
 - 基线：`02ab59975615f3390bf26278137c051f785f16e7`，维护分支 `feat/android-personal-app`；最新已验证发布仍为 1135。
 - 图1增加默认关闭的「纠正背面图（清理背景和机位）」：开启／关闭均重新确认，替换或移除图1恢复默认关闭。关闭路径完全沿用1135双格生成、原背影本地第三格。开启时一次模型请求生成正面、左侧面、校正后正后方180°三格，去除非必要背景，统一机位及透视，保留已知形体、服饰、身份、体量和姿态；未知角度或遮挡只合理推断，明确提示重绘像素及保真限制。不追加第二次模型请求。
 - 三格候选必须人工核对数量、角度、跨格及一致性；原PNG候选不二次重绘或拼回原图。草稿、候选、历史及远端结果备份元数据记录校正模式；原背影独立保存。档案收录校正背面时从原三格取第三格，额外独立保存校正前原背影，不覆盖母版或其他视角。删除指定历史不影响已收录档案。保留旧记录的原提示词与还原契约、原三视图历史／结果与统一尺寸导出。
 - 验证：348 项 JS/TS 全量测试（新增4项），Android 前端 TypeScript/Vite 构建、lint（既有警告）通过。390×844 Chromium 正常合成台3入口，以合成测试图和模拟原生桥验证复选默认关闭/切换和替换主图复位、单次请求真实参数、异常候选不入库/不自动重试、三格核对、待验候选重开不生成、原三格PNG逐字节保存且第三格与原图分离、档案界面及原图留存、历史恢复/删除隔离。1135 背影双格原图逐像素及全量历史／统一尺寸两份浏览器回归均通过，脚本 `scripts/android-studio3-rear-correction-browser-smoke.py` 与既有脚本。
-- 未执行真实生图、审核、上传私人素材、Android 真机或正式原生 CI、签名发布。独立工作副本保存本地提交及可恢复检查点，未修改远端，待明确本次推送授权才正式发布。实际生成质量须按候选验收，不承诺精确的未知三维尺寸。
+- 本次获正式推送授权，恢复经校验的检查点，远端业务提交 `cf9513e1afa3c4d3988582ee4fb4de086bbb56cd`。 [CI run 136](https://github.com/dafanshu/ai-pose-gallery-zh/actions/runs/52941034955) build、publish-public-update 均 success；原生测试、原证书签名验签、GitHub Release 1136、Cloudflare 部署及完整字节核验成功。北京时间 17:41 独立读取清单和实际下载 1136 APK，大小 9,774,475 bytes、SHA-256 `d306dd0eeb6b29edae5b45baaf675039d763b565a251ae894921c208811803fa` 与 GitHub Release 摘要一致；包名、versionCode、ZIP 完整性、六个校正功能标记及与实际 1135 APK 的 v2 签名证书字节完全一致。App 内更新源可用。未执行真实生图、审核、上传私人素材或真机测试；实际生成质量须按候选验收，不承诺精确的未知三维尺寸。
