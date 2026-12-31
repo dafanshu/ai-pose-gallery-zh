@@ -86,10 +86,11 @@ function ArchiveSheet({ sheet }: { sheet: CharacterArchiveSheet }) {
   return <div className="space-y-2 rounded-lg border p-2">
     <p className="text-xs text-muted-foreground">{sheet.viewEdit ? views[0]?.label + ' · 新增图 · ' : ''}{new Date(sheet.createdAt).toLocaleString()}</p>
     <div className={sheet.viewEdit ? 'max-w-36' : 'grid grid-cols-3 gap-2'}>
-      {(sheet.viewEdit ? views : ARCHIVE_ANGLES).map(({ key, label }) => <AndroidCharacterReferencePreview key={key} label={label}
+      {(sheet.viewEdit ? views : ARCHIVE_ANGLES).map(({ key, label }) => <AndroidCharacterReferencePreview key={key} label={views.find(view => view.key === key)?.label ?? label}
         image={views.find(view => view.key === key)?.image} readImage={readCharacterArchiveImage}
         onPreview={() => { setLoaded(undefined); setAngle(key) }} />)}
     </div>
+    {sheet.rearCorrectionSource && <div className="max-w-36 rounded border p-2"><AndroidCharacterReferencePreview label="校正前原背影" image={sheet.rearCorrectionSource} readImage={readCharacterArchiveImage} note="独立参考，不是当前校正背面" /></div>}
     {selected && <AndroidImageViewer imageUrl={result?.url ?? ''} open onOpenChange={open => { if (!open) setAngle(undefined) }}
       loadStatus={result?.url ? undefined : result ? '无法读取本机原图。' : '正在读取本机原图…'}
       albumKey={`character-archive:${selected.image.id}`} sequence={{

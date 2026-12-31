@@ -23,7 +23,7 @@ export function Studio3BackReferenceForm({ inputs, onChange, disabled, limit, on
     if (!live.current) return
     const base = current.current
     if (base.extras.some(row => row.photo.image.id === photo.image.id) || (slot === 'extra' && base.rear?.image.id === photo.image.id)) throw Error('同一张图已经在参考列表中')
-    if (slot === 'rear') onChange({ ...base, rear: photo, confirmed: false })
+    if (slot === 'rear') onChange({ ...base, rear: photo, confirmed: false, correctRear: false })
     else {
       if (base.extras.length + 1 >= limit) throw Error('已达到所选厂商参考图数量上限')
       onChange({ ...base, extras: [...base.extras, { photo, role: 'body' }] })
@@ -52,14 +52,20 @@ export function Studio3BackReferenceForm({ inputs, onChange, disabled, limit, on
     <div className="flex flex-wrap gap-2">
       <Button type="button" variant="outline" className="min-h-11" disabled={disabled || picking} onClick={() => void pick('rear')}>{inputs.rear ? '更换背影' : '从相册选择背影'}</Button>
       <Button type="button" variant="outline" className="min-h-11" disabled={disabled || picking} onClick={() => setHistorySlot('rear')}>从历史选择背影</Button>
-      {inputs.rear && <Button type="button" variant="ghost" disabled={disabled || picking} onClick={() => onChange({ ...inputs, rear: undefined, confirmed: false })}>移除背影</Button>}
+      {inputs.rear && <Button type="button" variant="ghost" disabled={disabled || picking} onClick={() => onChange({ ...inputs, rear: undefined, confirmed: false, correctRear: false })}>移除背影</Button>}
     </div>
+    <label className="flex min-h-11 items-center gap-2 text-sm">
+      <input type="checkbox" checked={inputs.correctRear === true} disabled={disabled || picking || !inputs.rear}
+        onChange={e => onChange({ ...inputs, correctRear: e.currentTarget.checked, confirmed: false })} />
+      纠正背面图（清理背景和机位）
+    </label>
+    {inputs.correctRear && <p className="text-xs font-medium text-muted-foreground">开启后本次模型一次生成正面、左侧面、校正背面三格。原背影会另存，但第三格会重绘像素；无法保证推断部位绝对保真，须核对肩宽、胯宽、腿粗与姿态后确认。</p>}
     <label className="flex min-h-11 items-center gap-2 text-sm">
       <input type="checkbox" checked={inputs.confirmed} disabled={disabled || picking || !inputs.rear}
         onChange={e => onChange({ ...inputs, confirmed: e.currentTarget.checked })} />
-      我确认图1是单人正后方 180° 背影，非三视图拼图。
+      {inputs.correctRear ? '我确认图1是可辨认的单人背面或近背面，非拼图，允许清背景和纠正为正后方 180°。' : '我确认图1是单人正后方 180° 背影，非三视图拼图。'}
     </label>
-    <p className="text-xs text-muted-foreground">图1锁定已知头身比、肩宽、胯宽及腿粗等轮廓。模型只补正面和左侧面，导入后的背影由本地等比排版，不重新绘制、不拉伸、不裁切。系统相册沿用原有等比导入规格（最长边不超过 1024 像素）。</p>
+    <p className="text-xs text-muted-foreground">图1锁定已知头身比、肩宽、胯宽及腿粗等轮廓。{inputs.correctRear ? '模型额外生成正后方校正候选，原背影始终独立保留，不作为第三格。' : '关闭校正时，模型只补正面和左侧面，导入后背影本地等比排版，不重绘、不拉伸、不裁切。'}系统相册沿用原有等比导入规格（最长边不超过 1024 像素）。</p>
     <label className="grid gap-1 text-sm">脸型
       <select aria-label="脸型" className="min-h-11 rounded border bg-background px-2" disabled={disabled || picking} value={inputs.face}
         onChange={e => onChange({ ...inputs, face: e.currentTarget.value as BackFaceShape })}>

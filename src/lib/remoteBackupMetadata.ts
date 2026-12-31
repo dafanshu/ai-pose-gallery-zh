@@ -118,7 +118,8 @@ export async function studio3BackupMetadata(item: Studio3History, version: numbe
   if (item.backReference) {
     const back = item.backReference
     return { ...base('studio3', item, version), form: {
-      kind: 'studio3', output: 'turnaround', inputMode: 'back-reference', composition: 'back-original-layout-v1',
+      kind: 'studio3', output: 'turnaround', inputMode: 'back-reference', composition: back.correctRear ? 'back-corrected-triptych-v1' : 'back-original-layout-v1',
+      ...(back.correctRear ? { rearCorrection: true } : {}),
       face: back.face,
       slots: { master: await ref(back.rear) },
       references: await Promise.all(back.references.map(async (entry, i) =>

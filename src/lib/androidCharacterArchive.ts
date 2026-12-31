@@ -17,11 +17,12 @@ type ArchiveView = StoredImage & { angle: ArchiveAngle }
 export type CharacterArchiveSheet = {
   id: string; createdAt: number; views: ArchiveView[]; card?: StoredImage
   viewEdit?: { sourceId: string; prompt: string; model: string }
+  rearCorrectionSource?: StoredImage // Independent original reference, never the accepted rear view
 }
 
 export const orderedArchiveViews = (sheet: CharacterArchiveSheet) => ARCHIVE_ANGLES.flatMap(({ key, label }) => {
   const image = sheet.views.find(view => view.angle === key)
-  return image ? [{ key, label, image }] : []
+  return image ? [{ key, label: key === 'rear' && sheet.rearCorrectionSource ? '校正背面' : label, image }] : []
 })
 
 export const archiveVersionPrefix = ({ assetId, version, masterId }: Target) =>
@@ -74,23 +75,30 @@ export async function saveCharacterArchive(assets: CharacterAsset[], result: Stu
   if (!isAndroidLocalImage(dataUrl)) throw Error('无法读取三视图原图，未收录。')
   const payload = result.backReference ? await readStudio3BackReference(result.id) : undefined
   if (result.backReference && (!payload || !isAndroidLocalImage(payload.candidate))) throw Error('背影补全原始候选暂不可用，未收录；请先保存完整生成历史。')
+  const corrected = result.backReference?.correctRear === true
+  if (payload && (payload.inputs.correctRear === true) !== corrected) throw Error('校正模式与历史不匹配，未收录。')
   const source = new Image()
   source.src = payload?.candidate ?? dataUrl
   try { await source.decode() } catch { throw Error('三视图原图无法读取，未收录。') }
   const images = []
+  let correctionSource: Awaited<ReturnType<typeof stageStudio2Image>> | undefined
   for (const [index, { key: angle }] of ARCHIVE_ANGLES.entries()) {
     if (!missing.has(angle)) continue
     if (angle === 'rear' && result.backReference) {
       const photo = payload?.inputs.rear
       if (!photo || photo.image.id !== result.backReference.rear.id) throw Error('背影原图暂不可用，未收录；请先保存完整生成历史。')
-      // The archive owns the original rear bytes, not the scaled tile.
+      // Both modes keep the original. A corrected rear is an independent
+      // accepted candidate tile; its source is retained for later comparison.
       const staged = await stageStudio2Image(photo.value, true)
       if (staged.image.id !== result.backReference.rear.id) throw Error('背影原图与历史记录不匹配，未收录。')
-      images.push({ angle, ...staged })
-      continue
+      if (corrected) correctionSource = staged
+      else {
+        images.push({ angle, ...staged })
+        continue
+      }
     }
     const bounds = payload
-      ? backReferencePanelBounds(source.naturalWidth, source.naturalHeight)[index]
+      ? backReferencePanelBounds(source.naturalWidth, source.naturalHeight, corrected)[index]
       : archivePanelBounds(source.naturalWidth, source.naturalHeight, index)
     const canvas = document.createElement('canvas')
     canvas.width = bounds.width
@@ -103,9 +111,10 @@ export async function saveCharacterArchive(assets: CharacterAsset[], result: Stu
   const sheet: CharacterArchiveSheet = {
     id: result.id, createdAt: result.createdAt,
     views: [...(existing?.views ?? []), ...images.map(({ angle, image }) => ({ ...image, angle }))],
+    ...(correctionSource ? { rearCorrectionSource: correctionSource.image } : existing?.rearCorrectionSource ? { rearCorrectionSource: existing.rearCorrectionSource } : {}),
   }
   // The archive owns the cropped images; deleting or aging out a history row leaves them intact.
-  await idbWriteMany([[key, sheet], ...images.flatMap(({ image, value, thumb }): [string, unknown][] => [
+  await idbWriteMany([[key, sheet], ...[...images, ...(correctionSource ? [correctionSource] : [])].flatMap(({ image, value, thumb }): [string, unknown][] => [
     [imageKey(image, false), value], [imageKey(image, true), thumb],
   ])])
   return 'saved'

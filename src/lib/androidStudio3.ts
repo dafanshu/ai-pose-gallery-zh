@@ -124,7 +124,7 @@ export function createLocalStudio3Record(assetId: string, assetName: string, ver
     composition:{assetId,masterId:sources.front.id,leftId:sources.left.id,rearId:sources.rear.id,...(kind==='character_card'?{identityId:sources.identity.id}:{})}}
 }
 export const studio3ResultLabel = (item: Studio3History) =>
-  item.backReference ? '三视图 · 背影补全' : item.composition ? (item.kind==='character_card'?'角色卡 · 本地排版':'三视图 · 本地排版')
+  item.backReference ? (item.backReference.correctRear ? '三视图 · 背影校正补全' : '三视图 · 背影补全') : item.composition ? (item.kind==='character_card'?'角色卡 · 本地排版':'三视图 · 本地排版')
     : item.kind === 'character_card' ? '角色设定卡' : studio3PromptLabel(item.snapshot?.promptVersion)
 
 let backDraftWrites: Promise<unknown> = Promise.resolve()
