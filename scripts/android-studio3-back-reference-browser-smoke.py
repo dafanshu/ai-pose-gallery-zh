@@ -4,6 +4,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 from PIL import Image, ImageDraw
 from playwright.sync_api import sync_playwright, expect
+from android_studio3_completion_fixtures import completion_stress
 
 def png(image):
     buf = io.BytesIO()
@@ -152,6 +153,44 @@ with sync_playwright() as p:
     assert read(prefix+'back-input:'+item['id'])==None
     assert read('android_character_archive:v1:image:'+rear_saved)==rear_url
     assert read(prefix+'back-draft:v1')['rear']['value']==rear_url
+    # Partial rear and pixelated optional face reference; synthetic profile
+    # intentionally has a naturally occluded far arm.
+    crop,mosaic,full_front,full_left,full_rear,full_duo,_=completion_stress()
+    crop_url,mosaic_url,full_duo_url=png(crop),png(mosaic),png(full_duo)
+    page.evaluate('(url)=>window.pickQueue.push(url)',crop_url)
+    page.get_by_role('button',name='更换背影',exact=True).click()
+    page.get_by_role('checkbox',name='我确认图1是单人正后方',exact=False).check()
+    page.get_by_role('button',name='移除图2',exact=True).click()
+    page.evaluate('(url)=>window.pickQueue.push(url)',mosaic_url)
+    page.get_by_role('button',name='从相册添加参考').click()
+    page.get_by_label('图2 · 仅参考',exact=True).select_option('face')
+    page.evaluate('(url)=>window.mockOutput=url',full_duo_url)
+    generate.click()
+    expect(page.get_by_alt_text('正面、左侧面、原背影等高预览')).to_be_visible()
+    requests=page.evaluate('window.requests')
+    assert len(requests)==1 and requests[0]['images']==[crop_url,mosaic_url]
+    for marker in ['马赛克、像素化、模糊','设计虚构五官','主动合理补全画外','不要求强行露出每个肢体','所有生成格都要从头顶到鞋底完整全身入镜','绝不要求模型重绘或输出第三格']:
+        assert marker in requests[0]['prompt'], marker
+    assert '不补画图外身体' not in requests[0]['prompt']
+    check=page.get_by_role('checkbox',name='我确认左半格只有正面',exact=False)
+    expect(check).to_have_accessible_name('我确认左半格只有正面、右半格只有左侧面，两生成格均完整全身、无跨格裁切、无复制的马赛克或本应可见的缺失肢体；可见形体／服饰及姿态与原背影一致，合理补全部位及自然遮挡可接受（第三格为原背影）。')
+    expect(accept).to_be_disabled()
+    pending=read(prefix+'back-pending:v1')
+    assert pending['inputs']['rear']['value']==crop_url and pending['candidate']==full_duo_url
+    pre=page.get_by_alt_text('正面、左侧面、原背影等高预览').evaluate('(im)=>im.decode().then(()=>im.src)')
+    image=pixels(pre)
+    # Common height 576, front/profile width 384 centered in each 512-pixel
+    # pane, source rear width 512 so original tile is unscaled.
+    assert image.size==(1536,576)
+    assert image.crop((1024,0,1536,576)).tobytes()==crop.tobytes()
+    for x in [0,511,512,1023]:
+        assert image.getpixel((x,0))==(237,236,234)
+    check.check(); accept.click()
+    expect(page.get_by_text('合成台 3 的生成历史（1）',exact=True)).to_be_visible()
+    item=read(prefix+'history:v1')[0]
+    assert read(prefix+'back-input:'+item['id'])['inputs']['rear']['value']==crop_url
+    assert read(prefix+'result:'+item['id'])==pre
+    assert len(page.evaluate('window.requests'))==1
     assert not errors, errors
-    print('PASS independent back mode: single ref, invalid candidate no save/retry, multi-reference role order, checked composition, exact rear and candidate bytes, manual archive, restore without request, deletion isolation')
+    print('PASS independent back mode: single ref, invalid candidate no save/retry, multi-reference role order, checked composition, exact rear and candidate bytes, manual archive, restore without request, deletion isolation; synthetic partial rear/mosaic and natural profile one-request completeness contract')
     browser.close()

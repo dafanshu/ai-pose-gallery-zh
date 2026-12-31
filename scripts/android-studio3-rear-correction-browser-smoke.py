@@ -4,6 +4,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 from PIL import Image, ImageDraw
 from playwright.sync_api import sync_playwright, expect
+from android_studio3_completion_fixtures import completion_stress
 
 def png(image):
     buf = io.BytesIO()
@@ -25,10 +26,7 @@ left = panel('#e5dfe0', '#4455aa')
 extra = panel('#e5dfe0', '#eeaa66')
 duo = Image.new('RGB',(1024,768))
 duo.paste(front, (0,0)); duo.paste(left, (512,0))
-replacement = panel('#eeeacc','#224477')
-corrected = panel('#e5dfe0','#ffaa88')
-triple = Image.new('RGB',(1536,768))
-triple.paste(front,(0,0)); triple.paste(left,(512,0)); triple.paste(corrected,(1024,0))
+replacement,extra,_,_,corrected,_,triple = completion_stress()
 rear_url, replacement_url, extra_url, duo_url, triple_url = png(rear), png(replacement), png(extra), png(duo), png(triple)
 invalid_url = png(front)
 master = {'id':'master', 'bytes':len(base64.b64decode(png(front).split(',')[1]))}
@@ -67,7 +65,7 @@ with sync_playwright() as p:
     page.goto('http://127.0.0.1:8129/')
     page.get_by_role('link',name='合成台 3：生成角色卡与三视图').click()
     page.get_by_role('radio',name='背影生成三视图').check()
-    toggle=page.get_by_role('checkbox',name='纠正背面图（清理背景和机位）',exact=True)
+    toggle=page.get_by_role('checkbox',name='纠正背面图（清理背景和机位、补全缺失）',exact=True)
     expect(toggle).not_to_be_checked()
     expect(toggle).to_be_disabled()
     page.evaluate('(url)=>window.pickQueue.push(url)',rear_url)
@@ -128,6 +126,9 @@ with sync_playwright() as p:
     assert '右格仅校正后正背面 180°' in plan['prompt'] and '删除无关背景、杂物' in plan['prompt']
     assert '脸型按用户指定：菱形脸' in plan['prompt']
     assert len(page.evaluate('window.requests'))==3
+    for marker in ['马赛克、像素化、模糊','设计虚构五官','主动合理补全画外','不要求强行露出每个肢体','所有生成格都要从头顶到鞋底完整全身入镜','一次生成一张横版等宽三格图片']:
+        assert marker in plan['prompt'], marker
+    assert '不补画图外身体' not in plan['prompt']
     pending=read(prefix+'back-pending:v1')
     assert pending['inputs']['rear']['value']==replacement_url and pending['candidate']==triple_url
     # Reopen before accepting; no model request, original source and opt-in stay intact.
@@ -138,6 +139,7 @@ with sync_playwright() as p:
     assert page.evaluate('window.requests')==[]
     expect(accept).to_be_disabled()
     check=page.get_by_role('checkbox',name='我确认左、中、右分别只有正面',exact=False)
+    expect(check).to_have_accessible_name('我确认左、中、右分别只有正面、人物左侧面、校正后正背面，生成格均完整全身、无跨格裁切、无复制的马赛克或本应可见的缺失肢体；可见形体／服饰及姿态与原背影一致，合理补全部位及自然遮挡可接受。')
     check.check(); accept.click()
     expect(page.get_by_text('合成台 3 的生成历史（1）',exact=True)).to_be_visible()
     item=read(prefix+'history:v1')[0]

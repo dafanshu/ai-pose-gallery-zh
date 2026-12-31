@@ -86,7 +86,7 @@ test('back record remains independent of existing mother, backup preserves order
   assert.doesNotMatch(JSON.stringify(meta),/data:image|private.invalid/)
 })
 
-test('rear correction is explicit opt-in; old snapshots, requests and prompts are unchanged when off', () => {
+test('rear correction is explicit opt-in; omitted and false modes remain equivalent', () => {
   assert.equal(emptyBackReference().correctRear, false)
   const legacy = { rear, confirmed: true, face: 'auto', extras: [] }
   const off = { ...legacy, correctRear: false }
@@ -152,4 +152,36 @@ test('rear correction is traceable in history, remote metadata and archive label
   assert.equal(orderedArchiveViews(archive)[0].image.id,corrected.id)
   assert.equal(archive.rearCorrectionSource.id,rear.image.id)
   assert.equal(orderedArchiveViews({...archive,rearCorrectionSource:undefined})[0].label,'背面')
+})
+
+
+test('generated-view completeness overrides mosaic and source crop in both modes without relaxing observed geometry or requiring hidden limbs to appear', () => {
+  for (const correctRear of [false, true]) {
+    for (const face of ['auto', 'round']) {
+      const masked = photo('synthetic-mosaic-face-ref')
+      const cropped = photo('synthetic-cropped-occluded-rear')
+      const inputs = { ...one, rear: cropped, correctRear, face, extras: [{ photo: masked, role: 'front' }] }
+      const plan = planBackReference(inputs)
+      assert.deepEqual(plan.images, [cropped.value, masked.value])
+      assert.match(plan.prompt, /图1及全部附加参考中的马赛克、像素化、模糊、遮脸贴纸、黑块、外部遮挡及画幅裁切仅表示信息缺失/)
+      assert.match(plan.prompt, /不复制到任何生成格/)
+      assert.match(plan.prompt, /没有清晰证据时新设计虚构五官，不反推、复原或声称识别被遮蔽的真实面容/)
+      assert.match(plan.prompt, /主动合理补全画外或被无关物体遮挡的头、手臂、手、腿、脚及相应衣物鞋履/)
+      assert.match(plan.prompt, /绝不为补全而改变已知形状、体量或姿态/)
+      assert.match(plan.prompt, /侧面远侧手臂被躯干挡住/)
+      assert.match(plan.prompt, /不要求强行露出每个肢体/)
+      assert.match(plan.prompt, /所有生成格都要从头顶到鞋底完整全身入镜/)
+      assert.match(plan.prompt, /不重绘默认模式本地使用的背影原图/)
+      assert.doesNotMatch(plan.prompt, /半身保持原有裁切|不补画图外身体/)
+      assert.match(plan.prompt, /严格保留其已知可见形状与视觉体量/)
+      assert.match(plan.prompt, /保持服饰覆盖，不移除衣物/)
+      assert.equal(backReferenceSnapshot(inputs).rear.id, cropped.image.id)
+      assert.equal(backReferencePanelBounds(1536,1024,correctRear).length, correctRear ? 3 : 2)
+      assert.equal(createBackStudio3Record(plan, backReferenceSnapshot(inputs)).snapshot.masterId, cropped.image.id)
+      if(correctRear) assert.match(plan.prompt, /一次生成一张横版等宽三格图片/)
+      else assert.match(plan.prompt, /绝不要求模型重绘或输出第三格/)
+    }
+  }
+  assert.match(TURNAROUND_PROMPT, /半身母版只做同范围的三视图/)
+  assert.doesNotMatch(TURNAROUND_PROMPT, /生成候选完整性/)
 })

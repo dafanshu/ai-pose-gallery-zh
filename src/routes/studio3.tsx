@@ -514,7 +514,7 @@ function Studio3Page() {
       </button>
       <div className="flex items-center gap-2">
         <button type="button" aria-label="放大查看原背影" onClick={() => setSourcePreview(backCandidate.inputs.rear?.value)} className="cursor-zoom-in shrink-0"><img src={backCandidate.inputs.rear?.thumb} alt="原背影保持不变" className="max-h-32 rounded object-contain" /></button>
-        <p className="text-xs text-muted-foreground">{backCandidate.inputs.correctRear ? '校正前原背影（独立保留，并非第三格）。请核对候选三格与原背影的肩、腰、胯、腿粗、头身比、动作及服饰，确认右格为完整正后方，不漂移体量。' : '背影原图（第三格）。请核对正侧候选与原背影的肩、腰、胯、大腿、小腿、头身比及动作，避免体量漂移。'}</p>
+        <p className="text-xs text-muted-foreground">{backCandidate.inputs.correctRear ? '校正前原背影（独立保留，并非第三格）。请核对候选三格与原背影的肩、腰、胯、腿粗、头身比、动作及服饰，确认右格为完整正后方，不漂移体量。所有生成格均须头脚完整；未知部位是推断。' : '背影原图（第三格）。请核对正侧候选与原背影的肩、腰、胯、大腿、小腿、头身比及动作，避免体量漂移。正、侧生成格须头脚完整；右格保留原背影的裁切或遮挡。'}</p>
       </div>
       {backCandidate.preview && !backCandidate.inputs.correctRear && <div className="space-y-1">
         <p className="text-xs text-muted-foreground">三视图等高预览（尚未收录）· 左、中为候选，右为原背影</p>
@@ -525,7 +525,7 @@ function Studio3Page() {
       {backCandidate.issue ? <p role="alert" className="text-sm text-destructive">{backCandidate.issue}</p> :
         <label className="flex min-h-11 gap-2 items-center text-sm">
           <input type="checkbox" disabled={busy} checked={confirmedCandidate} onChange={e => setConfirmedCandidate(e.currentTarget.checked)} />
-          {backCandidate.inputs.correctRear ? '我确认左、中、右分别只有正面、人物左侧面、校正后正背面，无跨格裁切，且形体／服饰与原背影一致。' : '我确认左半格只有正面、右半格只有左侧面，无跨格裁切，且形体与背影一致。'}
+          {backCandidate.inputs.correctRear ? '我确认左、中、右分别只有正面、人物左侧面、校正后正背面，生成格均完整全身、无跨格裁切、无复制的马赛克或本应可见的缺失肢体；可见形体／服饰及姿态与原背影一致，合理补全部位及自然遮挡可接受。' : '我确认左半格只有正面、右半格只有左侧面，两生成格均完整全身、无跨格裁切、无复制的马赛克或本应可见的缺失肢体；可见形体／服饰及姿态与原背影一致，合理补全部位及自然遮挡可接受（第三格为原背影）。'}
         </label>}
       <Button className="min-h-11 w-full" disabled={busy || !confirmedCandidate || !backCandidate.preview || !!backCandidate.issue} onClick={() => void acceptBackCandidate()}>{backCandidate.inputs.correctRear ? '确认并保存校正三视图（不再生图）' : '确认并排版三视图（不再生图）'}</Button>
       <div className="flex flex-wrap gap-2">
