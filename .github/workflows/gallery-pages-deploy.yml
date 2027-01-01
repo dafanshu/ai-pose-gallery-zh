@@ -3,6 +3,7 @@ on:
   push:
     branches: [feat/android-personal-app]
     paths: ['.github/workflows/gallery-pages-deploy.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
@@ -10,6 +11,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   pages:
+    if: github.ref == 'refs/heads/feat/android-personal-app'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: android-personal-signing

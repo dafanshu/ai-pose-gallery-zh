@@ -10,6 +10,19 @@ npm test
 ```
 测试使用 Cloudflare workerd 本地 R2/D1，随机临时密钥和合成测试像素，不涉及真实账户、素材或账单。可用 `npx wrangler d1 execute role-studio-gallery --local --file schema.sql` 后运行 `npm run dev`。
 
+浏览器交互回归（需本机可用的 Playwright 与 Chromium，不访问生产接口）：
+```
+CHROMIUM_PATH=/path/to/chromium node tests/gallery-browser-smoke.mjs
+```
+也可设置 `PLAYWRIGHT_PATH` 为环境中 Playwright 的安装路径。回归使用本机 HTTP 服务生成不同宽高比的合成图片和按页模拟的列表，验证手机、平板及电脑布局、分页失败重试、去重、分类和预览。
+
+## 公开作品展浏览
+
+- 列表按服务端 `created_at DESC,id DESC` 的由新到旧顺序读取，每次明确点击查看更多才取下一页（24 项）；按 ID 去重，失败重试原页，切换分类从第 1 页开始，旧响应不得覆盖当前分类。
+- 瀑布流改用稳定的最短列追加，手机／平板两列、桌面三列，响应式变化列数时才重新分配。现有作品不因加载更多或图片到达换列。API 尚不返回图片尺寸，未下载时保留 3:4 占位，接近可视区才启动懒加载，获知真实比例后仅调整所在列纵向位置，不为测尺寸额外请求。不同列的上下位置可能随图片真实比例微调，DOM 和预览顺序始终与服务端一致，不将其宣称为严格的二维坐标排序。
+- 预览显示已加载且当前分类内的作品顺序和计数。图片区左滑下一张、右滑上一张、下滑退出；弱滑、斜向动作、多指或取消不触发。保留明确关闭、前后按钮与桌面左右方向键、Esc，首末边界停止，不自动拉取下一页或预取其他预览图；保持图像原比例。既有 AI 生成标记和只读公开边界不变。
+- 仅授权时执行独立 Pages 发布流程：[gallery-pages-deploy.yml](../.github/workflows/gallery-pages-deploy.yml) 支持维护分支显式手动触发；界面变更无需 APK 更新，不改 Worker、R2、D1 或费用限额。
+
 远端部署前确认 Workers Free、R2 已启用且有可用免费额度（如需激活计费服务先征得同意），新建独立 Standard bucket、D1 数据库，替换 wrangler.jsonc 的本地占位 database_id，应用 schema。不得替换 APK 下载 Worker 或复用其存储。
 
 在 Cloudflare Worker 的 Settings > Variables and Secrets 新增 PUBLISH_TOKEN（Secret），用户自行安全配置，不记录在 Git、聊天或日志。未配置时管理请求失败关闭。图片公开路径只由 Worker 提供：不启用 R2 的 r2.dev/custom domain 公共访问。API 使用 no-store，撤下关闭可见性后删除文件，无法收回他人已保存副本。
