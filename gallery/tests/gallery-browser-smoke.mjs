@@ -62,6 +62,7 @@ async function viewer(p,index){
  await p.locator('.work button').nth(index).click();
  await p.waitForFunction(()=>document.querySelector('dialog').open&&document.querySelector('#detailImage').naturalWidth>0&&document.querySelector('#detailImage').complete);
  assert.equal(await p.locator('#detailTitle').textContent(),'合成作品 '+id(index+1));
+ assert.equal(await p.locator('#detailLabel').textContent(),((index+1)%2?'人物':'场景')+' · AI 生成');
  assert.ok(await p.evaluate(()=>document.querySelector('dialog').scrollWidth<=document.querySelector('dialog').clientWidth));
 }
 async function swipe(p,client,dx,dy,{cancel=false,multi=false}={}){
@@ -92,6 +93,10 @@ try{
   assert.equal(await p.evaluate(()=>document.querySelector('#gallery').clientWidth<window.innerWidth),true);
   assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
   let before=await positions(p);checkColumns(before,count);
+  assert.equal(await p.locator('.work h2,.work p').count(),0,'metadata must not occupy the image-only gallery');
+  assert.equal(await p.locator('.work').first().innerText(),'');
+  assert.equal(await p.locator('.work button').first().getAttribute('aria-label'),'预览 合成作品 01');
+  assert.ok(await p.locator('.work').first().evaluate(e=>Math.abs(e.getBoundingClientRect().height-e.querySelector('button').getBoundingClientRect().height)<1));
   const columnsBefore=before.map(c=>c.x);
   assert.deepEqual(before.map(x=>x.id),original.map(x=>x.id));
   if(width===390)assert.ok(new Set(imageCalls).size<24,'native lazy loading should not eagerly read all 24 images');
@@ -103,16 +108,16 @@ try{
   const client=width===390?await ctx.newCDPSession(p):null;
   if(client){
    await swipe(p,client,-25,5);assert.equal(await p.locator('#detailPosition').textContent(),'1 / 24');
-   await swipe(p,client,-100,5);assert.equal(await p.locator('#detailPosition').textContent(),'2 / 24');
+   await swipe(p,client,-100,5);assert.equal(await p.locator('#detailPosition').textContent(),'2 / 24');assert.equal(await p.locator('#detailTitle').textContent(),'合成作品 02');assert.equal(await p.locator('#detailLabel').textContent(),'场景 · AI 生成');
    await swipe(p,client,100,-6);assert.equal(await p.locator('#detailPosition').textContent(),'1 / 24');
    await swipe(p,client,100,0);assert.equal(await p.locator('#detailPosition').textContent(),'1 / 24');
    await swipe(p,client,65,70);assert.equal(await p.locator('#detailPosition').textContent(),'1 / 24');
    await swipe(p,client,-100,105,{cancel:true});assert.equal(await p.locator('#detailPosition').textContent(),'1 / 24');
    await swipe(p,client,5,105);assert.equal(await p.locator('dialog').evaluate(d=>d.open),false);
   }else{
-   await p.locator('#next').click();assert.equal(await p.locator('#detailPosition').textContent(),'2 / 24');
+   await p.locator('#next').click();assert.equal(await p.locator('#detailPosition').textContent(),'2 / 24');assert.equal(await p.locator('#detailTitle').textContent(),'合成作品 02');assert.equal(await p.locator('#detailLabel').textContent(),'场景 · AI 生成');
    await p.locator('#previous').click();assert.equal(await p.locator('#detailPosition').textContent(),'1 / 24');
-   await p.keyboard.press('ArrowRight');assert.equal(await p.locator('#detailPosition').textContent(),'2 / 24');
+   await p.keyboard.press('ArrowRight');assert.equal(await p.locator('#detailPosition').textContent(),'2 / 24');assert.equal(await p.locator('#detailTitle').textContent(),'合成作品 02');assert.equal(await p.locator('#detailLabel').textContent(),'场景 · AI 生成');
    await p.keyboard.press('ArrowLeft');assert.equal(await p.locator('#detailPosition').textContent(),'1 / 24');
    await p.keyboard.press('Escape');assert.equal(await p.locator('dialog').evaluate(d=>d.open),false);
   }
@@ -126,6 +131,7 @@ try{
   assert.deepEqual(after.slice(0,24).map(c=>c.x),columnsBefore);
   assert.equal(new Set(after.slice(24).map(c=>Math.round(c.x))).size,count);
   assert.deepEqual(after.map(c=>c.id),Array.from({length:47},(_,i)=>id(i+1)));
+  assert.equal(await p.locator('.work h2,.work p').count(),0,'appended items remain image-only');
   assert.deepEqual(listCalls,[{page:1,category:null},{page:2,category:null},{page:2,category:null}]);
   // A second successful append must again fill all columns without moving
   // any of the existing 47 cards across columns.

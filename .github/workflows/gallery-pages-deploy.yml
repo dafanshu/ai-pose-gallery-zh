@@ -2,6 +2,7 @@ name: Role Studio gallery neutral Pages address
 on:
   push:
     branches: [feat/android-personal-app]
+    # Frontend release checkpoint: image-only gallery with metadata in preview.
     paths: ['.github/workflows/gallery-pages-deploy.yml']
   workflow_dispatch:
 permissions:

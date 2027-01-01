@@ -73,7 +73,7 @@ function show(index){
  $('#detailImage').src=w.imageUrl;
  $('#detailImage').alt=w.title;
  $('#detailTitle').textContent=w.title;
- $('#detailLabel').textContent=label(w);
+ $('#detailLabel').textContent=w.category+' · '+label(w);
  updatePreviewControls();
 }
 function openPreview(w,button){
@@ -97,9 +97,9 @@ function card(w){
   scheduleLayout();
  });
  img.dataset.source=w.imageUrl;btn.append(img);btn.onclick=()=>openPreview(w,btn);
- const h=document.createElement('h2');h.textContent=w.title;
- const p=document.createElement('p');p.textContent=w.category+' · '+label(w);
- el.append(btn,h,p);return record;
+ // Image-only gallery. Accessible names remain on the preview button and image;
+ // visible metadata is presented in the detail dialog only.
+ el.append(btn);return record;
 }
 function clearCards(){
  for(const r of cards){cardObserver?.unobserve(r.el);imageObserver?.unobserve(r.img)}
