@@ -112,6 +112,8 @@
 
 - 正式部署：业务提交 [01ffa95](https://github.com/dafanshu/ai-pose-gallery-zh/commit/01ffa95ab0a214987529426a1838bc316f84b4fe)，[预检 CI](https://github.com/dafanshu/ai-pose-gallery-zh/actions/runs/53119840772) 与 [Pages 发布 CI](https://github.com/dafanshu/ai-pose-gallery-zh/actions/runs/53119840787) 均 success。生产地址首页及三项 JS/CSS 资产实测 HTTP 200，字节与候选一致。真实线上 Pages 390×844 Chromium 触屏模拟：初次 24 项两列，点击查看更多达到 48 项且新增作品分布两列、原卡横坐标保持不变；预览真实图片，左右滑切换及向下滑退出通过。有限请求（2 次列表，18 次图片请求），无实际上传、付费调用或新套餐，未触发 APK 发布，旧 Worker 不恢复公网。
 
-### 作品展纯图片瀑布流（2027-01-01，已获部署授权）
+### 作品展纯图片瀑布流（2027-01-01，已部署）
 - 基线：维护分支 `4add85f10173e879ea1306bb2477232f99851e0a`，已部署瀑布流及连续预览。本次只移除卡片的可见元信息、缩紧行距使行列间隙一致；标题、分类、AI／测试标记在预览详情显示并随滑动同步更新。列表保持无障碍图片描述和按钮名称，全局提示、排序、分页、原图比例和手势不变。
-- 本地复验：6/6 单元及 local workerd/R2/D1 测试通过；390×844、768×1024、1440×900 真实 Chromium 模拟，纯图片卡片、追加 70 项、分类隔离及滑动/按钮/键盘预览标题与分类同步全部通过。已获部署授权，复验通过，发布结果随后记录。未触发 APK 发布、未访问生产数据或新增云资源。
+- 本地复验：6/6 单元及 local workerd/R2/D1 测试通过；390×844、768×1024、1440×900 真实 Chromium 模拟，纯图片卡片、追加 70 项、分类隔离及滑动/按钮/键盘预览标题与分类同步全部通过。已获部署授权，复验通过。未触发 APK 发布、无新增云资源。
+
+- 正式发布：业务提交 [787de65](https://github.com/dafanshu/ai-pose-gallery-zh/commit/787de65420610fb0f4a68f3370058df5abaf78db)，[预检 CI](https://github.com/dafanshu/ai-pose-gallery-zh/actions/runs/53122328598) 与 [Pages 部署 CI](https://github.com/dafanshu/ai-pose-gallery-zh/actions/runs/53122328659) 均成功。线上首页及三项 JS/CSS 资源 HTTP 200、字节完全一致。390×844 Chromium 在线实测首屏24项纯图片、点查看更多48项双列追加，预览标题、分类、标记及左/右/下滑通过。仅2次列表及24次图片请求，无上传、权限、收费套餐或 APK 变更；实际手机待验。
