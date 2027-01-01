@@ -278,7 +278,7 @@ function androidExtraPriority(sources: LocalBodySources = {}, hasExtraPose = fal
   return `${scope}${body}其他附加特征与主槽冲突时舍弃；其他属性的采用与排除冲突时，以排除为准。`
 }
 
-function androidBodyStyle(stylePreset: string, hasPose: boolean): string {
+export function androidBodyStyle(stylePreset: string, hasPose: boolean): string {
   const original = (STYLE_PRESETS[stylePreset] ?? STYLE_PRESETS.realistic).prompt
   if (!hasPose) return original
   // Preserve visual treatment but omit lens, framing and staged background instructions that compete with the pose shot.

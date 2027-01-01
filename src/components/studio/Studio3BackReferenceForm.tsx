@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { StudioStylePicker } from './StudioStylePicker'
 import { Button } from '@/components/ui/button'
 import { AndroidImageViewer } from './AndroidStudioUi'
 import { AndroidHistoryImagePicker } from './AndroidHistoryImagePicker'
 import { androidStudio } from '@/lib/androidStudio'
-import { BACK_FACE_SHAPES, BACK_REFERENCE_ROLES, stageBackReferencePhoto, type BackReferenceInputs, type BackFaceShape, type BackReferenceRole } from '@/lib/androidStudio3BackReference'
+import { BACK_FACE_SHAPES, BACK_REFERENCE_ROLES, resolveBackReferenceStyle, stageBackReferencePhoto, type BackReferenceInputs, type BackFaceShape, type BackReferenceRole } from '@/lib/androidStudio3BackReference'
 
 export function Studio3BackReferenceForm({ inputs, onChange, disabled, limit, onBusy }: {
   inputs: BackReferenceInputs; onChange: (inputs: BackReferenceInputs) => void; disabled: boolean; limit: number; onBusy: (busy: boolean) => void
@@ -72,6 +73,8 @@ export function Studio3BackReferenceForm({ inputs, onChange, disabled, limit, on
         {Object.entries(BACK_FACE_SHAPES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
       </select>
     </label>
+    <StudioStylePicker value={resolveBackReferenceStyle(inputs.stylePreset)} onValueChange={stylePreset => onChange({ ...inputs, stylePreset })} android disabled={disabled || picking} />
+    <p className="text-xs text-muted-foreground">{inputs.correctRear ? '画风预设仅改变三个生成格的视觉表现，原背影独立保存。' : '画风预设仅改变正面与左侧面生成格；右格保持背影原图，可能与生成格画风不同。'}</p>
     <p className="text-xs text-muted-foreground">胸部体量优先参考明确信息，否则按图1可确认的整体比例、衣物合理补全。背影无法确定真实脸型及不可见胸部尺寸。</p>
     <section className="min-w-0 space-y-2 rounded-lg border p-2" aria-label="附加参考图">
       <h3 className="text-sm font-semibold">附加参考图（可选 · {inputs.extras.length}/{limit - 1}）</h3>

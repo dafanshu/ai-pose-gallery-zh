@@ -1,3 +1,4 @@
+import { STYLE_PRESETS, androidBodyStyle } from '@/services/aiGenerator'
 import { getAndroidProvider, type GenerationRequest } from './androidStudio'
 import { MODEL_QUALITIES, stageStudio2Image, type StoredImage } from './androidFixedCharacter'
 import type { Studio3Settings } from './androidStudio3'
@@ -13,11 +14,15 @@ export const BACK_REFERENCE_ROLES = {
 } as const
 export type BackReferenceRole = keyof typeof BACK_REFERENCE_ROLES
 export type BackPhoto = Awaited<ReturnType<typeof stageStudio2Image>>
-export type BackReferenceInputs = { rear?: BackPhoto; confirmed: boolean; correctRear?: boolean; face: BackFaceShape; extras: { photo: BackPhoto; role: BackReferenceRole }[] }
-export type BackReferenceSnapshot = { rear: StoredImage; correctRear?: true; face: BackFaceShape; references: { image: StoredImage; role: BackReferenceRole }[] }
+export type BackReferenceInputs = { rear?: BackPhoto; confirmed: boolean; correctRear?: boolean; face: BackFaceShape; stylePreset?: string; extras: { photo: BackPhoto; role: BackReferenceRole }[] }
+export type BackReferenceSnapshot = { rear: StoredImage; correctRear?: true; face: BackFaceShape; stylePreset?: string; references: { image: StoredImage; role: BackReferenceRole }[] }
 export type BackReferenceHistoryPayload = { inputs: BackReferenceInputs; candidate: string }
 export type BackReferencePending = BackReferenceHistoryPayload & { plan: Omit<GenerationRequest, 'images'>; issue?: string }
-export const emptyBackReference = (): BackReferenceInputs => ({ confirmed: false, correctRear: false, face: 'auto', extras: [] })
+export const emptyBackReference = (): BackReferenceInputs => ({ confirmed: false, correctRear: false, face: 'auto', stylePreset: 'none', extras: [] })
+// Absent fields in existing inputs and snapshots mean the exact old prompt, not a new photographic default.
+export const resolveBackReferenceStyle = (value?: string) =>
+  typeof value === 'string' && Object.hasOwn(STYLE_PRESETS, value) ? value : 'none'
+export const backReferenceStyleLabel = (value?: string) => STYLE_PRESETS[resolveBackReferenceStyle(value)]!.label
 export const BACK_REFERENCE_SIZE = '1536x1024'
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024
 
@@ -31,7 +36,7 @@ export async function stageBackReferencePhoto(dataUrl: string): Promise<BackPhot
   return stageStudio2Image(dataUrl, true)
 }
 
-export function backReferencePrompt(face: BackFaceShape, roles: readonly BackReferenceRole[], correctRear = false) {
+export function backReferencePrompt(face: BackFaceShape, roles: readonly BackReferenceRole[], correctRear = false, stylePreset = 'none') {
   const references = roles.map((role, i) => {
     const source = '图' + (i + 2)
     switch (role) {
@@ -62,6 +67,17 @@ export function backReferencePrompt(face: BackFaceShape, roles: readonly BackRef
     sections[5] = '【正后方校正、动作及背景】把镜头方位统一纠正：左为人物解剖正面 0°，中为人物自身左正侧面 90°，右为正后方 180°；右格相机沿人物躯干解剖后方正对，不偏轴、不斜侧、不用广角畸变，不为看镜头新增回眸，不镜像。保持图1可见的头部相对躯干朝向、肩骨盆角度、左右肢体、关节姿态、承重和必要接触点；纠正观察方向与透视，必要时扩大取景并补全原图缺失部位，不另设人物姿势。三格使用相同镜头高度、距离、焦距和画面尺度，完整全身头顶到鞋底入镜。删除无关背景、杂物以及与角色无关的遮挡，采用统一简洁浅灰背景；保留原服饰、鞋履、饰品、必要支撑物及其接触关系，不因去背景而改变人物体型。若原图有裁切或不可见部位，只合理保守补全，不虚构精确身材或身份。'
     sections[6] = '【唯一输出】一次生成一张横版等宽三格图片，左格仅同一角色正面 0°，中格仅人物自身左侧正侧面 90°，右格仅校正后正背面 180°，不得额外输出原背影对照。每格完整全身、等高、独立居中，头脚与跨格处留安全边距。三格保持同一人同一套服饰与动作。无第四格、无拼贴、无特写、无文字、无标线、无水印。第三格是校正候选而不是背影原始像素，需由用户核对；不要求伪造未见部位的真实几何。'
   }
+  const style = resolveBackReferenceStyle(stylePreset)
+  if (style !== 'none') {
+    // Use the shared pose-safe treatment, not a preset's competing lens/framing/background instructions.
+    // Preserve the exact old default prompt so legacy 1137 histories still restore.
+    sections[2] = sections[2].replace('已见服饰及画风。', '已见服饰；画风只按用户选定预设。')
+    const skin = ['realistic', 'fashion', 'film'].includes(style)
+      ? ' 真实摄影质感，保留与全身照实际分辨率相符的自然细微毛孔、肤色细微变化、眼周及唇部细纹与自然明暗过渡；避免磨皮、美颜滤镜、蜡像感、塑料反光、CG 渲染感、过度锐化，不改变五官、年龄或肤色。' : ''
+    sections.splice(3, 0, '【画风预设（只改变生成格的视觉表现）】' + STYLE_PRESETS[style]!.label + '：' + androidBodyStyle(style, true) + skin +
+      ' 所有模型生成格采用同一画风，不另造身份、改变脸型、发型、年龄、肤色、已知体型、服饰覆盖、姿态、机位、画幅或必要支撑；保留本任务背景与构图约束，不因画风加入新场景、道具或视角，不模仿参考图画风。' +
+      (correctRear ? ' 校正后的背面与正侧面统一画法，原背影独立保留。' : ' 只改变正面与左侧面生成格，右格仍本地等比显示原背影，可能存在画风差异。'))
+  }
   return sections.join('\n\n')
 }
 
@@ -78,11 +94,11 @@ export function planBackReference(inputs: BackReferenceInputs, settings?: Studio
   if (sizes.reduce((a, b) => a + b, 0) > totalMb * 1024 * 1024) throw Error('参考图合计超过 ' + totalMb + ' MiB，请移除部分参考')
   const model = provider.models.find(item => item.value === settings?.model)?.value ?? provider.models[0].value
   const quality = MODEL_QUALITIES.find(q => q === settings?.quality) ?? 'medium'
-  return { provider: provider.id, model, quality, size: BACK_REFERENCE_SIZE, prompt: backReferencePrompt(inputs.face, inputs.extras.map(row => row.role), inputs.correctRear === true), images: photos.map(photo => photo.value) }
+  return { provider: provider.id, model, quality, size: BACK_REFERENCE_SIZE, prompt: backReferencePrompt(inputs.face, inputs.extras.map(row => row.role), inputs.correctRear === true, resolveBackReferenceStyle(inputs.stylePreset)), images: photos.map(photo => photo.value) }
 }
 export function backReferenceSnapshot(inputs: BackReferenceInputs): BackReferenceSnapshot {
   if (!inputs.rear) throw Error('缺少背面原图')
-  return { rear: inputs.rear.image, face: inputs.face, references: inputs.extras.map(({ photo, role }) => ({ image: photo.image, role })), ...(inputs.correctRear === true ? { correctRear: true as const } : {}) }
+  return { rear: inputs.rear.image, face: inputs.face, references: inputs.extras.map(({ photo, role }) => ({ image: photo.image, role })), ...(inputs.correctRear === true ? { correctRear: true as const } : {}), ...(resolveBackReferenceStyle(inputs.stylePreset) !== 'none' ? { stylePreset: resolveBackReferenceStyle(inputs.stylePreset) } : {}) }
 }
 
 export function backReferencePanelBounds(width: number, height: number, correctRear = false) {

@@ -1,3 +1,4 @@
+import { StudioStylePicker } from '@/components/studio/StudioStylePicker'
 import { AndroidStudioGenerateDock } from '@/components/studio/AndroidStudioGenerateDock'
 import { AndroidFaceTemplates } from '@/components/studio/AndroidFaceTemplates'
 import { readFaceTemplateDraft, writeFaceTemplateDraft } from '@/lib/androidFaceTemplate'
@@ -89,7 +90,6 @@ import {
   PROVIDER_META,
   isDoubaoSingleImageModel,
   stitchRecipeCanvas,
-  STYLE_PRESETS,
 } from '@/services/aiGenerator'
 import { BODY_OPTIONS, LOCAL_BODY_FIELDS } from '@/lib/bodyProfile'
 import { androidReferencePlan, androidReferenceSummary, extraRuleHasReservedLabels } from '@/lib/androidReferencePlan'
@@ -770,23 +770,7 @@ function StudioPage() {
           </>
         )}
       </Button>
-  const stylePicker = <Field label="画风预设">
-        <Select
-          value={apiConfig.stylePreset}
-          onValueChange={(v) => updateApiConfig({ stylePreset: v })}
-        >
-          <SelectTrigger aria-label="画风预设" className={android ? "min-h-11 w-full" : "w-full"}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {Object.entries(STYLE_PRESETS).map(([key, info]) => (
-              <SelectItem key={key} value={key}>
-                {info.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </Field>
+  const stylePicker = <StudioStylePicker value={apiConfig.stylePreset} onValueChange={v => updateApiConfig({ stylePreset: v })} android={android} />
   const promptActions = <div className="flex flex-wrap items-center gap-1.5">
     <Button variant="ghost" size="sm" className={android ? "min-h-11" : undefined} onClick={() => setCustomPrompt(null)}>
       <RotateCcwIcon className="size-3.5" />

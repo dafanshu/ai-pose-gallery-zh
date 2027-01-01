@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { backReferencePanelBounds, backReferencePrompt, backReferenceSnapshot, emptyBackReference, planBackReference } from '../src/lib/androidStudio3BackReference.ts'
+import { createHash } from 'node:crypto'
+import { STYLE_PRESETS } from '../src/services/aiGenerator.ts'
+import { backReferencePanelBounds, backReferencePrompt, backReferenceSnapshot, emptyBackReference, resolveBackReferenceStyle, planBackReference } from '../src/lib/androidStudio3BackReference.ts'
 import { createBackStudio3Record, studio3ResultLabel } from '../src/lib/androidStudio3.ts'
 import { archiveTarget } from '../src/lib/androidCharacterArchive.ts'
 import { studio3BackupMetadata } from '../src/lib/remoteBackupMetadata.ts'
@@ -184,4 +186,68 @@ test('generated-view completeness overrides mosaic and source crop in both modes
   }
   assert.match(TURNAROUND_PROMPT, /半身母版只做同范围的三视图/)
   assert.doesNotMatch(TURNAROUND_PROMPT, /生成候选完整性/)
+})
+
+
+test('no style preset retains the exact 1137 prompts and snapshot shape for legacy restore', () => {
+  const old = { rear, confirmed: true, face: 'auto', extras: [] }
+  assert.equal(emptyBackReference().stylePreset, 'none')
+  for (const [correctRear, hash] of [
+    [false, 'ef068644ab62963f83c9695a1836e073791bc1a76bcbe1164d676c6ae7adaef8'],
+    [true, '8e4819e6e6eab7ff08b1f88fcc21e070180848f1c91d6980538716120710bd21'],
+  ]) {
+    const legacy = { ...old, correctRear }
+    const none = { ...legacy, stylePreset: 'none' }
+    const prompt = planBackReference(legacy).prompt
+    assert.equal(createHash('sha256').update(prompt).digest('hex'), hash)
+    assert.deepEqual(planBackReference(none), planBackReference(legacy))
+    assert.deepEqual(backReferenceSnapshot(none), backReferenceSnapshot(legacy))
+    assert.equal(backReferenceSnapshot(none).stylePreset, undefined)
+  }
+  assert.equal(resolveBackReferenceStyle('toString'), 'none')
+  assert.equal(resolveBackReferenceStyle('unknown'), 'none')
+})
+
+test('all Studio 1 visual presets apply only to new panes; photographic presets avoid plastic skin', async () => {
+  const photoreal = ['realistic', 'fashion', 'film']
+  for (const [stylePreset, info] of Object.entries(STYLE_PRESETS)) {
+    if (stylePreset === 'none') continue
+    for (const correctRear of [false, true]) {
+      const inputs = { ...one, correctRear, stylePreset, face: 'round', extras: [{ photo: photo('face'), role: 'face' }] }
+      const plan = planBackReference(inputs)
+      assert.deepEqual(plan.images, [rear.value, inputs.extras[0].photo.value])
+      assert.equal(plan.size, '1536x1024')
+      assert.ok(plan.prompt.includes(info.label + '：'), stylePreset)
+      assert.match(plan.prompt, /画风只按用户选定预设/)
+      assert.doesNotMatch(plan.prompt, /已见服饰及画风/)
+      assert.match(plan.prompt, /严格保留其已知可见形状与视觉体量/)
+      assert.match(plan.prompt, /脸型按用户指定：圆脸/)
+      assert.match(plan.prompt, /不新增马赛克、模糊块或缺肢/)
+      assert.match(plan.prompt, /不因画风加入新场景、道具或视角/)
+      assert.match(plan.prompt, /不要求强行露出每个肢体/)
+      if (correctRear) {
+        assert.match(plan.prompt, /统一简洁浅灰背景/)
+        assert.match(plan.prompt, /一次生成一张横版等宽三格图片/)
+        assert.match(plan.prompt, /原背影独立保留/)
+      } else {
+        assert.match(plan.prompt, /严格等宽两格/)
+        assert.match(plan.prompt, /右格仍本地等比显示原背影，可能存在画风差异/)
+      }
+      if (photoreal.includes(stylePreset)) {
+        assert.match(plan.prompt, /自然细微毛孔/)
+        assert.match(plan.prompt, /避免磨皮、美颜滤镜、蜡像感、塑料反光/)
+        assert.match(plan.prompt, /不改变五官、年龄或肤色/)
+      } else {
+        assert.doesNotMatch(plan.prompt, /自然细微毛孔|避免磨皮、美颜滤镜/)
+      }
+      const snapshot = backReferenceSnapshot(inputs)
+      assert.equal(snapshot.stylePreset, stylePreset)
+      const meta = await studio3BackupMetadata(createBackStudio3Record(plan, snapshot), 1138)
+      assert.deepEqual(meta.form.style, { name: stylePreset })
+      assert.equal(meta.generation.finalPrompt, plan.prompt)
+      assert.equal(meta.generation.params.n, 1)
+      assert.doesNotMatch(JSON.stringify(meta), /data:image/)
+      assert.equal(planStudio3(rear.image).prompt, TURNAROUND_PROMPT)
+    }
+  }
 })

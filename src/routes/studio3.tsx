@@ -1,5 +1,5 @@
 import { Studio3BackReferenceForm } from '@/components/studio/Studio3BackReferenceForm'
-import { BACK_FACE_SHAPES, BACK_REFERENCE_SIZE, BACK_REFERENCE_ROLES, backReferencePrompt, backReferenceSnapshot, emptyBackReference, planBackReference, renderBackReferenceTurnaround, validateBackCandidate, type BackReferenceInputs, type BackReferenceHistoryPayload } from '@/lib/androidStudio3BackReference'
+import { BACK_FACE_SHAPES, BACK_REFERENCE_SIZE, BACK_REFERENCE_ROLES, backReferencePrompt, backReferenceSnapshot, backReferenceStyleLabel, emptyBackReference, planBackReference, renderBackReferenceTurnaround, validateBackCandidate, type BackReferenceInputs, type BackReferenceHistoryPayload } from '@/lib/androidStudio3BackReference'
 import { Studio3TurnaroundExport } from '@/components/studio/Studio3TurnaroundExport'
 import { characterViewTarget, readCharacterViews, acceptedCharacterView, type CharacterViews } from '@/lib/androidCharacterViews'
 import { confirmedLayoutSources, renderCharacterLayout } from '@/lib/androidCharacterLayout'
@@ -111,7 +111,7 @@ function Studio3Page() {
   const output = backMode ? 'turnaround' : resolveStudio3Output(selection.output)
   const isCard = output === 'character_card'
   const outputLabel = isCard ? '角色卡' : '三视图'
-  const currentPrompt = backMode ? backReferencePrompt(backInputs.face, backInputs.extras.map(row => row.role), backInputs.correctRear === true) : isCard ? CHARACTER_CARD_PROMPT : studio3Prompt(promptVersion)
+  const currentPrompt = backMode ? backReferencePrompt(backInputs.face, backInputs.extras.map(row => row.role), backInputs.correctRear === true, backInputs.stylePreset) : isCard ? CHARACTER_CARD_PROMPT : studio3Prompt(promptVersion)
   const provider = getAndroidProvider(settings?.provider ?? 'gpt') ?? ANDROID_PROVIDERS[0]
   const { plan: backPlan, error: backError } = useMemo(() => {
     if (!backMode || !backInputs.rear || !backInputs.confirmed) return { plan: undefined, error: '' }
@@ -507,7 +507,7 @@ function Studio3Page() {
     </section>
     {backMode && backCandidate && <section className="min-w-0 space-y-2 rounded-lg border p-3" aria-label="背影补全候选">
       <h2 className="text-sm font-semibold">{backCandidate.inputs.correctRear ? '待验收候选 · 正面／左侧面／校正背面' : '待验收候选 · 正面／左侧面'}</h2>
-      <p className="text-xs text-muted-foreground">实际生成：{backCandidate.plan.model}</p>
+      <p className="text-xs text-muted-foreground">实际生成：{backCandidate.plan.model}；画风：{backReferenceStyleLabel(backCandidate.inputs.stylePreset)}</p>
       <button type="button" aria-label={backCandidate.inputs.correctRear ? '放大查看三格校正候选' : '放大查看双格候选'} className="relative block w-full cursor-zoom-in overflow-hidden rounded border" onClick={() => setSourcePreview(backCandidate.candidate)}>
         <img src={backCandidate.candidate} alt={backCandidate.inputs.correctRear ? '模型返回的正面、左侧面、校正背面三格候选' : '模型返回的双格候选原图'} className="block w-full object-contain" />
         {!backCandidate.issue && <div aria-hidden="true" className={`pointer-events-none absolute inset-0 grid ${backCandidate.inputs.correctRear ? 'grid-cols-3' : 'grid-cols-2'}`}><i className="border-r-2 border-dashed border-sky-500" />{backCandidate.inputs.correctRear && <i className="border-r-2 border-dashed border-sky-500" />}<i /></div>}
@@ -581,7 +581,7 @@ function Studio3Page() {
             <details className="text-xs">
               <summary className="cursor-pointer">查看当时的表单和提示词</summary>
               <p className="mt-2 text-muted-foreground">{item.historySource ? '参考：' + item.assetName : '母版：' + item.assetName + ' V' + item.version}{item.composition ? ' · 采用已确认三视角，本地排版' : item.snapshot ? ` · ${item.snapshot.model} · ${item.snapshot.size} · 质量 ${item.snapshot.quality}` : ' · 旧版未记录生成参数'}</p>
-              {item.backReference && <p className="text-muted-foreground">脸型：{BACK_FACE_SHAPES[item.backReference.face]}；{item.backReference.references.map((row, i) => '图' + (i + 2) + '：' + BACK_REFERENCE_ROLES[row.role]).join('；') || '无附加参考'}。{item.backReference.correctRear ? '背面校正已开启，第三格为生成候选；原背影独立保存。' : '背面校正关闭，原背影本地排版。'}</p>}
+              {item.backReference && <p className="text-muted-foreground">脸型：{BACK_FACE_SHAPES[item.backReference.face]}；画风：{backReferenceStyleLabel(item.backReference.stylePreset)}；{item.backReference.references.map((row, i) => '图' + (i + 2) + '：' + BACK_REFERENCE_ROLES[row.role]).join('；') || '无附加参考'}。{item.backReference.correctRear ? '背面校正已开启，第三格为生成候选；原背影独立保存。' : '背面校正关闭，原背影本地排版。'}</p>}
               <pre className="mt-2 whitespace-pre-wrap break-words select-text">{item.prompt}</pre>
             </details>
             <div className="mt-1 grid border-t pt-2">

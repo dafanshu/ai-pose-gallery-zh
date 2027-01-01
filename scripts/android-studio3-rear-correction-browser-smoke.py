@@ -65,6 +65,8 @@ with sync_playwright() as p:
     page.goto('http://127.0.0.1:8129/')
     page.get_by_role('link',name='合成台 3：生成角色卡与三视图').click()
     page.get_by_role('radio',name='背影生成三视图').check()
+    style=page.get_by_role('combobox',name='画风预设',exact=True)
+    expect(style).to_contain_text('无预设（跟随参考图）')
     toggle=page.get_by_role('checkbox',name='纠正背面图（清理背景和机位、补全缺失）',exact=True)
     expect(toggle).not_to_be_checked()
     expect(toggle).to_be_disabled()
@@ -89,6 +91,9 @@ with sync_playwright() as p:
     toggle.check()
     confirm_on.check()
     page.get_by_label('脸型',exact=True).select_option('diamond')
+    style.click()
+    page.get_by_role('option',name='日系赛璐璐 · 干净线稿',exact=True).click()
+    expect(style).to_contain_text('日系赛璐璐 · 干净线稿')
     page.evaluate('(url)=>window.pickQueue.push(url)',extra_url)
     page.get_by_role('button',name='从相册添加参考').click()
     page.get_by_label('图2 · 仅参考',exact=True).select_option('face')
@@ -122,6 +127,10 @@ with sync_playwright() as p:
     assert read(prefix+'history:v1')==[]
     plan=page.evaluate('window.requests.at(-1)')
     assert plan['images']==[replacement_url,extra_url]
+    assert '现代日系 2D 商业插画' in plan['prompt']
+    assert '自然细微毛孔' not in plan['prompt']
+    assert '校正后的背面与正侧面统一画法' in plan['prompt']
+    expect(style).to_be_disabled()
     assert '一次生成一张横版等宽三格图片' in plan['prompt']
     assert '右格仅校正后正背面 180°' in plan['prompt'] and '删除无关背景、杂物' in plan['prompt']
     assert '脸型按用户指定：菱形脸' in plan['prompt']
@@ -145,6 +154,8 @@ with sync_playwright() as p:
     item=read(prefix+'history:v1')[0]
     assert item['backReference']['correctRear'] is True
     assert item['backReference']['face']=='diamond'
+    assert item['backReference']['stylePreset']=='clean_cel_anime'
+    expect(style).to_contain_text('日系赛璐璐 · 干净线稿')
     payload=read(prefix+'back-input:'+item['id'])
     assert payload['inputs']['rear']['value']==replacement_url
     assert payload['candidate']==triple_url
@@ -183,6 +194,7 @@ with sync_playwright() as p:
     expect(toggle).to_be_checked()
     expect(confirm_on).to_be_checked()
     assert page.get_by_label('脸型',exact=True).input_value()=='diamond'
+    expect(style).to_contain_text('日系赛璐璐 · 干净线稿')
     assert page.get_by_label('图2 · 仅参考',exact=True).input_value()=='face'
     assert page.evaluate('window.requests')==[]
     toggle.uncheck()

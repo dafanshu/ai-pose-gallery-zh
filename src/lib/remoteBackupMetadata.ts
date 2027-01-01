@@ -121,6 +121,7 @@ export async function studio3BackupMetadata(item: Studio3History, version: numbe
       kind: 'studio3', output: 'turnaround', inputMode: 'back-reference', composition: back.correctRear ? 'back-corrected-triptych-v1' : 'back-original-layout-v1',
       ...(back.correctRear ? { rearCorrection: true } : {}),
       face: back.face,
+      ...(back.stylePreset ? { style: { name: back.stylePreset } } : {}),
       slots: { master: await ref(back.rear) },
       references: await Promise.all(back.references.map(async (entry, i) =>
         ({ order: i + 2, role: entry.role, refId: await identifier(entry.image.id) }))),

@@ -65,6 +65,8 @@ with sync_playwright() as p:
     page.get_by_role('link',name='合成台 3：生成角色卡与三视图').click()
     expect(page.get_by_role('button',name='生成三视图',exact=True)).to_be_enabled()
     page.get_by_role('radio',name='背影生成三视图').check()
+    style=page.get_by_role('combobox',name='画风预设',exact=True)
+    expect(style).to_contain_text('无预设（跟随参考图）')
     generate=page.get_by_role('button',name='生成正面／左侧面候选')
     expect(generate).to_be_disabled()
     page.evaluate('(url)=>window.pickQueue.push(url)',rear_url)
@@ -87,6 +89,9 @@ with sync_playwright() as p:
     expect(generate).to_be_enabled()
     assert read(prefix+'back-pending:v1')==None
     page.get_by_label('脸型',exact=True).select_option('diamond')
+    style.click()
+    page.get_by_role('option',name='写实人像写真',exact=True).click()
+    expect(style).to_contain_text('写实人像写真')
     page.evaluate('(url)=>window.pickQueue.push(url)',extra_url)
     page.get_by_role('button',name='从相册添加参考').click()
     page.get_by_label('图2 · 仅参考',exact=True).select_option('face')
@@ -97,6 +102,9 @@ with sync_playwright() as p:
     assert read(prefix+'history:v1')==[]
     plan=page.evaluate('window.requests.at(-1)')
     assert plan['images']==[rear_url,extra_url]
+    assert '写实人像写真' in plan['prompt'] and '避免磨皮、美颜滤镜、蜡像感、塑料反光' in plan['prompt']
+    assert '右格仍本地等比显示原背影' in plan['prompt']
+    expect(style).to_be_disabled()
     assert '脸型按用户指定：菱形脸' in plan['prompt'] and '图2：只采用脸部身份' in plan['prompt']
     assert len(page.evaluate('window.requests'))==2
     pre=page.get_by_alt_text('正面、左侧面、原背影等高预览').evaluate('(im)=>im.decode().then(()=>im.src)')
@@ -120,6 +128,8 @@ with sync_playwright() as p:
     expect(page.get_by_text('合成台 3 的生成历史（1）',exact=True)).to_be_visible()
     history=read(prefix+'history:v1'); item=history[0]
     assert item['backReference']['face']=='diamond'
+    assert item['backReference']['stylePreset']=='realistic'
+    expect(style).to_contain_text('写实人像写真')
     payload=read(prefix+'back-input:'+item['id'])
     assert payload['inputs']['rear']['value']==rear_url
     assert payload['candidate']==duo_url
@@ -137,6 +147,10 @@ with sync_playwright() as p:
     rear_saved=next(x for x in archive['views'] if x['angle']=='rear')['id']
     assert rows['android_character_archive:v1:image:'+rear_saved]==rear_url
     assert rows['android_studio2_personal_v1']['assets'][0]==asset
+    # Change draft style, then restore the exact saved style without requesting again.
+    style.click()
+    page.get_by_role('option',name='无预设（跟随参考图）',exact=True).click()
+    expect(style).to_contain_text('无预设（跟随参考图）')
     # Restore history and verify no request. Delete history only; archive and draft kept.
     page.get_by_role('radio',name='造型母版').check()
     page.get_by_text('合成台 3 的生成历史（1）',exact=True).click()
@@ -144,6 +158,7 @@ with sync_playwright() as p:
     page.get_by_role('button',name='还原当时表单').click()
     expect(page.get_by_role('radio',name='背影生成三视图')).to_be_checked()
     assert page.get_by_label('脸型',exact=True).input_value()=='diamond'
+    expect(style).to_contain_text('写实人像写真')
     assert page.get_by_label('图2 · 仅参考',exact=True).input_value()=='face'
     assert page.evaluate('window.requests')==[]
     page.get_by_role('article').filter(has_text='背影补全三视图').get_by_role('button',name='更多操作').click()

@@ -13,7 +13,7 @@
 | 合成台 1 | 身份、服饰、姿势等参考分工，自由合成及局部编辑 | [studio](../src/routes/studio.tsx)，[Android 个人版](ANDROID-PERSONAL-APP.md) |
 | 人物资产管理 | 长期身份/造型母版、版本、侧背局部参考与人工验收；外部保存只打开任务表单 | [characters](../src/routes/characters.tsx)，[设计与回归](ROLE-STUDIO-ASSET-MANAGEMENT-DESIGN.md) |
 | 合成台 2 | 以已验收人物母版/版本为基准，选择要改变的属性；提示词 Agent 记录优化与评价 | [studio2](../src/routes/studio2.tsx)，[人物资产](ANDROID-FIXED-CHARACTER.md)，[Agent 组件](../src/components/studio/Studio2PromptAgent.tsx) |
-| 合成台 3 | 角色卡、三视图（造型母版或背影完整性补全，可选背面校正）、指定角度修订、手动收录母版、已验收视角本地排版 | [studio3](../src/routes/studio3.tsx)，[三视图专项说明](ANDROID-STUDIO3.md)，[单视角编辑](../src/components/studio/Studio3ViewEdit.tsx) |
+| 合成台 3 | 角色卡、三视图（造型母版或背影完整性补全，可选画风、背面校正）、指定角度修订、手动收录母版、已验收视角本地排版 | [studio3](../src/routes/studio3.tsx)，[三视图专项说明](ANDROID-STUDIO3.md)，[单视角编辑](../src/components/studio/Studio3ViewEdit.tsx) |
 | 合成台 4 | 通用文字生图、附加参考图、画风与自定义模板 | [studio4](../src/routes/studio4.tsx)，[画风模板库](role-studio-style-library.md) |
 | 成果与资源 | 本机历史、资源收藏、人物版本和选定的展示图 | [results](../src/routes/results.tsx)，[素材包](ANDROID-GALLERY-PACK.md) |
 | 远程备份 | 私人备份及恢复工作流，不等同公开作品展 | [远程结果备份](ANDROID-REMOTE-BACKUP.md)，[备份实现](../src/lib/androidBackup.ts) |
